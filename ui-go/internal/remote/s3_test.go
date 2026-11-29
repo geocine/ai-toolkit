@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -224,5 +225,33 @@ func TestS3HuggingFaceGateway(t *testing.T) {
 	if u.Host != "geocine.s3.hf.co" || !strings.HasPrefix(u.Path, "/loras/a/b.safetensors") || u.Query().Get("X-Amz-Credential") == "" ||
 		!strings.Contains(u.Query().Get("X-Amz-Credential"), "/us-east-1/") {
 		t.Fatalf("presigned %s", u)
+	}
+}
+
+func TestS3DownloadURL(t *testing.T) {
+	c, err := newS3(json.RawMessage(`{"endpoint":"https://acct.r2.cloudflarestorage.com","bucket":"loras","prefix":"aitk"}`),
+		json.RawMessage(`{"access_key_id":"AK","secret_access_key":"secret"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, ok := c.(Linker)
+	if !ok {
+		t.Fatal("an S3 remote hands out links")
+	}
+	raw, err := l.DownloadURL(context.Background(), "jobs/my_lora/files/abc/my lora.safetensors", "my lora.safetensors", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if !strings.Contains(u.Path, "/aitk/jobs/my_lora/files/abc/my lora.safetensors") || q.Get("X-Amz-Expires") != "900" ||
+		!strings.Contains(q.Get("X-Amz-Credential"), "/auto/") || q.Get("X-Amz-Signature") == "" {
+		t.Fatalf("presigned %s", raw)
+	}
+	if cd := q.Get("response-content-disposition"); !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, "my lora.safetensors") {
+		t.Fatalf("content disposition %q", cd)
 	}
 }

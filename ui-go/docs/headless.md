@@ -485,6 +485,17 @@ Import (on the new server):
   - Local jobs and files are untouched.
   - It works on the studio API too, which needs only the remote.
   - In code mode it is `aitk.portable.delete`.
+- `GET /v1/portable/jobs/{name}/files?remote=` → `{name, step, state, links,
+  files: [{name, key, size, step, kind}]}`: the run's files from its manifest,
+  the finished LoRA first (`kind`: `lora`, `checkpoint`, `sample`,
+  `optimizer`, `log`, `config`). `links` says whether the remote hands out
+  download links. Code mode: `aitk.portable.files`.
+- `GET /v1/portable/jobs/{name}/files/link?remote=&key=` → `{url, filename,
+  size, expires_at}`: a presigned GET straight from the bucket, saved as
+  `filename`, good for 15 minutes. Only keys the run's manifest names are
+  signed. S3-compatible remotes only (R2, Hugging Face storage buckets, S3);
+  others answer 400. Works on the studio API. Code mode:
+  `aitk.portable.file_link`.
   Refused with 409 when the lease is held by another node and not expired
   (`force: true` takes it over), or a local job of that name exists.
   Restores the datasets (verifying sha256), rewrites `aitk://datasets/...` to

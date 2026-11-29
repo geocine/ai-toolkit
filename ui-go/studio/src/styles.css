@@ -5101,3 +5101,58 @@ a.runs-row:hover {
   white-space: nowrap;
   font-weight: 500;
 }
+
+/* ---- a run's files on a remote (pages/DataPresets.tsx) ---- */
+
+.task.task-open {
+  flex-wrap: wrap;
+}
+
+.run-files {
+  flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.run-file-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.run-file-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-file-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.run-file.is-final .run-file-name {
+  color: var(--accent);
+}
+
+.run-file-meta {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.run-files-more {
+  justify-self: start;
+  font-size: 13px;
+}

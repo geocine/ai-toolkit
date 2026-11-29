@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/url"
 	"os"
 	"path"
@@ -301,6 +302,21 @@ func (c *s3Client) List(ctx context.Context, prefix string) ([]Object, error) {
 	}
 	// S3 lists in UTF-8 binary order already; keys relative to the prefix keep it
 	return out, nil
+}
+
+// DownloadURL presigns a GET of key, saved by the browser as filename.
+func (c *s3Client) DownloadURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
+	k, err := c.key(key)
+	if err != nil {
+		return "", err
+	}
+	params := url.Values{}
+	params.Set("response-content-disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	u, err := c.mc.PresignedGetObject(ctx, c.bucket, k, ttl, params)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
 }
 
 func (c *s3Client) Delete(ctx context.Context, key string) error {

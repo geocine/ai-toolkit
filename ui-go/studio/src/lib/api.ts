@@ -36,6 +36,11 @@ export interface PortableJob {
   updated_at: string;
   datasets: string[];
 }
+/** GET /v1/portable/jobs/{name}/files: a run's files on a remote, the finished LoRA first. */
+export interface PortableFile { name: string; key: string; size: number; step: number | null; kind: 'lora' | 'checkpoint' | 'optimizer' | 'sample' | 'log' | 'config' | 'other' }
+export interface PortableFiles { name: string; step: number; state: string; files: PortableFile[]; links: boolean }
+/** GET /v1/portable/jobs/{name}/files/link: a direct download from the bucket, for 15 minutes. */
+export interface PortableFileLink { url: string; filename: string; size: number; expires_at: string }
 /** DELETE /v1/portable/jobs/{name}: what was removed from the remote. */
 export interface PortableDeleted { name: string; objects: number; bytes: number; datasets: string[] }
 

@@ -25,6 +25,8 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/portable/jobs", listJobs)
 	httpx.Handle(mux, "POST /v1/portable/import", importJob)
 	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}", deleteRun)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files", runFiles)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files/link", runFileLink)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/sync", getSync)
 	httpx.Handle(mux, "POST /v1/jobs/{id}/sync", postSync)
 }
@@ -58,6 +60,38 @@ func deleteRun(w http.ResponseWriter, r *http.Request) {
 		v1api.Respond(w, r, err)
 		return
 	}
+	v1api.OK(w, out)
+}
+
+// runFiles lists a run's files on a remote (?remote=).
+func runFiles(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("remote")
+	if name == "" {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "remote is required")
+		return
+	}
+	out, err := portable.ListRunFiles(r.Context(), name, r.PathValue("name"))
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, out)
+}
+
+// runFileLink is a direct download link for one file (?remote=&key=), good
+// for 15 minutes. The file comes straight from the store, not through here.
+func runFileLink(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("remote") == "" || q.Get("key") == "" {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "remote and key are required")
+		return
+	}
+	out, err := portable.RunFileLink(r.Context(), q.Get("remote"), r.PathValue("name"), q.Get("key"))
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	v1api.OK(w, out)
 }
 

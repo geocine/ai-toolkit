@@ -46,6 +46,13 @@ type Client interface {
 	Check(ctx context.Context) error
 }
 
+// Linker is a Client that can hand out a time-limited URL anyone can download
+// key from, straight from the store (S3 and its kin: a presigned GET).
+// filename is the name the browser saves it as.
+type Linker interface {
+	DownloadURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
+}
+
 // ErrNotFound is returned (wrapped is fine) for a missing key.
 var ErrNotFound = errors.New("remote object not found")
 

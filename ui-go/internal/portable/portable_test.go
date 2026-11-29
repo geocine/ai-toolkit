@@ -868,3 +868,70 @@ func TestDeleteRemoteRun(t *testing.T) {
 		t.Fatalf("dataset or %d blobs left after the last run went", blobs())
 	}
 }
+
+func TestRunFiles(t *testing.T) {
+	ctx := context.Background()
+	shared := t.TempDir()
+	a := newNode(t, shared)
+	j := setupJob(t, a, "shared")
+	if _, err := SyncJob(ctx, j.ID, ReasonStart); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ListRunFiles(ctx, "shared", jobName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != jobName || len(got.Files) == 0 || got.Links {
+		t.Fatalf("files = %+v", got)
+	}
+	m := manifestOn(t, shared)
+	if len(got.Files) != len(m.Files)+len(m.Samples) {
+		t.Fatalf("%d files listed, manifest has %d + %d", len(got.Files), len(m.Files), len(m.Samples))
+	}
+	rank := map[string]int{"lora": 0, "checkpoint": 1, "sample": 2, "optimizer": 3, "log": 4, "config": 5, "other": 6}
+	for i, f := range got.Files {
+		if f.Key == "" || f.Kind == "" {
+			t.Errorf("file %+v", f)
+		}
+		if i > 0 && rank[f.Kind] < rank[got.Files[i-1].Kind] {
+			t.Errorf("%s (%s) listed after %s", f.Name, f.Kind, got.Files[i-1].Kind)
+		}
+	}
+
+	if _, err := ListRunFiles(ctx, "shared", "nope"); code(err) != v1api.CodeNotFound {
+		t.Errorf("missing run: %v", err)
+	}
+	if _, err := ListRunFiles(ctx, "shared", "../x"); code(err) != v1api.CodeInvalidRequest {
+		t.Errorf("bad name: %v", err)
+	}
+	// only keys the manifest names are signed
+	if _, err := RunFileLink(ctx, "shared", jobName, "datasets/set1/manifest.json"); code(err) != v1api.CodeNotFound {
+		t.Errorf("a key outside the run: %v", err)
+	}
+	// a folder remote has no direct links
+	if _, err := RunFileLink(ctx, "shared", jobName, got.Files[0].Key); code(err) != v1api.CodeInvalidRequest {
+		t.Errorf("fs remote link: %v", err)
+	}
+}
+
+func TestFileKind(t *testing.T) {
+	step := 500
+	for _, c := range []struct {
+		f      File
+		sample bool
+		want   string
+	}{
+		{File{Name: "my_lora.safetensors"}, false, "lora"},
+		{File{Name: "my_lora_000000500.safetensors", Step: &step}, false, "checkpoint"},
+		{File{Name: "optimizer.pt"}, false, "optimizer"},
+		{File{Name: "log.txt"}, false, "log"},
+		{File{Name: "loss_log.db"}, false, "log"},
+		{File{Name: ".job_config.json"}, false, "config"},
+		{File{Name: "samples/1_0.jpg", Step: &step}, true, "sample"},
+		{File{Name: "notes.md"}, false, "other"},
+	} {
+		if got := fileKind(c.f, c.sample); got != c.want {
+			t.Errorf("fileKind(%s) = %s, want %s", c.f.Name, got, c.want)
+		}
+	}
+}

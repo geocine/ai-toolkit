@@ -257,6 +257,12 @@ var Ops = []Op{
 		Doc: "Delete a run's copy on a remote to free its storage: its checkpoints, optimizer state and logs, its datasets when no other run there uses them, and blobs nothing references (blobs written in the last hour are kept). Refused (409) while the run is training somewhere, unless force. Local jobs and files are untouched. It can't be undone.",
 		Params: []Param{p("name", "string", "path", "the run's name (PortableJob.name)"), p("remote", "string", "query", "remote id or name"),
 			opt("force", "boolean", "query", "delete even while its lease is live")}},
+	{Group: "portable", Name: "files", Method: "GET", Path: "/v1/portable/jobs/{name}/files", Result: "PortableFiles",
+		Doc:    "A run's files on a remote: the finished LoRA first, then the newest checkpoint, samples, optimizer state, logs and config. links says whether portable.file_link works for this remote.",
+		Params: []Param{p("name", "string", "path", "the run's name (PortableJob.name)"), p("remote", "string", "query", "remote id or name")}},
+	{Group: "portable", Name: "file_link", Method: "GET", Path: "/v1/portable/jobs/{name}/files/link", Result: "PortableFileLink",
+		Doc:    "A direct download link for one of a run's files, straight from the bucket (S3-compatible remotes: R2, Hugging Face storage buckets, S3). Anyone with the URL can download the file until expires_at (15 minutes), so hand it only to the person asking.",
+		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name"), p("key", "string", "query", "PortableFiles.files[].key")}},
 	{Group: "portable", Name: "import", Method: "POST", Path: "/v1/portable/import", Result: "Job",
 		Doc: "Import a portable job from a remote and (with start) continue it here.",
 		Params: []Param{p("remote", "string", "body", ""), p("name", "string", "body", "job name on the remote"),
@@ -536,6 +542,9 @@ type Upload = { id: string; remote_id: string; job_id: string | null; root: stri
 type Lease = { node_id: string; node_label: string; heartbeat_at: string; expires_at: string } | null;
 type SyncStatus = { remote: string | null; last_sync_at: string | null; last_error: string | null; lease: Lease };
 type PortableDeleted = { name: string; objects: number; bytes: number; /** datasets removed because no other run on the remote used them */ datasets: string[] };
+type PortableFile = { name: string; key: string; size: number; step: number | null; kind: "lora" | "checkpoint" | "optimizer" | "sample" | "log" | "config" | "other" };
+type PortableFiles = { name: string; step: number; state: string; files: PortableFile[]; /** the remote hands out direct download links (portable.file_link) */ links: boolean };
+type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
 type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[] };
 type Settings = { training_folder: string; datasets_folder: string; data_root: string; models_path: string; hf_token_set: boolean; auto_resume_default: boolean; max_auto_resumes_default: number; /** the remote new jobs sync to, and GPU servers launched here copy when the launch names none */ sync_remote_default: string | null };
 type ApiKey = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
