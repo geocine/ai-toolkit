@@ -22,6 +22,7 @@ import {
 import { ago, bytes, duration } from '../lib/format';
 import { href } from '../lib/route';
 import { useStored } from '../lib/store';
+import { Select } from '../components/Select';
 
 const RECENT_MS = 3600 * 1000;
 
@@ -141,13 +142,13 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
   const picker = list.length > 1 && (
     <label className="field field-inline">
       <span>Remote</span>
-      <select value={remote} onChange={e => setPicked(e.target.value)}>
+      <Select value={remote} onChange={e => setPicked(e.target.value)}>
         {list.map(r => (
           <option key={r.id} value={r.name}>
             {r.name} ({r.kind})
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 
@@ -253,13 +254,13 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
           list.length > 1 && (
             <label className="field field-inline">
               <span>Remote</span>
-              <select value={remote} onChange={e => setPicked(e.target.value)}>
+              <Select value={remote} onChange={e => setPicked(e.target.value)}>
                 {list.map(r => (
                   <option key={r.id} value={r.name}>
                     {r.name} ({r.kind})
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )
         }

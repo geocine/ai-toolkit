@@ -6,6 +6,7 @@ import { ago, bytes } from '../lib/format';
 import { Dialog } from './Dialog';
 import { TaskProgress } from './LoadDialog';
 import { Callout, useLoad } from './ui';
+import { Select } from './Select';
 
 type Ckpts = 'latest' | 'all' | 'none';
 
@@ -173,13 +174,13 @@ export function ExportDialog({ server, job, onClose }: { server: Server; job: Jo
                 {list.length > 1 && (
                   <label className="field">
                     <span>Remote</span>
-                    <select value={target} onChange={e => setRemote(e.target.value)}>
+                    <Select value={target} onChange={e => setRemote(e.target.value)}>
                       {list.map(r => (
                         <option key={r.id} value={r.name}>
                           {r.name} ({r.kind})
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 )}
                 <label className="field">

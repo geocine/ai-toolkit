@@ -15,6 +15,7 @@ import { ImageDialog } from './ImageDialog';
 import { CopySecret } from './CopySecret';
 import { CheckList, diskBreakdown, diskParts, ImageRow, imageName } from './ImageRow';
 import { Callout, Empty, ErrorNote, useLoad } from './ui';
+import { Select } from './Select';
 
 const vramSteps = [0, 16, 24, 48, 80];
 const countSteps = [1, 2, 4, 8];
@@ -544,6 +545,11 @@ function CreateForm({
     if (!remotePicked && extras.data?.defaultRemote) setRemote(extras.data.defaultRemote);
   }, [extras.data, remotePicked]);
   const [copyNotify, setCopyNotify] = useState(false);
+  const [notifyPicked, setNotifyPicked] = useState(false);
+  // somewhere to send them: new servers send there too unless unticked
+  useEffect(() => {
+    if (!notifyPicked && (extras.data?.sinks ?? 0) > 0) setCopyNotify(true);
+  }, [extras.data, notifyPicked]);
   const [copyHf, setCopyHf] = useState(false);
   const [selfKey, setSelfKey] = useState(false);
   const [chosen, setChosen] = useState<WhenDone>('keep');
@@ -829,7 +835,7 @@ function CreateForm({
                 <input className="offer-search" value={gpu} onChange={e => setGpu(e.target.value)} placeholder="Search, e.g. 4090" aria-label="Search GPUs" />
                 <label className="field-inline">
                   <span>What will you train?</span>
-                  <select value={arch} onChange={e => setArch(e.target.value)}>
+                  <Select value={arch} onChange={e => setArch(e.target.value)}>
                     <option value="">Not sure yet</option>
                     {arch && !archInfo && <option value={arch}>{arch}</option>}
                     {modelGroups(models.data ?? []).map(g => (
@@ -841,28 +847,28 @@ function CreateForm({
                         ))}
                       </optgroup>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label className="field-inline">
                   <span>Min VRAM</span>
-                  <select value={minVram} onChange={e => setMinVram(Number(e.target.value))}>
+                  <Select value={minVram} onChange={e => setMinVram(Number(e.target.value))}>
                     {vramSteps.map(v => (
                       <option key={v} value={v}>
                         {v ? `${v} GB` : 'Any'}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 {caps?.count_choice && (
                   <label className="field-inline">
                     <span>GPUs</span>
-                    <select value={count} onChange={e => setCount(Number(e.target.value))}>
+                    <Select value={count} onChange={e => setCount(Number(e.target.value))}>
                       {countSteps.map(v => (
                         <option key={v} value={v}>
                           {v}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 )}
                 {caps?.cloud_choice && (
@@ -960,7 +966,7 @@ function CreateForm({
               </label>
               <label className="field field-wide">
                 <span>Keep results on</span>
-                <select
+                <Select
                   value={remote}
                   onChange={e => {
                     setRemote(e.target.value);
@@ -973,7 +979,7 @@ function CreateForm({
                       {r.name} ({r.kind === 's3' ? 'S3' : 'Hugging Face'})
                     </option>
                   ))}
-                </select>
+                </Select>
                 {remote && remote !== extras.data?.defaultRemote && (
                   <button
                     type="button"
@@ -1000,7 +1006,14 @@ function CreateForm({
                 <div className="field field-wide checks">
                   {(extras.data?.sinks ?? 0) > 0 && (
                     <label className="check">
-                      <input type="checkbox" checked={copyNotify} onChange={e => setCopyNotify(e.target.checked)} />
+                      <input
+                        type="checkbox"
+                        checked={copyNotify}
+                        onChange={e => {
+                          setNotifyPicked(true);
+                          setCopyNotify(e.target.checked);
+                        }}
+                      />
                       Send its notifications where this server sends them
                     </label>
                   )}
@@ -1368,14 +1381,14 @@ function TemplateStep({
   return (
     <label className="field">
       <span>Template</span>
-      <select value={templateId} onChange={e => setTemplateId(e.target.value)}>
+      <Select value={templateId} onChange={e => setTemplateId(e.target.value)}>
         {tpls.map(t => (
           <option key={t.id} value={t.id}>
             {t.name}
             {t.ours ? ' (aitk)' : ''}
           </option>
         ))}
-      </select>
+      </Select>
       {tpl && !tpl.publishes_port && <Callout kind="warn">This template doesn't publish port 8675.</Callout>}
       {tpl && !tpl.has_token && <Callout kind="warn">Add -e AI_TOOLKIT_AUTH to the template so the server never starts open.</Callout>}
       <small>

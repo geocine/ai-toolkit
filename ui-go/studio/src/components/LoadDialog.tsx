@@ -6,6 +6,7 @@ import { bytes } from '../lib/format';
 import { go } from '../lib/route';
 import { Dialog } from './Dialog';
 import { Callout, Progress, useLoad } from './ui';
+import { Select } from './Select';
 
 /** Where the bundle comes from: a library object, or a staged upload. */
 export type LoadSource = {
@@ -196,7 +197,7 @@ export function LoadDialog({ server, source, tasks, onClose, onLoaded }: { serve
           </label>
           <label className="field">
             <span>GPU</span>
-            <select value={gpu} onChange={e => setGpu(e.target.value)}>
+            <Select value={gpu} onChange={e => setGpu(e.target.value)}>
               {gpus.length ? (
                 gpus.map(g => (
                   <option key={g.index} value={String(g.index)}>
@@ -206,7 +207,7 @@ export function LoadDialog({ server, source, tasks, onClose, onLoaded }: { serve
               ) : (
                 <option value="0">GPU 0</option>
               )}
-            </select>
+            </Select>
           </label>
           <label className="check">
             <input type="checkbox" checked={start} onChange={e => setStart(e.target.checked)} />

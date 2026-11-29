@@ -388,10 +388,14 @@ const sinkGuides: { id: string; label: string; placeholder: string; steps: React
   },
 ];
 
-function Notifications({ server }: { server: Server }) {
+export function Notifications({ server, title = true }: { server: Server; title?: boolean }) {
   const cfg = useLoad(server, s => get<NotifyConfig>(s, '/v1/notify'), []);
   const [url, setUrl] = useState('');
   const [guide, setGuide] = useState(sinkGuides[0]);
+  // Pushover: the two keys and an optional device, put together as pushover://token@user/device
+  const [po, setPo] = useState({ token: '', user: '', device: '' });
+  const pushover = guide.id === 'pushover';
+  const draft = pushover ? (po.token.trim() && po.user.trim() ? `pushover://${po.token.trim()}@${po.user.trim()}${po.device.trim() ? '/' + po.device.trim() : ''}` : '') : url.trim();
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -404,12 +408,13 @@ function Notifications({ server }: { server: Server }) {
   }, [c?.studio_url, c?.public_url, c?.sample_every_s]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const add = async () => {
-    if (!url.trim()) return;
+    if (!draft) return;
     setAdding(true);
     setAddError(null);
     try {
-      await post(server, '/v1/notify/sinks', { url: url.trim() });
+      await post(server, '/v1/notify/sinks', { url: draft });
       setUrl('');
+      setPo({ token: '', user: '', device: '' });
       cfg.reload();
     } catch (e) {
       setAddError(e instanceof ApiError && e.status === 409 ? 'That one is already set up.' : e instanceof Error ? e.message : String(e));
@@ -447,7 +452,10 @@ function Notifications({ server }: { server: Server }) {
   };
 
   return (
-    <Section title="Notifications" description="Messages to your phone when runs start, sample, finish or fail, and before the server goes away.">
+    <Section
+      title={title ? 'Notifications' : 'Where to send them'}
+      description={title ? 'Messages to your phone when runs start, sample, finish or fail, and before the server goes away.' : undefined}
+    >
       <ErrorNote error={cfg.error || error} />
       {c && (
         <div className="notify">
@@ -503,6 +511,21 @@ function Notifications({ server }: { server: Server }) {
                 add();
               }}
             >
+              {pushover ? (
+                <div className="field">
+                  <span>Add Pushover</span>
+                  <div className="sink-po">
+                    <input value={po.token} onChange={e => setPo({ ...po, token: e.target.value })} placeholder="API token (your application)" aria-label="Pushover API token" autoComplete="off" spellCheck={false} className="mono" />
+                    <input value={po.user} onChange={e => setPo({ ...po, user: e.target.value })} placeholder="User key" aria-label="Pushover user key" autoComplete="off" spellCheck={false} className="mono" />
+                    <input value={po.device} onChange={e => setPo({ ...po, device: e.target.value })} placeholder="Device (optional)" aria-label="Pushover device" autoComplete="off" spellCheck={false} />
+                    <button className="btn btn-primary" type="submit" disabled={adding || !draft}>
+                      <Plus />
+                      Add
+                    </button>
+                  </div>
+                  {addError && <small className="field-error">{addError}</small>}
+                </div>
+              ) : (
               <label className="field">
                 <span>Add a destination</span>
                 <div className="sink-add-row">
@@ -523,6 +546,7 @@ function Notifications({ server }: { server: Server }) {
                 </div>
                 {addError && <small className="field-error">{addError}</small>}
               </label>
+              )}
               <div className="sink-guide">
                 <span className="sink-guide-label">How to set one up</span>
                 <div className="tabs sink-tabs" role="tablist" aria-label="Destination type">

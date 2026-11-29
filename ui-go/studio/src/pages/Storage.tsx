@@ -7,6 +7,7 @@ import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { call, del, get, post, type Items, type Remote, type Server } from '../lib/api';
+import { Select } from '../components/Select';
 
 type Provider = 'r2' | 'mega' | 'hf' | 's3';
 
@@ -274,13 +275,13 @@ export function Storage({ server }: { server: Server }) {
             {form.provider === 'mega' && (
               <label className="field field-wide">
                 <span>Endpoint</span>
-                <select value={form.region} onChange={e => set({ region: e.target.value })}>
+                <Select value={form.region} onChange={e => set({ region: e.target.value })}>
                   {megaRegions.map(([v, l]) => (
                     <option key={v} value={v}>
                       {l} (s3.{v}.megas4.com)
                     </option>
                   ))}
-                </select>
+                </Select>
                 <small>Any endpoint reaches any bucket: pick the one closest to your GPU servers. Keys: MEGA → Object storage → Keys → Create key.</small>
               </label>
             )}

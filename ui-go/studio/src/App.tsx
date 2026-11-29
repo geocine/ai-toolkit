@@ -1,4 +1,4 @@
-import { Activity, Database, Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, Database, Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -17,7 +17,9 @@ import { RunView } from './pages/RunView';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
+import { NotifyPage } from './pages/Notify';
 import { Storage } from './pages/Storage';
+import { Select } from './components/Select';
 
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
@@ -27,6 +29,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
+  { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
 ];
 
 function Mark() {
@@ -151,7 +154,8 @@ function Shell() {
         <div className="sidebar-body">
           <nav className="nav">
             {nav
-              .filter(t => !(hosted && t.route.page === 'servers'))
+              // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
+              .filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')))
               .map(t => {
               const on = t.match.includes(route.page);
               return (
@@ -167,13 +171,13 @@ function Shell() {
               <label htmlFor="server-pick">{hosted ? 'Train on' : 'Server'}</label>
               {servers.length ? (
                 <>
-                  <select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
+                  <Select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
                     {servers.map(s => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   {active && <ServerStatus health={health ?? { data: null, error: null }} />}
                 </>
               ) : (
@@ -228,6 +232,7 @@ function Shell() {
             </Trainer>
           )}
           {route.page === 'monitor' && <GpuMonitor />}
+          {route.page === 'notify' && <NotifyPage />}
           {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
           {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>
@@ -269,7 +274,8 @@ function AuthGate({ children }: { children: ReactNode }) {
   const [error] = useState(takeSignInError);
   const check = useCallback(async () => {
     const s = await getSession();
-    if (!s || s.open) return setState({ phase: 'none', session: null });
+    // an open server needs no sign-in, but its session still says how the studio is served
+    if (!s || s.open) return setState({ phase: 'none', session: s ?? null });
     if (s.signed_in) adoptHome();
     setState({ phase: s.signed_in ? 'in' : 'out', session: s });
   }, []);

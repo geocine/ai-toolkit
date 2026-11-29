@@ -65,6 +65,7 @@ import type {
   UploadResult,
 } from '../lib/photoTypes';
 import { PresetNotes } from './Presets';
+import { Select } from '../components/Select';
 
 const steps = ['Subject', 'Images', 'Captions', 'Settings', 'Launch'] as const;
 
@@ -179,13 +180,13 @@ function StepSubject(props: {
       <div className="form-grid">
         <label className="field field-wide">
           <span>Preset</span>
-          <select value={preset.id} onChange={e => props.onPreset(presets.find(p => p.id === e.target.value)!)}>
+          <Select value={preset.id} onChange={e => props.onPreset(presets.find(p => p.id === e.target.value)!)}>
             {presets.map(p => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
-          </select>
+          </Select>
           <small>{preset.description}</small>
         </label>
         <label className="field">
@@ -732,14 +733,14 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
         {existing.data && existing.data.items.length > 0 && (
           <label className="field">
             <span>Or reuse a dataset</span>
-            <select value={already ? name : ''} onChange={e => e.target.value && setName(e.target.value)}>
+            <Select value={already ? name : ''} onChange={e => e.target.value && setName(e.target.value)}>
               <option value="">Choose a dataset</option>
               {existing.data.items.map(d => (
                 <option key={d.name} value={d.name}>
                   {d.name} · {d.images} images
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
       </div>
@@ -1183,13 +1184,13 @@ function BulkCaptions({
     <details className="bulk-captions">
       <summary>Edit {files ? `the ${files.length} shown captions` : 'all captions'} at once</summary>
       <div className="bulk-row">
-        <select value={op} onChange={e => setOp(e.target.value as BulkOp)} aria-label="Edit">
+        <Select value={op} onChange={e => setOp(e.target.value as BulkOp)} aria-label="Edit">
           {(Object.keys(bulkLabels) as BulkOp[]).map(o => (
             <option key={o} value={o}>
               {bulkLabels[o]}
             </option>
           ))}
-        </select>
+        </Select>
         {op === 'replace' && <input value={find} onChange={e => setFind(e.target.value)} placeholder="Find" aria-label="Find" spellCheck={false} />}
         <input
           value={text}
@@ -1571,24 +1572,24 @@ function AutoCaption({ dataset, template, job, onChange }: { dataset: string; te
             <div className="auto-caption-grid">
               <label className="field">
                 <span>Captioner</span>
-                <select value={name} onChange={e => choose(cat.data!.captioners.find(x => x.name === e.target.value)!, !!template)}>
+                <Select value={name} onChange={e => choose(cat.data!.captioners.find(x => x.name === e.target.value)!, !!template)}>
                   {cat.data!.captioners.map(x => (
                     <option key={x.name} value={x.name}>
                       {x.label} · {x.group}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label className="field">
                 <span>Model</span>
                 {c.model_options.length ? (
-                  <select value={model} onChange={e => setModel(e.target.value)}>
+                  <Select value={model} onChange={e => setModel(e.target.value)}>
                     {c.model_options.map(o => (
                       <option key={String(o.value)} value={String(o.value)}>
                         {o.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 ) : (
                   <input value={model} onChange={e => setModel(e.target.value)} spellCheck={false} />
                 )}
@@ -1598,14 +1599,14 @@ function AutoCaption({ dataset, template, job, onChange }: { dataset: string; te
               <label className="field">
                 <span>Prompt</span>
                 {prompts.length > 1 && (
-                  <select value={prompts.find(([, v]) => v === prompt)?.[0] ?? ''} onChange={e => setPrompt(prompts.find(([k]) => k === e.target.value)?.[1] ?? prompt)} aria-label="Prompt preset">
+                  <Select value={prompts.find(([, v]) => v === prompt)?.[0] ?? ''} onChange={e => setPrompt(prompts.find(([k]) => k === e.target.value)?.[1] ?? prompt)} aria-label="Prompt preset">
                     {!prompts.some(([, v]) => v === prompt) && <option value="">Your own</option>}
                     {prompts.map(([k]) => (
                       <option key={k} value={k}>
                         {k}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 )}
                 <textarea rows={5} value={prompt} onChange={e => setPrompt(e.target.value)} />
                 <small>
@@ -1738,11 +1739,11 @@ function StepSettings({ preset, k, set, next, back }: { preset: Preset; k: Knobs
           <Num label="Save every" value={k.saveEvery} onChange={saveEvery => set({ saveEvery })} hint={`${saves} checkpoints to pick from`} />
           <label className="field">
             <span>Optimizer</span>
-            <select value={k.optimizer} onChange={e => set({ optimizer: e.target.value })}>
+            <Select value={k.optimizer} onChange={e => set({ optimizer: e.target.value })}>
               {Array.from(new Set(['automagic2', 'automagic3', 'adamw8bit', 'adafactor', k.optimizer])).map(o => (
                 <option key={o}>{o}</option>
               ))}
-            </select>
+            </Select>
           </label>
           <Num label="Rank (linear / alpha)" value={k.rank} onChange={rank => set({ rank })} />
           {lokr && <Num label="LoKr factor" value={k.lokrFactor} onChange={lokrFactor => set({ lokrFactor })} hint="-1 = auto" />}
@@ -1920,17 +1921,17 @@ function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; da
           <div className="form-grid">
             <label className="field">
               <span>GPU</span>
-              <select value={gpu} onChange={e => setGpu(e.target.value)}>
+              <Select value={gpu} onChange={e => setGpu(e.target.value)}>
                 {(info.data.system?.gpus?.length ? info.data.system.gpus : [{ index: 0, name: 'GPU 0' }]).map(g => (
                   <option key={g.index} value={String(g.index)}>
                     {g.index} · {g.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="field">
               <span>Keep portable on</span>
-              <select value={syncRemote} onChange={e => setSyncRemote(e.target.value)}>
+              <Select value={syncRemote} onChange={e => setSyncRemote(e.target.value)}>
                 <option value="">Server default</option>
                 <option value="-">None</option>
                 {info.data.remotes.map(r => (
@@ -1938,16 +1939,16 @@ function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; da
                     {r.name} ({r.kind})
                   </option>
                 ))}
-              </select>
+              </Select>
               <small>Synced runs continue on another server if this one goes away.</small>
             </label>
             <label className="field">
               <span>Checkpoints kept there</span>
-              <select value={keep} onChange={e => setKeep(e.target.value)} disabled={syncRemote === '-'}>
+              <Select value={keep} onChange={e => setKeep(e.target.value)} disabled={syncRemote === '-'}>
                 <option value="-1">All, to pick the best step later</option>
                 <option value="3">The newest and 3 before it</option>
                 <option value="0">Only the newest</option>
-              </select>
+              </Select>
               <small>Only the newest is needed to resume.</small>
             </label>
             <label className="check field-wide">

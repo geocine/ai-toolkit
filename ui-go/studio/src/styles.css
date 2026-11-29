@@ -321,7 +321,8 @@ code {
   color: var(--text-2);
 }
 
-.server-pick select {
+.server-pick select,
+.server-pick .select {
   height: 32px;
   font-size: 13px;
 }
@@ -617,6 +618,7 @@ a.conn:hover {
 
 input:not([type='checkbox']):not([type='file']),
 select,
+.select,
 textarea {
   width: 100%;
   min-width: 0;
@@ -657,6 +659,104 @@ select {
   text-overflow: ellipsis;
 }
 
+/* Select (components/Select.tsx): a button like the inputs, and a list in a portal */
+.select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.select-placeholder {
+  color: var(--text-3);
+}
+
+.select-chevron {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  transition: transform var(--ease);
+}
+
+.select[aria-expanded='true'] .select-chevron {
+  transform: rotate(180deg);
+}
+
+.select-pop {
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  scrollbar-width: thin;
+  max-width: min(480px, calc(100vw - 16px));
+}
+
+.select-pop.is-up {
+  transform: translateY(-100%);
+}
+
+.select-group {
+  margin: 6px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.select-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.select-opt.is-hi {
+  background: var(--surface-2);
+}
+
+.select-opt.is-on {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.select-opt.is-off {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+.select-opt svg {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+}
+
 select option {
   background: var(--surface);
   color: var(--text);
@@ -664,12 +764,15 @@ select option {
 
 input:not([type='checkbox']):not([type='file']):hover,
 select:hover,
+.select:hover:not(:disabled),
 textarea:hover {
   border-color: color-mix(in srgb, var(--border-strong) 60%, var(--text-3));
 }
 
 input:not([type='checkbox']):not([type='file']):focus,
 select:focus,
+.select:focus-visible,
+.select[aria-expanded='true'],
 textarea:focus {
   outline: none;
   border-color: var(--accent);
@@ -724,7 +827,8 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
-.field-inline select {
+.field-inline select,
+.field-inline .select {
   width: 240px;
 }
 
@@ -3015,7 +3119,8 @@ a.runs-row:hover {
     gap: 6px;
   }
 
-  .field-inline select {
+  .field-inline select,
+  .field-inline .select {
     width: 100%;
   }
 
@@ -4344,8 +4449,10 @@ a.runs-row:hover {
   color: var(--text-2);
 }
 
-.offer-filters .field-inline select {
+.offer-filters .field-inline select,
+.offer-filters .field-inline .select {
   width: auto;
+  min-width: 140px;
 }
 
 .offer-filters .offer-disk {
@@ -4470,6 +4577,18 @@ a.runs-row:hover {
 }
 
 /* GPU servers monitor */
+.sink-po {
+  display: grid;
+  grid-template-columns: 1fr 1fr minmax(120px, 0.6fr) auto;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .sink-po {
+    grid-template-columns: 1fr;
+  }
+}
+
 .monitor-find {
   margin: 0 0 16px;
 }

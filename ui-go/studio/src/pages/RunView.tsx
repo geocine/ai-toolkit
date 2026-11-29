@@ -25,6 +25,7 @@ import { useServer } from '../lib/context';
 import { ago, bytes, duration, stepsPerSecond } from '../lib/format';
 import { href } from '../lib/route';
 import { totalSteps } from './Runs';
+import { Select } from '../components/Select';
 
 const ACTIVE = ['queued', 'starting', 'running', 'stopping'];
 
@@ -379,14 +380,14 @@ function Checkpoints({ job, items, remotes, uploads, onUpload, onJob }: { job: J
         <div className="ckpt-toolbar">
           <label className="field field-inline">
             <span>Push to</span>
-            <select value={remote} onChange={e => setRemote(e.target.value)}>
+            <Select value={remote} onChange={e => setRemote(e.target.value)}>
               <option value="">Choose a remote</option>
               {remotes.map(r => (
                 <option key={r.id} value={r.name}>
                   {r.name} ({r.kind})
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
       )}
