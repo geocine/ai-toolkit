@@ -156,7 +156,8 @@ with step 0 and no trainer progress yet).
   `caption.max_new_tokens`), `hedging`, `preamble`, `duplicate`
 - `POST /v1/datasets/{name}/captions/fix {ops, trigger?, files?, apply?}` → `{changes: [{file, before, after}], applied}`:
   ops run in order: `ensure_trigger {text?}` (puts `[trigger]` first where no trigger is),
-  `fix_trigger_case`, `replace {find, with, regex?}`, `fill_missing {caption}`, `strip`.
+  `fix_trigger_case`, `replace {find, with, regex?}`, `fill_missing {caption}`, `strip`,
+  `prefix {text}` / `suffix {text}` (added once per caption, so applying twice changes nothing; empty captions stay empty).
   Without `apply: true` it only previews.
   one of upstream's captioner models writes a `.txt` next to each file as it goes, skipping files
   that have one unless `recaption`. The config is upstream's default caption job with the

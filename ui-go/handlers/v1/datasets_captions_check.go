@@ -127,8 +127,9 @@ func checkCaptions(w http.ResponseWriter, r *http.Request) {
 
 // CaptionFixOp is one bulk edit of POST /v1/datasets/{name}/captions/fix.
 type CaptionFixOp struct {
-	Op string `json:"op"` // ensure_trigger | fix_trigger_case | replace | fill_missing | strip
-	// ensure_trigger: the text to put first when no trigger is there (default "[trigger]")
+	Op string `json:"op"` // ensure_trigger | fix_trigger_case | replace | fill_missing | strip | prefix | suffix
+	// ensure_trigger: the text to put first when no trigger is there (default "[trigger]");
+	// prefix / suffix: the text to add at the start / end
 	Text string `json:"text"`
 	// replace
 	Find  string `json:"find"`
@@ -218,12 +219,41 @@ func fixCaptions(w http.ResponseWriter, r *http.Request) {
 				}
 				return c
 			})
+		case "prefix", "suffix":
+			// once per caption: a caption that already starts (ends) with the
+			// text is left alone, so applying twice changes nothing; an empty
+			// caption stays empty (fill_missing is for those)
+			text := strings.TrimSpace(op.Text)
+			if text == "" {
+				v1api.Fail(w, v1api.CodeInvalidRequest, op.Op+" needs text")
+				return
+			}
+			if op.Op == "prefix" {
+				steps = append(steps, func(c string) string {
+					t := strings.TrimSpace(c)
+					if t == "" || strings.HasPrefix(t, text) {
+						return c
+					}
+					return text + " " + t
+				})
+			} else {
+				steps = append(steps, func(c string) string {
+					t := strings.TrimSpace(c)
+					if t == "" || strings.HasSuffix(t, text) {
+						return c
+					}
+					if strings.ContainsRune(",.;:", rune(text[0])) {
+						return t + text // ", film grain" joins without a space
+					}
+					return t + " " + text
+				})
+			}
 		case "strip":
 			steps = append(steps, func(c string) string {
 				return strings.Join(strings.Fields(preambleRe.ReplaceAllString(c, "")), " ")
 			})
 		default:
-			v1api.Fail(w, v1api.CodeInvalidRequest, "unknown op "+op.Op+" (ensure_trigger, fix_trigger_case, replace, fill_missing, strip)")
+			v1api.Fail(w, v1api.CodeInvalidRequest, "unknown op "+op.Op+" (ensure_trigger, fix_trigger_case, replace, fill_missing, strip, prefix, suffix)")
 			return
 		}
 	}

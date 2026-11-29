@@ -63,4 +63,16 @@ func TestCaptionCheckAndFix(t *testing.T) {
 		}
 	}
 	want(t, e.call(t, "POST", "/v1/datasets/set/captions/fix", map[string]any{"ops": []any{map[string]any{"op": "nope"}}}), 400, "invalid_request")
+
+	// prefix and suffix: once per caption, so a second apply changes nothing
+	ps := []any{map[string]any{"op": "prefix", "text": "photo of"}, map[string]any{"op": "suffix", "text": ", film grain"}}
+	e.call(t, "POST", "/v1/datasets/set/captions/fix", map[string]any{"ops": ps, "files": []string{"e.png"}, "apply": true})
+	if b, _ := os.ReadFile(filepath.Join(dir, "e.txt")); string(b) != "photo of [trigger] in a garden., film grain" {
+		t.Errorf("e.txt = %q", b)
+	}
+	r = e.call(t, "POST", "/v1/datasets/set/captions/fix", map[string]any{"ops": ps, "files": []string{"e.png"}})
+	if n := len(r.json(t)["changes"].([]any)); n != 0 {
+		t.Errorf("second prefix/suffix changes %d: %s", n, r.body)
+	}
+	want(t, e.call(t, "POST", "/v1/datasets/set/captions/fix", map[string]any{"ops": []any{map[string]any{"op": "prefix"}}}), 400, "invalid_request")
 }

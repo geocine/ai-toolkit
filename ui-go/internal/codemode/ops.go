@@ -151,7 +151,7 @@ var Ops = []Op{
 		Doc:    "Every caption with what is wrong with it: missing, no_trigger (the trainer prepends the trigger), trigger_case ([Trigger], or Jihan for jihan: not matched exactly), truncated (ends mid-sentence: raise caption.max_new_tokens), hedging, preamble, duplicate. Run before training.",
 		Params: []Param{p("name", "string", "path", ""), opt("trigger", "string", "query", "the run's trigger word")}},
 	{Group: "datasets", Name: "fixCaptions", Method: "POST", Path: "/v1/datasets/{name}/captions/fix", Result: "CaptionFix",
-		Doc: "Bulk-edit captions. Ops run in order on every caption (or only files): ensure_trigger {text?} puts [trigger] (or text) first when no trigger is there, fix_trigger_case, replace {find, with, regex?}, fill_missing {caption}, strip (preambles, extra spaces). Returns before/after; writes only with apply: true, so call it once to preview.",
+		Doc: "Bulk-edit captions. Ops run in order on every caption (or only files): ensure_trigger {text?} puts [trigger] (or text) first when no trigger is there, fix_trigger_case, replace {find, with, regex?}, fill_missing {caption}, strip (preambles, extra spaces), prefix {text} / suffix {text} (added once; empty captions untouched). Returns before/after; writes only with apply: true, so call it once to preview.",
 		Params: []Param{p("name", "string", "path", ""), p("ops", "CaptionFixOp[]", "body", ""), opt("trigger", "string", "body", "the run's trigger word"),
 			opt("files", "string[]", "body", "only these files (e.g. the flagged ones)"), opt("apply", "boolean", "body", "write the changes (default false: preview)")}},
 	{Group: "datasets", Name: "caption", Method: "POST", Path: "/v1/datasets/{name}/caption", Result: "Job & { warnings: string[] }",
@@ -528,7 +528,7 @@ type Preflight = { ok: boolean; checks: { level: "block" | "warn" | "info"; mess
 type Preset = { id: string; name: string; description?: string; builtIn?: boolean; edited?: boolean; base: JobConfig; defaults?: Record<string, unknown>; promptSets?: Record<string, string[]>; captionTemplates?: Record<string, string>; notes?: { title: string; body: string }[]; updated_at: number; deleted?: boolean };
 type CaptionFlag = "missing" | "no_trigger" | "trigger_case" | "truncated" | "hedging" | "preamble" | "duplicate";
 type CaptionCheck = { items: { file: string; caption: string | null; flags: CaptionFlag[] }[]; total: number; flagged: number; counts: Partial<Record<CaptionFlag, number>>; trigger: string };
-type CaptionFixOp = { op: "ensure_trigger" | "fix_trigger_case" | "replace" | "fill_missing" | "strip"; text?: string; find?: string; with?: string; regex?: boolean; caption?: string };
+type CaptionFixOp = { op: "ensure_trigger" | "fix_trigger_case" | "replace" | "fill_missing" | "strip" | "prefix" | "suffix"; text?: string; find?: string; with?: string; regex?: boolean; caption?: string };
 type CaptionFix = { changes: { file: string; before: string | null; after: string }[]; applied: boolean };
 type Captioner = { name: string; label: string; group: string; defaults: Record<string, unknown>; model_options: CaptionOption[]; model2_options: CaptionOption[]; caption_prompts: Record<string, string>; additional_sections: string[]; supports_loras: boolean; cloud_loras: unknown[]; no_compile: boolean; min_new_tokens: number | null; multi_line_prompts: boolean; python_accepted: boolean };
 type CaptionCatalog = { captioners: Captioner[]; default_config: JobConfig; options: Record<string, CaptionOption[]> };

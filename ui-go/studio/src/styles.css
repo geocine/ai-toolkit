@@ -4595,6 +4595,62 @@ a.runs-row:hover {
   padding-top: 4px;
 }
 
+/* bulk caption edits (new run, Captions step) */
+.bulk-captions {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.bulk-captions > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.bulk-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.bulk-row input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.bulk-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bulk-preview ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.bulk-preview li {
+  display: grid;
+  gap: 2px;
+}
+
+.bulk-before {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+
+.bulk-preview .btn {
+  justify-self: start;
+}
+
 .offer-empty {
   padding: 16px 0;
   text-align: center;
