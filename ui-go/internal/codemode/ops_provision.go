@@ -22,6 +22,8 @@ var provisionOps = []Op{
 			opt("max_running", "number", "body", "1 to 20 machines at once (default 2)")}},
 	{Group: "providers", Name: "removeKey", Method: "DELETE", Path: "/v1/providers/{kind}", Result: "null",
 		Doc: "Remove the stored key (a key from the server's env still applies).", Params: []Param{p("kind", "ProviderKind", "path", "")}},
+	{Group: "providers", Name: "revealKey", Method: "POST", Path: "/v1/providers/{kind}/key/reveal", Result: "{ api_key: string; source: 'api' | 'env' }",
+		Doc: "The stored API key itself, to copy to another setup. It is a secret: give it only to the person asking, never into logs or files.", Params: []Param{p("kind", "ProviderKind", "path", "")}},
 	{Group: "providers", Name: "test", Method: "POST", Path: "/v1/providers/{kind}/test", Result: "ProviderTest",
 		Doc: "Check the key with the provider now; ok false (still 200) says why. credit is the balance when the provider reports it.", Params: []Param{p("kind", "ProviderKind", "path", "")}},
 	{Group: "providers", Name: "offers", Method: "GET", Path: "/v1/providers/{kind}/offers", Result: "Items<Offer>",

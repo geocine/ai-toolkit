@@ -86,6 +86,10 @@ func (f *fakeManager) RemoveKey(_ context.Context, k provision.Kind) error {
 	f.kind = k
 	return f.note("RemoveKey")
 }
+func (f *fakeManager) RevealKey(_ context.Context, k provision.Kind) (provision.KeyReveal, error) {
+	f.kind = k
+	return provision.KeyReveal{APIKey: "k_secret", Source: "api"}, f.note("RevealKey")
+}
 func (f *fakeManager) Test(_ context.Context, k provision.Kind) (provision.ProviderTest, error) {
 	f.kind = k
 	return provision.ProviderTest{OK: false, Detail: "key rejected"}, f.note("Test")
@@ -212,6 +216,7 @@ func TestRoutes(t *testing.T) {
 		{"PUT", "/v1/providers/runpod", `{"api_key":"k_123456"}`, 200, "SetKey", "configured"},
 		{"DELETE", "/v1/providers/vast", "", 204, "RemoveKey", ""},
 		{"POST", "/v1/providers/quickpod/test", "", 200, "Test", "detail"},
+		{"POST", "/v1/providers/vast/key/reveal", "", 200, "RevealKey", "api_key"},
 		{"GET", "/v1/providers/runpod/offers", "", 200, "Offers", "items"},
 		{"GET", "/v1/providers/quickpod/templates", "", 200, "Templates", "items"},
 		{"GET", "/v1/machines?active=1", "", 200, "List", "items"},
@@ -411,6 +416,7 @@ func TestOpenServerGuard(t *testing.T) {
 	f, h := newEnv(t)
 	guarded := []struct{ method, path, body string }{
 		{"PUT", "/v1/providers/runpod", `{"api_key":"abcdefgh"}`},
+		{"POST", "/v1/providers/runpod/key/reveal", ""},
 		{"POST", "/v1/machines", `{"provider":"runpod","offer_id":"o1","max_price_per_hour":1}`},
 		{"POST", "/v1/machines/mch_1/start", ""},
 		{"POST", "/v1/machines/mch_1/link", ""},
@@ -442,7 +448,7 @@ func TestOpenServerGuard(t *testing.T) {
 	}
 	// with a token configured the server is not open (Auth checks the token)
 	t.Setenv("AI_TOOLKIT_AUTH", "admin-token-123")
-	for _, c := range guarded[:4] {
+	for _, c := range guarded[:5] {
 		if w := call(t, h, c.method, c.path, c.body, fromRemote); w.Code == 403 {
 			t.Errorf("auth on: %s %s refused", c.method, c.path)
 		}
@@ -463,6 +469,7 @@ func TestOpenServerRefusesRebinding(t *testing.T) {
 	}
 	guarded := []struct{ method, path, body string }{
 		{"PUT", "/v1/providers/runpod", `{"api_key":"abcdefgh"}`},
+		{"POST", "/v1/providers/runpod/key/reveal", ""},
 		{"POST", "/v1/machines", `{"provider":"runpod","offer_id":"o1","max_price_per_hour":1}`},
 		{"POST", "/v1/machines/mch_1/link", ""},
 		{"GET", "/v1/machines/mch_1/relay/v1/system", ""},

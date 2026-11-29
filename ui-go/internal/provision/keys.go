@@ -187,6 +187,30 @@ func (s *Service) RemoveKey(ctx context.Context, k Kind) error {
 	return nil
 }
 
+// KeyReveal is a provider's key, read back to copy it to another setup.
+type KeyReveal struct {
+	APIKey string `json:"api_key"`
+	Source string `json:"source"` // "api" (saved here) or "env"
+}
+
+// RevealKey returns k's key. Simulate has no real key to give.
+func (s *Service) RevealKey(ctx context.Context, k Kind) (KeyReveal, error) {
+	if _, ok := Lookup(k); !ok {
+		return KeyReveal{}, v1api.Errorf(v1api.CodeNotFound, "unknown provider")
+	}
+	key, source, err := storedKey(ctx, k)
+	if err != nil {
+		return KeyReveal{}, err
+	}
+	switch source {
+	case "":
+		return KeyReveal{}, v1api.Errorf(v1api.CodeNotFound, "No "+Label(k)+" API key yet.")
+	case sourceSim:
+		return KeyReveal{}, v1api.Errorf(v1api.CodeConflict, "Simulate mode has no real key to copy.")
+	}
+	return KeyReveal{APIKey: key, Source: source}, nil
+}
+
 // Test checks the configured key; a rejected key is ok:false, not an error.
 func (s *Service) Test(ctx context.Context, k Kind) (ProviderTest, error) {
 	c, ok := Lookup(k)

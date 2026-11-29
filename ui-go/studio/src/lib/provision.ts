@@ -48,6 +48,8 @@ export const updateProvider = (s: Server, kind: ProviderKind, u: ProviderUpdate)
 export const setKey = (s: Server, kind: ProviderKind, apiKey: string) => updateProvider(s, kind, { api_key: apiKey });
 /** Removes the stored key; a key from the server's environment still applies. */
 export const removeKey = (s: Server, kind: ProviderKind) => del<void>(s, `/v1/providers/${k(kind)}`);
+/** The stored key itself, to copy to another setup (POST: only this origin's signed-in page). */
+export const revealKey = (s: Server, kind: ProviderKind) => post<{ api_key: string; source: 'api' | 'env' }>(s, `/v1/providers/${k(kind)}/key/reveal`);
 export const testKey = (s: Server, kind: ProviderKind) => post<ProviderTest>(s, `/v1/providers/${k(kind)}/test`);
 /** Cheapest first. */
 export const offers = async (s: Server, kind: ProviderKind, q: OfferQuery = {}) =>

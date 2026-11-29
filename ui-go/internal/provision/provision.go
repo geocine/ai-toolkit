@@ -670,6 +670,7 @@ type Manager interface {
 	Providers(ctx context.Context) ([]ProviderView, error)
 	SetKey(ctx context.Context, k Kind, in ProviderUpdate) (ProviderView, error)
 	RemoveKey(ctx context.Context, k Kind) error
+	RevealKey(ctx context.Context, k Kind) (KeyReveal, error)
 	Test(ctx context.Context, k Kind) (ProviderTest, error)
 	Offers(ctx context.Context, k Kind, q OfferQuery) ([]Offer, error)
 	// Quote re-reads one offer through the 30 s quote cache (the launch

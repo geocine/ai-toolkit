@@ -4,7 +4,7 @@ import { ApiError, call, get, type Items, type Remote, type Server, type Setting
 import type { NotifyConfig } from '../lib/lifecycle';
 import { perHour, providerNames } from '../lib/machines';
 import { priceCap } from '../lib/priceCap';
-import { launch, offers as listOffers, providers, recommend, recommendAll, removeKey, setKey, templates as listTemplates, testKey } from '../lib/provision';
+import { launch, offers as listOffers, providers, recommend, recommendAll, removeKey, revealKey, setKey, templates as listTemplates, testKey } from '../lib/provision';
 import type { GpuRecommendation, Machine, Offer, OfferQuery, Provider, ProviderKind, ProviderTemplate, RecommendQuery, WhenDone } from '../lib/provisionTypes';
 import { archName, checkImage, DEFAULT_IMAGE, gb, hostModels, imageTag, minutes, modelGroups, recommendImage, type ImageCheckRequest, type ImageRecommendRequest } from '../lib/serverImage';
 import type { CheckAction, ImageCheck, ImageCheckItem, ImageRecommendation, ImageRequirements } from '../lib/serverImageTypes';
@@ -12,6 +12,7 @@ import { Dialog } from './Dialog';
 import { FitBadge, VramBadge } from './FitBadge';
 import { GpuPicks, pickBadge, pickLine } from './GpuPicks';
 import { ImageDialog } from './ImageDialog';
+import { CopySecret } from './CopySecret';
 import { CheckList, diskBreakdown, diskParts, ImageRow, imageName } from './ImageRow';
 import { Callout, Empty, ErrorNote, useLoad } from './ui';
 
@@ -810,6 +811,7 @@ function CreateForm({
                   : undefined
               }
               onRemove={p.key_source === 'api' ? dropKey : undefined}
+              onReveal={p.key_source === 'api' || p.key_source === 'env' ? async () => (await revealKey(s, p.kind)).api_key : undefined}
             />
           </>
         )}
@@ -1097,6 +1099,7 @@ function KeyStep({
   onChange,
   onCancelChange,
   onRemove,
+  onReveal,
 }: {
   p: Provider;
   configured: boolean;
@@ -1110,6 +1113,7 @@ function KeyStep({
   onChange: () => void;
   onCancelChange?: () => void;
   onRemove?: () => void;
+  onReveal?: () => Promise<string>;
 }) {
   if (configured)
     return (
@@ -1119,6 +1123,12 @@ function KeyStep({
           {p.key_source === 'sim' ? 'Simulated key' : p.key_hint ? `Key ending ${p.key_hint}` : 'Key set'}
           {p.key_source === 'env' && <span className="badge tone-quiet">From env</span>}
           {credit != null && <span className="num"> · ${credit.toFixed(2)} credit</span>}
+          {onReveal && (
+            <>
+              <span aria-hidden> · </span>
+              <CopySecret label="Copy" reveal={onReveal} />
+            </>
+          )}
           <span aria-hidden> · </span>
           <button type="button" className="link" onClick={onChange}>
             Change

@@ -273,7 +273,7 @@ func TestQuote(t *testing.T) {
 		t.Fatalf("quote %+v", o)
 	}
 	body := decode(t, e.last(t, "POST", "/api/v0/bundles/").Body)
-	if got, _ := json.Marshal(body["id"]); string(got) != `{"eq":57278070}` || body["limit"] != 1.0 || body["allocated_storage"] != 50.0 {
+	if got, _ := json.Marshal(body["ask_contract_id"]); string(got) != `{"eq":57278070}` || body["limit"] != 1.0 || body["allocated_storage"] != 50.0 {
 		t.Fatalf("quote body %v", body)
 	}
 	if _, has := body["num_gpus"]; has {

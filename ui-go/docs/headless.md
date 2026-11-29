@@ -321,6 +321,7 @@ Generic access inside the allowed roots: `datasets`, `training`, `data`, `models
 Credentials (`s3: {access_key_id, secret_access_key}`, `hf: {token}`; HF falls
 back to the HF_TOKEN setting) are accepted on create and never returned.
 - `GET /v1/remotes`, `POST /v1/remotes`, `DELETE /v1/remotes/{id}` (409 while a running job syncs or uploads to it), `POST /v1/remotes/{id}/test` → `{ok, detail}`
+- `POST /v1/remotes/{id}/credentials/reveal` → `{id, name, kind, config, credentials}`: the stored keys, to copy to another setup (POST, so a browser session counts only from this origin; an open server answers only this machine)
 - `POST /v1/uploads {remote, root, path}` or `{remote, job_id, checkpoint}` → 202 Upload
 - `GET /v1/uploads?job_id=&state=` → `{items: [Upload]}`; `GET /v1/uploads/{id}`
 - `POST /v1/uploads/{id}/retry` → Upload (queued again; 409 while queued/running)
@@ -782,6 +783,7 @@ Providers:
 - `PUT /v1/providers/{kind} {api_key?, max_running?}` → Provider (the key is checked with the provider first: 400 `provider_auth` and nothing stored when it is rejected; `max_running` 1-20, default `AITK_PROVISION_MAX_RUNNING` or 2). Guarded.
 - `DELETE /v1/providers/{kind}` → 204 (the stored key; an env key still applies)
 - `POST /v1/providers/{kind}/test` → `{ok, detail, credit}` (200 even when not ok)
+- `POST /v1/providers/{kind}/key/reveal` → `{api_key, source}`: the stored key (saved here or from env), to copy to another setup; refused in simulate mode
 - `GET /v1/providers/{kind}/offers?gpu=&min_vram_gb=&max_vram_gb=&max_price=&gpu_count=&cloud=&disk_gb=&limit=&image=&model=&show_all=&fast=` → `{items: [Offer]}`, cheapest first.
   `gpu` is a substring of the GPU name; `max_vram_gb` is exclusive (offers
   below it); `max_price` is $/h for the whole machine; `cloud` is RunPod's

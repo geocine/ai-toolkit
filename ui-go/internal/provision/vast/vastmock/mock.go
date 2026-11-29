@@ -460,6 +460,9 @@ func matches(row, q map[string]any) (bool, error) {
 		if !isMap {
 			return false, fmt.Errorf("%s: a filter must be an object of operators", field)
 		}
+		if field == "id" { // live search answers no rows on an id filter
+			return false, nil
+		}
 		val, has := row[field]
 		if !has && field == "verified" { // a search key, not a row column
 			val = row["verification"] == "verified"

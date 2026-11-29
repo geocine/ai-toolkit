@@ -223,8 +223,10 @@ func publicRelay(r *http.Request) bool {
 	return em != nil && links.Allowed(em[1])
 }
 
-// loopbackPeer is true for a direct connection from this machine: a loopback
+// LoopbackPeer is true for a direct connection from this machine: a loopback
 // RemoteAddr and no proxy header saying the request came from elsewhere.
+func LoopbackPeer(r *http.Request) bool { return loopbackPeer(r) }
+
 func loopbackPeer(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "X-Real-Ip", "Forwarded"} {
 		if r.Header.Get(h) != "" {

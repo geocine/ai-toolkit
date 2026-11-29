@@ -130,6 +130,14 @@ func HostAllowed(host string) bool {
 	return false
 }
 
+// LocalCaller is a loopback peer that also named this machine as its Host
+// (localhost, a loopback IP, AITK_PUBLIC_URL's host or AITK_ALLOWED_HOSTS).
+// A DNS-rebound page reaches the server from 127.0.0.1 too, but its Host is
+// still the attacker's name, so it is not a local caller.
+func LocalCaller(r *http.Request) bool {
+	return httpx.LoopbackPeer(r) && HostAllowed(r.Host)
+}
+
 // hostMatches: entry (host or host:port) names host as sent, or its name
 // without the port.
 func hostMatches(entry, host, name string) bool {

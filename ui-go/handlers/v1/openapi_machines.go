@@ -10,6 +10,7 @@ func init() {
 		op{"GET", "/v1/providers", "Providers", "GPU providers: capabilities, whether a key is set (never the key), running machines", nil, "", 200, "object"},
 		op{"PUT", "/v1/providers/{kind}", "Providers", "Set the provider's API key (verified first; write-only) or max_running", nil, "object", 200, "object"},
 		op{"DELETE", "/v1/providers/{kind}", "Providers", "Remove the stored key (an env key still applies)", nil, "", 204, ""},
+		op{"POST", "/v1/providers/{kind}/key/reveal", "Providers", "The stored API key itself ({api_key, source}), to copy to another setup", nil, "", 200, "object"},
 		op{"POST", "/v1/providers/{kind}/test", "Providers", "Check the key with the provider ({ok, detail, credit}; 200 even when not ok)", nil, "", 200, "object"},
 		op{"GET", "/v1/providers/{kind}/offers", "Providers", "GPU offers, cheapest first, with host facts and how well the image fits", offerQuery, "", 200, "object"},
 		op{"GET", "/v1/providers/{kind}/templates", "Providers", "The account's templates (QuickPod launches need one)", nil, "", 200, "object"},

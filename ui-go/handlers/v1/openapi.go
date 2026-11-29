@@ -75,6 +75,7 @@ var ops = []op{
 	{"POST", "/v1/remotes", "remotes", "Add a remote (credentials are write-only)", nil, "RemoteCreate", 201, "Remote"},
 	{"DELETE", "/v1/remotes/{id}", "remotes", "Remove a remote", nil, "", 204, ""},
 	{"POST", "/v1/remotes/{id}/test", "remotes", "Check a remote is reachable and writable", nil, "", 200, "RemoteTest"},
+	{"POST", "/v1/remotes/{id}/credentials/reveal", "remotes", "The remote with its stored credentials, to copy to another setup", nil, "", 200, "object"},
 	{"POST", "/v1/uploads", "remotes", "Upload a file or checkpoint to a remote", nil, "UploadCreate", 202, "Upload"},
 	{"GET", "/v1/uploads", "remotes", "Uploads", []string{"job_id:string", "state:string"}, "", 200, "items:Upload"},
 	{"GET", "/v1/uploads/{id}", "remotes", "One upload", nil, "", 200, "Upload"},

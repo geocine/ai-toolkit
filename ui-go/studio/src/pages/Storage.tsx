@@ -1,7 +1,9 @@
 // Storage: the buckets GPU servers keep runs in (/v1/remotes). The keys stay
-// on the server; the list never shows them.
-import { Check, Database, Plus, Star, Trash2 } from 'lucide-react';
+// on the server; the list never shows them. Show keys reads them back on
+// request (POST .../credentials/reveal), to copy to another setup.
+import { Check, Database, KeyRound, Plus, Star, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { call, del, get, post, type Items, type Remote, type Server } from '../lib/api';
@@ -32,6 +34,11 @@ const megaRegions = [
   ['ap-tokyo-1', 'Tokyo 1'],
   ['ap-tokyo-2', 'Tokyo 2'],
 ];
+
+const keyLabels: Record<string, string> = { access_key_id: 'Access key ID', secret_access_key: 'Secret access key', token: 'Token' };
+
+/** The last 4 characters, so the key can be recognized without showing it. */
+const masked = (v: string) => (v.length > 8 ? `••••${v.slice(-4)}` : '••••');
 
 /** What kind of store an s3 remote's endpoint is, for the list. */
 function storeLabel(r: Remote): string {
@@ -109,6 +116,7 @@ export function Storage({ server }: { server: Server }) {
   const [drop, setDrop] = useState<Remote | null>(null);
   const [dropping, setDropping] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [keys, setKeys] = useState<Record<string, Record<string, string> | 'pending' | { error: string }>>({});
 
   const set = (p: Partial<Form>) => setForm(f => (f ? { ...f, ...p } : f));
   const reload = () => {
@@ -123,6 +131,22 @@ export function Storage({ server }: { server: Server }) {
       setTests(t => ({ ...t, [r.id]: res }));
     } catch (e) {
       setTests(t => ({ ...t, [r.id]: { ok: false, detail: e instanceof Error ? e.message : String(e) } }));
+    }
+  };
+
+  const toggleKeys = async (r: Remote) => {
+    if (keys[r.id] && keys[r.id] !== 'pending') {
+      setKeys(({ [r.id]: _, ...rest }) => rest);
+      return;
+    }
+    setKeys(k => ({ ...k, [r.id]: 'pending' }));
+    try {
+      const res = await post<{ credentials: Record<string, unknown> }>(server, `/v1/remotes/${encodeURIComponent(r.id)}/credentials/reveal`);
+      const flat: Record<string, string> = {};
+      for (const [k, v] of Object.entries(res.credentials ?? {})) if (typeof v === 'string' && v) flat[k] = v;
+      setKeys(k => ({ ...k, [r.id]: flat }));
+    } catch (e) {
+      setKeys(k => ({ ...k, [r.id]: { error: e instanceof Error ? e.message : String(e) } }));
     }
   };
 
@@ -368,11 +392,36 @@ export function Storage({ server }: { server: Server }) {
                         {t.ok ? 'The bucket answers.' : t.detail}
                       </p>
                     )}
+                    {(() => {
+                      const k = keys[r.id];
+                      if (!k || k === 'pending') return null;
+                      if ('error' in k && typeof k.error === 'string' && Object.keys(k).length === 1) return <p className="task-error">{k.error}</p>;
+                      const entries = Object.entries(k as Record<string, string>);
+                      if (!entries.length) return <p className="task-meta">No keys are stored for this one.</p>;
+                      return (
+                        <dl className="storage-keys">
+                          {entries.map(([name, v]) => (
+                            <div key={name}>
+                              <dt>{keyLabels[name] ?? name}</dt>
+                              <dd className="mono">
+                                {name === 'access_key_id' ? v : masked(v)} <CopySecret value={v} />
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      );
+                    })()}
                   </div>
                   <div className="task-actions">
                     <button className="btn btn-sm btn-ghost" onClick={() => test(r)} disabled={t === 'pending'}>
                       {t === 'pending' ? 'Checking…' : 'Check'}
                     </button>
+                    {r.kind !== 'fs' && (
+                      <button className="btn btn-sm btn-ghost" onClick={() => toggleKeys(r)} disabled={keys[r.id] === 'pending'} aria-expanded={!!keys[r.id] && keys[r.id] !== 'pending'}>
+                        <KeyRound />
+                        {keys[r.id] === 'pending' ? 'Reading…' : keys[r.id] ? 'Hide keys' : 'Show keys'}
+                      </button>
+                    )}
                     {dflt !== r.name ? (
                       <button className="btn btn-sm btn-ghost" onClick={() => makeDefault(r.name)}>
                         Make default

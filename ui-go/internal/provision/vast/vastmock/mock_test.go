@@ -192,10 +192,10 @@ func TestSearchRecomputesPrice(t *testing.T) {
 		return out.Offers[0].DPHTotal, out.Offers[0].Instance.TotalHour
 	}
 	// no allocated_storage prices 8 GB (vast.md §3.3)
-	if p, s := price(`{"id":{"eq":57278070}}`); math.Abs(p-(0.44+0.2*8/720)) > 1e-9 || math.Abs(s-0.2*8/720) > 1e-9 {
+	if p, s := price(`{"ask_contract_id":{"eq":57278070}}`); math.Abs(p-(0.44+0.2*8/720)) > 1e-9 || math.Abs(s-0.2*8/720) > 1e-9 {
 		t.Errorf("8 GB: %v %v", p, s)
 	}
-	if p, _ := price(`{"id":{"eq":57278070},"allocated_storage":200}`); math.Abs(p-(0.44+0.2*200/720)) > 1e-9 {
+	if p, _ := price(`{"ask_contract_id":{"eq":57278070},"allocated_storage":200}`); math.Abs(p-(0.44+0.2*200/720)) > 1e-9 {
 		t.Errorf("200 GB: %v", p)
 	}
 }

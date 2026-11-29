@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -45,6 +44,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "PUT /v1/providers/{kind}", setKey)
 	httpx.Handle(mux, "DELETE /v1/providers/{kind}", removeKey)
 	httpx.Handle(mux, "POST /v1/providers/{kind}/test", testKey)
+	httpx.Handle(mux, "POST /v1/providers/{kind}/key/reveal", revealKey)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/offers", offers)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/templates", templates)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/setup", setup)
@@ -106,30 +106,9 @@ func kindOf(w http.ResponseWriter, r *http.Request) (provision.Kind, bool) {
 	return k, ok
 }
 
-// loopbackPeer is true for a direct connection from this machine: a loopback
-// RemoteAddr and no proxy header saying the request came from elsewhere.
-func loopbackPeer(r *http.Request) bool {
-	for _, h := range []string{"X-Forwarded-For", "X-Real-Ip", "Forwarded"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// localCaller is a loopback peer that also named this machine as its Host
-// (localhost, a loopback IP, AITK_PUBLIC_URL's host or AITK_ALLOWED_HOSTS).
-// A DNS-rebound page reaches the server from 127.0.0.1 too, but its Host is
-// still the attacker's name, so it is not a local caller. This holds in
-// either mode; studio API mode's Gate checks the same Host on every route.
-func localCaller(r *http.Request) bool {
-	return loopbackPeer(r) && studioapi.HostAllowed(r.Host)
-}
+// localCaller: studioapi.LocalCaller. This holds in either mode; studio
+// API mode's Gate checks the same Host on every route.
+func localCaller(r *http.Request) bool { return studioapi.LocalCaller(r) }
 
 // guard is the open-server guard: a server without AI_TOOLKIT_AUTH or API
 // keys rents GPUs only for requests from this machine (localCaller).
@@ -254,6 +233,23 @@ func removeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v1api.NoContent(w)
+}
+
+// revealKey answers the key itself, so it can be copied to another setup.
+// POST, so a signed-in browser's cookie counts only from this origin
+// (httpx.Auth), and an open server answers only this machine (guard).
+func revealKey(w http.ResponseWriter, r *http.Request) {
+	k, ok := kindOf(w, r)
+	if !ok || !guard(w, r) {
+		return
+	}
+	v, err := provision.Default.RevealKey(r.Context(), k)
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	v1api.OK(w, v)
 }
 
 func testKey(w http.ResponseWriter, r *http.Request) {

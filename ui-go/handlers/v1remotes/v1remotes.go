@@ -18,6 +18,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
+	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/uploads"
 	"github.com/geocine/aitoolkit/internal/v1api"
 )
@@ -28,6 +29,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "POST /v1/remotes", createRemote)
 	httpx.Handle(mux, "DELETE /v1/remotes/{id}", deleteRemote)
 	httpx.Handle(mux, "POST /v1/remotes/{id}/test", testRemote)
+	httpx.Handle(mux, "POST /v1/remotes/{id}/credentials/reveal", revealCredentials)
 	httpx.Handle(mux, "POST /v1/uploads", createUpload)
 	httpx.Handle(mux, "GET /v1/uploads", listUploads)
 	httpx.Handle(mux, "GET /v1/uploads/{id}", getUpload)
@@ -152,6 +154,32 @@ func deleteRemote(w http.ResponseWriter, r *http.Request) {
 }
 
 const testTimeout = 2 * time.Minute
+
+// revealCredentials answers a remote's stored keys, so they can be copied to
+// another setup. POST, so a signed-in browser's cookie counts only from this
+// origin (httpx.Auth); a server without AI_TOOLKIT_AUTH answers only this
+// machine.
+func revealCredentials(w http.ResponseWriter, r *http.Request) {
+	if httpx.IsOpen() && !studioapi.LocalCaller(r) {
+		v1api.Fail(w, v1api.CodeForbidden, "Set AI_TOOLKIT_AUTH on this server before it hands out stored keys.")
+		return
+	}
+	rem, err := remote.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	if rem == nil {
+		v1api.Fail(w, v1api.CodeNotFound, "remote not found")
+		return
+	}
+	creds := rem.Secret
+	if len(creds) == 0 {
+		creds = json.RawMessage(`{}`)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	v1api.OK(w, map[string]any{"id": rem.ID, "name": rem.Name, "kind": rem.Kind, "config": rem.Config, "credentials": creds})
+}
 
 func testRemote(w http.ResponseWriter, r *http.Request) {
 	rem, err := remote.Get(r.Context(), r.PathValue("id"))

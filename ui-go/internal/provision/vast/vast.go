@@ -428,7 +428,9 @@ func (adapter) Quote(ctx context.Context, key, offerID string, q provision.Offer
 		return provision.Offer{}, err
 	}
 	body := baseFilters(q)
-	body["id"] = map[string]any{"eq": id}
+	// Live /bundles/ ignores rows on an "id" filter (it answers no offers at
+	// all); the offer id is filtered as ask_contract_id.
+	body["ask_contract_id"] = map[string]any{"eq": id}
 	body["limit"] = 1
 	rows, err := search(ctx, key, body)
 	if err != nil {

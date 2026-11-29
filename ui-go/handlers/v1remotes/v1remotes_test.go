@@ -139,6 +139,24 @@ func TestRemotesCRUD(t *testing.T) {
 		t.Fatalf("list = %d %s", status, raw)
 	}
 
+	// the keys read back only on request, to copy to another setup
+	status, m, raw = h.do("POST", "/v1/remotes/r2/credentials/reveal", "")
+	creds, _ := m["credentials"].(map[string]any)
+	if status != 200 || creds["secret_access_key"] != "TOP-SECRET-VALUE" || creds["access_key_id"] != "AKID-VISIBLE" || m["kind"] != "s3" {
+		t.Fatalf("reveal = %d %s", status, raw)
+	}
+	if status, _, _ := h.do("POST", "/v1/remotes/nope/credentials/reveal", ""); status != 404 {
+		t.Fatalf("reveal missing = %d", status)
+	}
+	// an open server hands them only to this machine
+	req, _ := http.NewRequest("POST", h.srv.URL+"/v1/remotes/r2/credentials/reveal", nil)
+	req.Header.Set("X-Forwarded-For", "198.51.100.4")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 403 {
+		t.Fatalf("proxied reveal = %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+
 	if status, m, raw := h.do("POST", "/v1/remotes/"+fsID+"/test", ""); status != 200 || m["ok"] != true {
 		t.Fatalf("test fs = %d %s", status, raw)
 	}
