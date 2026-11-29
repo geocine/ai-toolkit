@@ -297,7 +297,7 @@ export interface Captioner {
   model_options: CaptionOption[]; caption_prompts: Record<string, string>; additional_sections: string[];
 }
 export interface CaptionCatalog { captioners: Captioner[]; default_config: JobConfig; options: Record<string, CaptionOption[]> }
-export interface Remote { id: string; name: string; kind: 's3' | 'hf' | 'fs'; config: Record<string, any> }
+export interface Remote { id: string; name: string; kind: 's3' | 'hf' | 'fs'; config: Record<string, any>; /** set by the server's environment: every start writes it again */ from_env?: boolean }
 export interface Upload { id: string; remote_id: string; job_id: string | null; path: string; url: string | null; state: 'queued' | 'running' | 'done' | 'failed'; bytes: number; bytes_done: number; error: string | null }
 export interface SyncStatus { remote: string | null; last_sync_at: string | null; last_error: string | null; step?: number | null; lease: { node_label: string; expires_at: string } | null }
 export interface Settings { training_folder: string; datasets_folder: string }

@@ -211,7 +211,7 @@ func schemas() map[string]any {
 		"FileListing": obj(map[string]any{"root": str(), "path": str(),
 			"items": arrayOf(obj(map[string]any{"name": str(), "type": enum("file", "dir"), "size": integer(), "modified": dateTime()}))}),
 		"FileWritten": obj(map[string]any{"root": str(), "path": str(), "size": integer(), "sha256": str()}),
-		"Remote":      obj(map[string]any{"id": str(), "name": str(), "kind": enum("s3", "hf", "fs"), "config": anyObject(), "created_at": dateTime()}),
+		"Remote":      obj(map[string]any{"id": str(), "name": str(), "kind": enum("s3", "hf", "fs"), "config": anyObject(), "created_at": dateTime(), "from_env": boolean()}),
 		"RemoteCreate": obj(map[string]any{"name": str(), "kind": enum("s3", "hf", "fs"), "config": anyObject(),
 			"credentials": anyObject()}, "name", "kind"),
 		"RemoteTest":   obj(map[string]any{"ok": boolean(), "detail": str()}),

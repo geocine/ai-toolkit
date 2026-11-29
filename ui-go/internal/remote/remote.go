@@ -90,8 +90,20 @@ type Remote struct {
 	Kind      string          `json:"kind"`
 	Config    json.RawMessage `json:"config"`
 	CreatedAt time.Time       `json:"created_at"`
-	Secret    json.RawMessage `json:"-"`
+	// FromEnv: the environment configures it (AITK_S3_*, AITK_HF_*,
+	// AITK_REMOTES), so every start writes it again: delete or change it
+	// there, not here.
+	FromEnv bool            `json:"from_env"`
+	Secret  json.RawMessage `json:"-"`
 }
+
+var fromEnv sync.Map // remote name -> true
+
+// MarkFromEnv records that the environment configures the remote named name
+// (bootstrap, at start).
+func MarkFromEnv(name string) { fromEnv.Store(name, true) }
+
+func isFromEnv(name string) bool { _, ok := fromEnv.Load(name); return ok }
 
 // NewClient builds the client for r.
 func NewClient(r *Remote) (Client, error) {
@@ -133,6 +145,7 @@ func scan(row interface{ Scan(...any) error }) (*Remote, error) {
 		return nil, err
 	}
 	r.Config, r.Secret, r.CreatedAt = json.RawMessage(config), json.RawMessage(secret), state.Time(created)
+	r.FromEnv = isFromEnv(r.Name)
 	return &r, nil
 }
 

@@ -101,6 +101,7 @@ func Apply(ctx context.Context) error {
 		if _, err := remote.Upsert(ctx, s.Name, s.Kind, s.Config, s.Credentials); err != nil {
 			return fmt.Errorf("remote %q from env: %w", s.Name, err)
 		}
+		remote.MarkFromEnv(s.Name)
 		log.Printf("bootstrap: remote %q (%s) configured from env", s.Name, s.Kind)
 	}
 	if v, ok := boolEnv("AITK_AUTO_RESUME"); ok {

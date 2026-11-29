@@ -115,3 +115,23 @@ func TestImportAllTakesCutOffRunsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteFromEnvIsMarked(t *testing.T) {
+	openState(t)
+	t.Setenv("AITK_S3_ENDPOINT", "https://s3.eu-amsterdam-1.megas4.com")
+	t.Setenv("AITK_S3_BUCKET", "loras")
+	t.Setenv("AITK_S3_ACCESS_KEY_ID", "AK")
+	t.Setenv("AITK_S3_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AITK_S3_NAME", "mega-env")
+	if err := Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := remote.Get(context.Background(), "mega-env")
+	if err != nil || r == nil || !r.FromEnv {
+		t.Fatalf("env remote %+v %v", r, err)
+	}
+	other, err := remote.Create(context.Background(), "added-in-ui", "fs", []byte(`{"path":"`+filepath.ToSlash(t.TempDir())+`"}`), nil)
+	if err != nil || other.FromEnv {
+		t.Fatalf("remote added through the API %+v %v", other, err)
+	}
+}

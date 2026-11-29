@@ -5162,3 +5162,23 @@ a.runs-row:hover {
   justify-self: start;
   font-size: 13px;
 }
+
+/* ---- storage (pages/Storage.tsx) ---- */
+
+.storage-row .task-title .badge svg {
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+}
+
+.storage-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+}
+
+.storage-ok svg {
+  width: 14px;
+  height: 14px;
+}

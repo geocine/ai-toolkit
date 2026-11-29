@@ -7,6 +7,7 @@ export type Route =
   | { page: 'new' }
   | { page: 'presets'; tab?: 'data' }
   | { page: 'lifecycle' }
+  | { page: 'storage' }
   | { page: 'servers'; create?: boolean };
 
 export function parse(hash: string): Route {
@@ -21,6 +22,8 @@ export function parse(hash: string): Route {
       return parts[1] === 'data' ? { page: 'presets', tab: 'data' } : { page: 'presets' };
     case 'lifecycle':
       return { page: 'lifecycle' };
+    case 'storage':
+      return { page: 'storage' };
     case 'servers':
       // ?create=1 opens the create dialog once (Servers drops it from the hash)
       return new URLSearchParams(query).get('create') === '1' ? { page: 'servers', create: true } : { page: 'servers' };

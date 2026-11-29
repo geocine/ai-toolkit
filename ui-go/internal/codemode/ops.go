@@ -536,7 +536,7 @@ type RemoteConfig =
   | { repo_id: string; repo_type?: "model" | "dataset"; private?: boolean; path_in_repo?: string; revision?: string }
   | { path: string };
 type RemoteCredentials = { access_key_id: string; secret_access_key: string } | { token: string };
-type Remote = { id: string; name: string; kind: "s3" | "hf" | "fs"; config: RemoteConfig; created_at: string };
+type Remote = { id: string; name: string; kind: "s3" | "hf" | "fs"; config: RemoteConfig; created_at: string; /** set by the environment (AITK_S3_*, AITK_REMOTES): every start writes it again, so change it there */ from_env: boolean };
 type UploadState = "queued" | "running" | "done" | "failed";
 type Upload = { id: string; remote_id: string; job_id: string | null; root: string; path: string; url: string | null; state: UploadState; bytes: number; bytes_done: number; sha256: string | null; error: string | null; created_at: string; updated_at: string };
 type Lease = { node_id: string; node_label: string; heartbeat_at: string; expires_at: string } | null;

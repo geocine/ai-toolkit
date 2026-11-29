@@ -1,4 +1,4 @@
-import { Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Database, Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -16,6 +16,7 @@ import { Presets } from './pages/Presets';
 import { RunView } from './pages/RunView';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
+import { Storage } from './pages/Storage';
 
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
@@ -23,6 +24,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
+  { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
 ];
 
 function Mark() {
@@ -221,6 +223,7 @@ function Shell() {
             </Trainer>
           )}
           {route.page === 'servers' && <Servers create={route.create} activeMode={activeMode} />}
+          {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>
       </main>
     </div>
