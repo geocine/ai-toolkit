@@ -17,6 +17,7 @@ import { RunView } from './pages/RunView';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
+import { UpdateNotice } from './components/UpdateNotice';
 import { McpPage } from './pages/Mcp';
 import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
@@ -307,6 +308,7 @@ export function App() {
     <AuthGate>
       <StudioProvider>
         <Shell />
+        <UpdateNotice />
       </StudioProvider>
     </AuthGate>
   );
