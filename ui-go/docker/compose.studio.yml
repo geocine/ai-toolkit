@@ -17,6 +17,9 @@
 services:
   studio:
     image: ghcr.io/geocine/aitoolkit-studio:${AITK_STUDIO_TAG:-latest}
+    # a redeploy fetches the newest image for the tag, not the copy already
+    # on the server (latest moves with every release)
+    pull_policy: always
     restart: unless-stopped
     environment:
       # required: the studio holds your provider keys, so it never runs open
