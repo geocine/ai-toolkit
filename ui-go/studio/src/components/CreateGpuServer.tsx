@@ -46,9 +46,13 @@ function requestId(): string {
 }
 
 // The passthrough rules of internal/provision/env.go, checked as the user types.
-const allowed = /^(AITK_[A-Z0-9_]{1,60}|HF_[A-Z0-9_]{1,60}|HUGGING_FACE_HUB_TOKEN|TZ)$/;
-const reserved = (k: string) =>
-  ['AI_TOOLKIT_AUTH', 'AITK_CORS_ORIGINS', 'AITK_STUDIO_URL', 'AITK_MACHINE_ID', 'PORT'].includes(k) ||
+const allowed = /^(AITK_[A-Z0-9_]{1,60}|HF_[A-Z0-9_]{1,60}|WANDB_[A-Z0-9_]{1,60}|USER_[A-Z0-9_]{1,60}|HUGGING_FACE_HUB_TOKEN|TZ|PYTORCH_CUDA_ALLOC_CONF)$/;
+// names that would redirect the machine's tokens or what it loads at start (env.go steersData)
+export const steersData = (k: string) =>
+  ['HF_ENDPOINT', 'AITK_REMOTES', 'AITK_PUBLIC_URL', 'AITK_ALLOWED_HOSTS'].includes(k) ||
+  ['AITK_BOOTSTRAP', 'AITK_IMPORT_', 'AITK_S3_', 'AITK_HF_', 'AITK_GITHUB_'].some(p => k.startsWith(p));
+export const reserved = (k: string) =>
+  ['AI_TOOLKIT_AUTH', 'AITK_CORS_ORIGINS', 'AITK_STUDIO_URL', 'AITK_MACHINE_ID', 'AITK_MODE', 'AITK_STUDIO_API_URL', 'PORT', 'PUBLIC_IPADDR'].includes(k) ||
   k.startsWith('AITK_WHEN_DONE') ||
   k.startsWith('AITK_PROVISION_') ||
   /^AITK_.*_API_KEY$/.test(k) ||
@@ -71,7 +75,8 @@ export function parseEnv(text: string, p: Provider | null, server: ServerEnv = {
     const key = line.slice(0, eq).trim();
     const value = line.slice(eq + 1).trim();
     if (reserved(key)) return { env, error: `${key} is set by the studio and cannot be passed here.` };
-    if (!allowed.test(key)) return { env, error: `${key} is not allowed. Use AITK_…, HF_…, HUGGING_FACE_HUB_TOKEN or TZ.` };
+    if (!allowed.test(key)) return { env, error: `${key} is not allowed. Use AITK_…, HF_…, WANDB_…, USER_…, HUGGING_FACE_HUB_TOKEN, TZ or PYTORCH_CUDA_ALLOC_CONF.` };
+    if (steersData(key)) return { env, error: `${key} would change where the server sends its tokens or what it loads; use the storage and Hugging Face options instead.` };
     const c = p?.capabilities;
     if (c?.env_value_max && value.length > c.env_value_max) return { env, error: `${key} is longer than ${p!.label} allows (${c.env_value_max} characters).` };
     if (c?.env_flag_string && /[\s"'`$\\;|&<>]/.test(value)) return { env, error: `${key} has a space or one of " ' \` $ \\ ; | & < >, which ${p!.label} cannot carry.` };

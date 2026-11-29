@@ -565,6 +565,9 @@ type LaunchRequest struct {
 	// SkipImageCheck is honoured only for custom (non-Go) images or
 	// registries that cannot be read, never to bypass a host-side block.
 	SkipImageCheck bool `json:"skip_image_check"`
+	// ProfileID names the launch profile the request started from (the
+	// handler applies it before decoding the body over it).
+	ProfileID string `json:"profile_id"`
 }
 
 type Machine struct {

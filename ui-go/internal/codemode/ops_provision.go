@@ -14,6 +14,32 @@ func init() {
 
 var provisionOps = []Op{
 	// GPU providers
+	// launch profiles: saved launch settings
+	{Group: "launchProfiles", Name: "list", Method: "GET", Path: "/v1/launch-profiles", Result: "{ items: LaunchProfile[]; default_id: string | null }",
+		Doc: "Saved launch settings a launch can start from (machines.launch profile_id). Secret env values are never listed (value null)."},
+	{Group: "launchProfiles", Name: "create", Method: "POST", Path: "/v1/launch-profiles", Result: "LaunchProfile",
+		Doc: "Save a launch profile. Env names follow the launch's passthrough rule (AITK_*, HF_*, WANDB_*, USER_*, HUGGING_FACE_HUB_TOKEN, TZ, PYTORCH_CUDA_ALLOC_CONF; not the ones the launch sets or that redirect tokens). warnings name providers whose env limits the profile breaks.",
+		Params: []Param{p("name", "string", "body", ""), opt("image", "string", "body", ""), opt("disk_gb", "number", "body", "20 to 2000"),
+			opt("gpu_count", "number", "body", "RunPod"), opt("cloud", `"secure" | "community"`, "body", "RunPod"), opt("template_id", "string", "body", "QuickPod"),
+			opt("when_done", "WhenDone", "body", ""), opt("copy_remote", "string", "body", `storage name; "" = none`),
+			opt("copy_hf_token", "boolean", "body", ""), opt("copy_notify", "boolean", "body", ""), opt("self_destroy_key", "boolean", "body", ""),
+			opt("env", "{ name: string; value: string; secret?: boolean }[]", "body", "")}},
+	{Group: "launchProfiles", Name: "get", Method: "GET", Path: "/v1/launch-profiles/{id}", Result: "LaunchProfile", Doc: "One launch profile by id or name.",
+		Params: []Param{p("id", "string", "path", "")}},
+	{Group: "launchProfiles", Name: "update", Method: "PUT", Path: "/v1/launch-profiles/{id}", Result: "LaunchProfile",
+		Doc: "Replace a launch profile (every field; one left out is unset). A secret env entry sent without value keeps its stored value.",
+		Params: []Param{p("id", "string", "path", ""), p("name", "string", "body", ""), opt("image", "string", "body", ""), opt("disk_gb", "number", "body", ""),
+			opt("gpu_count", "number", "body", ""), opt("cloud", `"secure" | "community"`, "body", ""), opt("template_id", "string", "body", ""),
+			opt("when_done", "WhenDone", "body", ""), opt("copy_remote", "string", "body", ""), opt("copy_hf_token", "boolean", "body", ""),
+			opt("copy_notify", "boolean", "body", ""), opt("self_destroy_key", "boolean", "body", ""),
+			opt("env", "{ name: string; value?: string; secret?: boolean }[]", "body", "")}},
+	{Group: "launchProfiles", Name: "delete", Method: "DELETE", Path: "/v1/launch-profiles/{id}", Result: "null", Doc: "Delete a launch profile.",
+		Params: []Param{p("id", "string", "path", "")}},
+	{Group: "launchProfiles", Name: "setDefault", Method: "PUT", Path: "/v1/launch-profiles/default", Result: "{ items: LaunchProfile[]; default_id: string | null }",
+		Doc: "Set the profile the studio preselects (null clears). A launch without profile_id never uses it.", Params: []Param{p("id", "string | null", "body", "")}},
+	{Group: "launchProfiles", Name: "reveal", Method: "POST", Path: "/v1/launch-profiles/{id}/reveal", Result: "{ env: Record<string, string> }",
+		Doc: "Every env value, secrets included, to copy to another setup. They are secrets: give them only to the person asking, never into logs or files.",
+		Params: []Param{p("id", "string", "path", "")}},
 	{Group: "providers", Name: "list", Method: "GET", Path: "/v1/providers", Result: "Items<Provider>",
 		Doc: "GPU providers this server can rent from (RunPod, Vast.ai, QuickPod): capabilities, whether a key is configured (the key itself is never returned), running machines and max_running. Makes no provider calls; simulated is true in simulate mode."},
 	{Group: "providers", Name: "setKey", Method: "PUT", Path: "/v1/providers/{kind}", Result: "Provider",
@@ -66,6 +92,7 @@ var provisionOps = []Op{
 			opt("copy_hf_token", "boolean", "body", "copy this server's Hugging Face token"), opt("copy_notify", "boolean", "body", "copy this server's notification sinks"),
 			opt("when_done", "WhenDone", "body", "default destroy with copy_remote (QuickPod also needs self_destroy_key), else keep"),
 			opt("self_destroy_key", "boolean", "body", "put the account key in the machine's env so it can delete itself"),
+			opt("profile_id", "string", "body", "start from a launch profile (launchProfiles.list); fields sent here win over it"),
 			opt("env", "Record<string, string>", "body", "extra AITK_*, HF_* or TZ variables"),
 			opt("skip_image_check", "boolean", "body", "only for custom images or registries that cannot be read; never skips a host block")}},
 	{Group: "machines", Name: "get", Method: "GET", Path: "/v1/machines/{id}", Result: "Machine",
@@ -150,6 +177,7 @@ interface ProviderTemplate { id: string; name: string; image: string; ours: bool
 interface LaunchRequest { provider: ProviderKind; offer_id: string; max_price_per_hour: number; request_id?: string; name?: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: 'secure' | 'community'; template_id?: string; cors_origins?: string[]; studio_url?: string; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; when_done?: WhenDone; self_destroy_key?: boolean; env?: Record<string, string>; skip_image_check?: boolean }
 interface Machine { id: string; name: string; label: string; provider: ProviderKind; provider_id: string; status: MachineStatus; problem: MachineProblem | null; detail: string; provider_status: string; gpu: string; gpu_count: number; vram_gb: number; location: string; image: string; image_digest: string | null; image_launch_ref: string | null; image_warnings: string[]; disk_gb: number; base_url: string | null; secure: boolean; tunnel: boolean; relay_path: string; price_per_hour: number | null; stopped_price_per_hour: number | null; when_done: WhenDone; self_destroy_key: boolean; copied_remote: string; actions: ('stop' | 'start' | 'terminate' | 'forget')[]; self: boolean; simulated: boolean; warnings: string[]; created_at: string; updated_at: string; ready_at: string | null; ended_at: string | null }
 interface MachinePatch { name?: string; token?: string }
+interface LaunchProfile { id: string; name: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: "secure" | "community"; template_id?: string; when_done?: WhenDone; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; self_destroy_key?: boolean; env: { name: string; value: string | null; secret: boolean }[]; warnings: string[]; default: boolean; created_at: string; updated_at: string }
 interface MachineLink { name: string; base_url: string; token: string; secure: boolean; tunnel: boolean; relay_path: string }
 interface MachineLogs { text: string; source: string; truncated: boolean }
 interface GuideEnv { name: string; value: string; secret: boolean; note: string }

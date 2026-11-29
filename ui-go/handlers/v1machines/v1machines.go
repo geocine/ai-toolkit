@@ -51,6 +51,8 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/providers/{kind}/instances", instances)
 	httpx.Handle(mux, "POST /v1/providers/{kind}/adopt", adopt)
 
+	registerProfiles(mux)
+
 	httpx.Handle(mux, "GET /v1/machines", listMachines)
 	httpx.Handle(mux, "POST /v1/machines", launch)
 	httpx.Handle(mux, "GET /v1/machines/{id}", getMachine)
@@ -378,12 +380,28 @@ func launch(w http.ResponseWriter, r *http.Request) {
 	}
 	var req provision.LaunchRequest
 	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	// a launch profile first, then the body over it: a key the request sends
+	// wins (false and "" included), a key it leaves out keeps the profile's
+	profileRemote := false
+	var pid string
+	if raw, ok := fields["profile_id"]; ok && json.Unmarshal(raw, &pid) == nil && pid != "" {
+		var err error
+		if profileRemote, err = provision.ApplyProfile(r.Context(), pid, &req); err != nil {
+			v1api.Respond(w, r, err)
+			return
+		}
+	}
+	resolved := req.ProfileID // the id, when profile_id named it by name
 	if err := json.Unmarshal(body, &req); err != nil {
 		v1api.Fail(w, v1api.CodeInvalidRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	_ = json.Unmarshal(body, &fields)
-	if _, named := fields["copy_remote"]; !named {
+	req.ProfileID = resolved
+	if _, named := fields["copy_remote"]; !named && !profileRemote {
 		// results go to the default remote unless the launch says otherwise
 		// ("copy_remote": "" launches with none)
 		if v, ok, _ := state.Setting(r.Context(), state.SettingSyncRemoteDefault); ok && v != "" {

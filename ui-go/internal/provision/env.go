@@ -24,9 +24,45 @@ var (
 	notifyConfig = notify.Current
 )
 
-// passthroughKey is what LaunchRequest.env may set. HF_* includes HF_HOME,
-// which puts the model cache on a volume (IMAGE-PLAN §3.4).
-var passthroughKey = regexp.MustCompile(`^(AITK_[A-Z0-9_]{1,60}|HF_[A-Z0-9_]{1,60}|HUGGING_FACE_HUB_TOKEN|TZ)$`)
+// passthroughKey is what LaunchRequest.env (and a launch profile) may set:
+// an allow-list, never a denylist. HF_* includes HF_HOME, which puts the
+// model cache on a volume (IMAGE-PLAN §3.4); WANDB_* is Weights & Biases;
+// USER_* is free for the user's own scripts and touches nothing here.
+var passthroughKey = regexp.MustCompile(`^(AITK_[A-Z0-9_]{1,60}|HF_[A-Z0-9_]{1,60}|WANDB_[A-Z0-9_]{1,60}|USER_[A-Z0-9_]{1,60}|HUGGING_FACE_HUB_TOKEN|TZ|PYTORCH_CUDA_ALLOC_CONF)$`)
+
+// PassthroughHint names what env may hold, for refusals.
+const PassthroughHint = "AITK_*, HF_*, WANDB_*, USER_*, HUGGING_FACE_HUB_TOKEN, TZ and PYTORCH_CUDA_ALLOC_CONF"
+
+// steersData: names the allow-list lets through that would change where the
+// worker sends its tokens or what it downloads and runs at boot. The launch's
+// own options (copy_remote, copy_hf_token) set the storage ones.
+func steersData(k string) bool {
+	switch k {
+	case "HF_ENDPOINT", "AITK_REMOTES", "AITK_PUBLIC_URL", "AITK_ALLOWED_HOSTS":
+		return true
+	}
+	for _, p := range []string{"AITK_BOOTSTRAP", "AITK_IMPORT_", "AITK_S3_", "AITK_HF_", "AITK_GITHUB_"} {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckEnvName is the name rule of env passthrough: nil when a launch (or a
+// launch profile) may set k.
+func CheckEnvName(k string) error {
+	if reservedEnv(k) {
+		return envInvalid("env %s is set by the launch itself; it can't be passed in env", k)
+	}
+	if !passthroughKey.MatchString(k) {
+		return envInvalid("env %s isn't allowed: env passes only %s", k, PassthroughHint)
+	}
+	if steersData(k) {
+		return envInvalid("env %s changes where the GPU server sends its tokens or what it loads at start; use the launch options (storage, Hugging Face token) instead", k)
+	}
+	return nil
+}
 
 // QuickPod carries env inside one docker_options string ("-e K=V ...") that
 // its host agent runs through sh -c unquoted, so keys and values are held to
@@ -142,14 +178,11 @@ func BuildEnv(ctx context.Context, req LaunchRequest, kind Kind, machineID, toke
 	}
 	slices.Sort(names)
 	for _, k := range names {
-		if reservedEnv(k) {
-			return nil, nil, envInvalid("env %s is set by the launch itself; it can't be passed in env", k)
-		}
-		if !passthroughKey.MatchString(k) {
-			return nil, nil, envInvalid("env %s isn't allowed: env passes only AITK_*, HF_*, HUGGING_FACE_HUB_TOKEN and TZ", k)
-		}
 		if _, set := env[k]; set {
 			return nil, nil, envInvalid("env %s is already set by this launch's options", k)
+		}
+		if err := CheckEnvName(k); err != nil {
+			return nil, nil, err
 		}
 		if v := req.Env[k]; v != "" {
 			env[k] = v

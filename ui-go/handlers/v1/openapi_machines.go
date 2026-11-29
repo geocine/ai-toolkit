@@ -7,6 +7,13 @@ func init() {
 	offerQuery := []string{"gpu:string", "min_vram_gb:integer", "max_price:number", "gpu_count:integer", "cloud:string",
 		"disk_gb:integer", "limit:integer", "image:string", "model:string", "show_all:boolean", "fast:boolean", "max_vram_gb:integer"}
 	ops = append(ops,
+		op{"GET", "/v1/launch-profiles", "Launch profiles", "Saved launch settings ({items, default_id}); secret env values are never listed", nil, "", 200, "object"},
+		op{"POST", "/v1/launch-profiles", "Launch profiles", "Save a launch profile (image, disk, storage, when done, env)", nil, "object", 201, "object"},
+		op{"PUT", "/v1/launch-profiles/default", "Launch profiles", "Set the profile the studio preselects ({id}; null clears)", nil, "object", 200, "object"},
+		op{"GET", "/v1/launch-profiles/{id}", "Launch profiles", "One launch profile", nil, "", 200, "object"},
+		op{"PUT", "/v1/launch-profiles/{id}", "Launch profiles", "Replace a launch profile (a secret sent without a value keeps its value)", nil, "object", 200, "object"},
+		op{"DELETE", "/v1/launch-profiles/{id}", "Launch profiles", "Delete a launch profile", nil, "", 204, ""},
+		op{"POST", "/v1/launch-profiles/{id}/reveal", "Launch profiles", "Every env value of a profile, secrets included, to copy them", nil, "", 200, "object"},
 		op{"GET", "/v1/providers", "Providers", "GPU providers: capabilities, whether a key is set (never the key), running machines", nil, "", 200, "object"},
 		op{"PUT", "/v1/providers/{kind}", "Providers", "Set the provider's API key (verified first; write-only) or max_running", nil, "object", 200, "object"},
 		op{"DELETE", "/v1/providers/{kind}", "Providers", "Remove the stored key (an env key still applies)", nil, "", 204, ""},

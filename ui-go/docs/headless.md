@@ -654,6 +654,23 @@ attempts with backoff (honoring `Retry-After`) on network errors, 429 and 5xx.
 Sinks from `AITK_NOTIFY` are `source: env` and are replaced at every boot;
 API ones persist (fork setting `notify.config`).
 
+### Launch profiles
+
+Saved launch settings: image, disk, GPU count and cloud (RunPod), template
+(QuickPod), when done, storage to copy, the Hugging Face token and
+notification copies, and environment variables. Secret env values are
+write-only like provider keys. Writes and reveal are guarded like launches.
+
+- `GET /v1/launch-profiles` → `{items: [LaunchProfile], default_id}`; a secret's `value` is `null`.
+  `warnings` names the providers whose env limits the profile breaks (QuickPod's value charset, Vast's 256 characters per value).
+- `POST /v1/launch-profiles {name, image?, disk_gb?, gpu_count?, cloud?, template_id?, when_done?, copy_remote?, copy_hf_token?, copy_notify?, self_destroy_key?, env?: [{name, value, secret?}]}` → **201** LaunchProfile.
+  Env names follow the launch's rule above; 409 for a name already used.
+- `GET /v1/launch-profiles/{id}` (id or name) → LaunchProfile
+- `PUT /v1/launch-profiles/{id}` → LaunchProfile: replaces every field; a `secret` entry sent without `value` keeps its stored value.
+- `DELETE /v1/launch-profiles/{id}` → 204 (clears the default when it was this one)
+- `PUT /v1/launch-profiles/default {id | null}` → the list: the profile the studio preselects. A launch without `profile_id` never uses it.
+- `POST /v1/launch-profiles/{id}/reveal` → `{env: {name: value}}`, secrets included, `Cache-Control: no-store`.
+
 ### When done
 `internal/lifecycle` watches the queues. When nothing is queued, running or
 stopping and the training run that ended last ended `completed` (`on: any`:
@@ -837,10 +854,19 @@ self_destroy_key?, env?, skip_image_check?}`:
   `invalid_config`, because results must be kept somewhere;
 - `self_destroy_key` puts the account key into the machine's env so it can
   delete itself (RunPod, QuickPod; Vast has its own per-instance key);
-- `env` adds `AITK_*`, `HF_*`, `HUGGING_FACE_HUB_TOKEN` or `TZ` variables;
-  reserved names (`AI_TOOLKIT_AUTH`, `AITK_CORS_ORIGINS`, `AITK_WHEN_DONE*`,
-  `AITK_PROVISION_*`, `AITK_*_API_KEY`, provider prefixes, ...) and values
-  over a provider's limits are 422 naming the variable, never echoing it;
+- `env` adds `AITK_*`, `HF_*`, `WANDB_*`, `USER_*`, `HUGGING_FACE_HUB_TOKEN`,
+  `TZ` or `PYTORCH_CUDA_ALLOC_CONF` variables (an allow-list); reserved names
+  (`AI_TOOLKIT_AUTH`, `AITK_CORS_ORIGINS`, `AITK_WHEN_DONE*`,
+  `AITK_PROVISION_*`, `AITK_*_API_KEY`, provider prefixes, ...), names that
+  would redirect the machine's tokens or what it loads at start (`HF_ENDPOINT`,
+  `AITK_REMOTES`, `AITK_BOOTSTRAP*`, `AITK_IMPORT_*`, `AITK_S3_*`, `AITK_HF_*`,
+  `AITK_PUBLIC_URL`, `AITK_ALLOWED_HOSTS`, `AITK_GITHUB_*`: use `copy_remote`
+  and `copy_hf_token`) and values over a provider's limits are 422 naming the
+  variable, never echoing it;
+- `profile_id` starts from a launch profile (by id or name): the profile's
+  settings and env first, then every key this request sends over them (an
+  explicit `false` or `""` wins; a key left out keeps the profile's). A profile
+  that sets `copy_remote` (even `""`) is not replaced by the default storage;
 - `skip_image_check` is honoured only for custom images or registries that
   cannot be read, never to skip a host-side block.
 

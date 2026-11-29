@@ -686,7 +686,7 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest, origin string) 
 func envValues(env map[string]string) []string {
 	var out []string
 	for _, v := range env {
-		if len(v) >= 8 {
+		if len(v) >= 4 {
 			out = append(out, v)
 		}
 	}

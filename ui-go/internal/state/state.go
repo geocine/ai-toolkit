@@ -169,6 +169,15 @@ var migrations = []string{
 		seen_ms    INTEGER NOT NULL,
 		expires_ms INTEGER NOT NULL
 	);`,
+	// 8: launch profiles (internal/provision/profiles.go); env holds secret values
+	`CREATE TABLE launch_profiles (
+		id         TEXT PRIMARY KEY,
+		name       TEXT NOT NULL UNIQUE,
+		spec       TEXT NOT NULL,
+		env        TEXT NOT NULL DEFAULT '{}',
+		created_ms INTEGER NOT NULL,
+		updated_ms INTEGER NOT NULL
+	);`,
 }
 
 // NodeID identifies this server (stable across restarts, new per database):
