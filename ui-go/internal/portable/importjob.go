@@ -30,6 +30,11 @@ type RemoteJob struct {
 	Lease     *Lease    `json:"lease"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Datasets  []string  `json:"datasets"`
+	// the pick and the rating kept with the run (null when none)
+	Chosen  *state.Chosen  `json:"chosen"`
+	Outcome *state.Outcome `json:"outcome"`
+	// DatasetFiles: files the latest attempt started from (0 = not recorded)
+	DatasetFiles int `json:"dataset_files"`
 }
 
 // ListRemoteJobs reads every manifest under jobs/ on the remote.
@@ -56,8 +61,12 @@ func ListRemoteJobs(ctx context.Context, remoteName string) ([]RemoteJob, error)
 		if err != nil || m == nil {
 			continue
 		}
+		n := 0
+		for _, d := range m.DatasetsAtStart {
+			n += len(d.Files)
+		}
 		out = append(out, RemoteJob{Name: m.Name, Step: m.Step, State: m.State, Lease: m.Lease,
-			UpdatedAt: m.UpdatedAt, Datasets: m.Datasets})
+			UpdatedAt: m.UpdatedAt, Datasets: m.Datasets, Chosen: m.Chosen, Outcome: m.Outcome, DatasetFiles: n})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

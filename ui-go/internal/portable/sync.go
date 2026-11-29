@@ -169,6 +169,7 @@ func syncJob(ctx context.Context, j *store.Job, r *remote.Remote, c remote.Clien
 	if err != nil {
 		return nil, nil, fmt.Errorf("job config: %w", err)
 	}
+	var started []DatasetManifest
 	for _, n := range names {
 		key := r.ID + "\x00" + n
 		pushedMu.Lock()
@@ -177,9 +178,11 @@ func syncJob(ctx context.Context, j *store.Job, r *remote.Remote, c remote.Clien
 		if done && reason != ReasonStart && reason != ReasonManual {
 			continue
 		}
-		if err := pushDataset(ctx, c, dsRoot, n); err != nil {
+		files, err := pushDataset(ctx, c, dsRoot, n)
+		if err != nil {
 			return nil, nil, err
 		}
+		started = append(started, DatasetManifest{Name: n, Files: files})
 		pushedMu.Lock()
 		pushed[key] = true
 		pushedMu.Unlock()
@@ -275,6 +278,29 @@ func syncJob(ctx context.Context, j *store.Job, r *remote.Remote, c remote.Clien
 	}
 	if m.Attempts, err = state.Attempts(ctx, j.ID); err != nil {
 		return nil, nil, err
+	}
+	// what this attempt trained on: recorded at its start, carried after
+	if reason == ReasonStart && len(started) > 0 {
+		if b, err := json.Marshal(started); err == nil {
+			if err := state.SetDatasetsAtStart(ctx, j.ID, b); err != nil {
+				log.Printf("portable: dataset snapshot of %s: %v", j.Name, err)
+			}
+		}
+	}
+	m.DatasetsAtStart = loadSnapshot(ctx, j.ID)
+	if m.DatasetsAtStart == nil && prev != nil {
+		m.DatasetsAtStart = prev.DatasetsAtStart
+	}
+	// the pick and the rating: this server's, else what the studio set on the remote
+	m.Chosen, _ = state.GetChosen(ctx, j.ID)
+	m.Outcome, _ = state.GetOutcome(ctx, j.ID)
+	if prev != nil {
+		if m.Chosen == nil {
+			m.Chosen = prev.Chosen
+		}
+		if m.Outcome == nil {
+			m.Outcome = prev.Outcome
+		}
 	}
 	// a job that is not running here holds no lease, whatever triggered the
 	// sync (a late checkpoint event after the final sync used to re-take it)

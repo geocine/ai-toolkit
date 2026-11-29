@@ -47,18 +47,27 @@ func scanDataset(ctx context.Context, dir string) ([]DatasetFile, error) {
 	return out, err
 }
 
-// pushDataset uploads the dataset's missing blobs and its manifest.
-func pushDataset(ctx context.Context, c remote.Client, datasetsRoot, name string) error {
+// pushDataset uploads the dataset's missing blobs and its manifest, and
+// returns the files it found.
+func pushDataset(ctx context.Context, c remote.Client, datasetsRoot, name string) ([]DatasetFile, error) {
+	files, err := pushDatasetFiles(ctx, c, datasetsRoot, name)
+	if files == nil {
+		files = []DatasetFile{}
+	}
+	return files, err
+}
+
+func pushDatasetFiles(ctx context.Context, c remote.Client, datasetsRoot, name string) ([]DatasetFile, error) {
 	if err := ValidName(name); err != nil {
-		return err
+		return nil, err
 	}
 	dir := filepath.Join(datasetsRoot, name)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return fmt.Errorf("dataset %s not found at %s", name, dir)
+		return nil, fmt.Errorf("dataset %s not found at %s", name, dir)
 	}
 	files, err := scanDataset(ctx, dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	have := map[string]bool{}
 	if objs, err := c.List(ctx, "blobs/"); err == nil {
@@ -74,10 +83,10 @@ func pushDataset(ctx context.Context, c remote.Client, datasetsRoot, name string
 			have[f.SHA256] = true
 			continue
 		} else if !errors.Is(err, remote.ErrNotFound) {
-			return err
+			return nil, err
 		}
 		if _, err := c.Put(ctx, blobKey(f.SHA256), filepath.Join(dir, filepath.FromSlash(f.Path)), nil); err != nil {
-			return fmt.Errorf("upload %s/%s: %w", name, f.Path, err)
+			return nil, fmt.Errorf("upload %s/%s: %w", name, f.Path, err)
 		}
 		have[f.SHA256] = true
 	}
@@ -86,12 +95,12 @@ func pushDataset(ctx context.Context, c remote.Client, datasetsRoot, name string
 	}
 	b, err := json.MarshalIndent(DatasetManifest{Name: name, Files: files}, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if old, err := c.GetBytes(ctx, datasetKey(name)); err == nil && bytes.Equal(old, b) {
-		return nil
+		return files, nil
 	}
-	return c.PutBytes(ctx, datasetKey(name), b)
+	return files, c.PutBytes(ctx, datasetKey(name), b)
 }
 
 // restoreDataset brings datasets/<name> to this server. An identical local

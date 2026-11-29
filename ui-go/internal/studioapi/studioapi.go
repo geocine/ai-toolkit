@@ -168,8 +168,11 @@ func Allowed(method, path string) bool {
 	if !strings.HasPrefix(path, "/v1/") || method == http.MethodGet || method == http.MethodHead {
 		return true
 	}
-	// deleting a run's copy on a remote needs only the remote, not the trainer
+	// deleting a run's copy on a remote, or rating it, needs only the remote
 	if method == http.MethodDelete && strings.HasPrefix(path, "/v1/portable/jobs/") {
+		return true
+	}
+	if method == http.MethodPut && strings.HasPrefix(path, "/v1/portable/jobs/") && strings.HasSuffix(path, "/outcome") {
 		return true
 	}
 	return !underAny(path, writeRoots)

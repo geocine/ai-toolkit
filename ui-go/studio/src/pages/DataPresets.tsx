@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Confirm } from '../components/Dialog';
 import { LoadDialog, TaskProgress, type LoadSource } from '../components/LoadDialog';
 import { Empty, ErrorNote, Progress, Section, StatePill, useLoad } from '../components/ui';
-import { del, get, signedDownload, type BundleTask, type BundleUpload, type Items, type LibraryBundle, type PortableDeleted, type PortableFile, type PortableFileLink, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
+import { call, del, get, signedDownload, type BundleTask, type BundleUpload, type Items, type LibraryBundle, type PortableDeleted, type PortableFile, type PortableFileLink, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
 import {
   dropTransfer,
   infoFromSummary,
@@ -23,6 +23,7 @@ import { ago, bytes, duration } from '../lib/format';
 import { href } from '../lib/route';
 import { useStored } from '../lib/store';
 import { Select } from '../components/Select';
+import { Rating, RatingBadge } from '../components/Rating';
 
 const RECENT_MS = 3600 * 1000;
 
@@ -312,9 +313,12 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
                   <div className="task-main">
                     <p className="task-title">
                       <span className="ellipsis">{j.name}</span>
+                      <RatingBadge outcome={j.outcome} />
                     </p>
                     <p className="task-meta num">
                       Step {j.step.toLocaleString()} · {j.state} · synced {ago(j.updated_at)}
+                      {j.chosen?.file && <> · chosen {j.chosen.file}</>}
+                      {(j.dataset_files ?? 0) > 0 && <> · trained on {j.dataset_files} files</>}
                       {live(j) && <> · training on {j.lease?.node_label}</>}
                       {j.datasets.length > 0 && <> · dataset {j.datasets.join(', ')}</>}
                     </p>
@@ -329,7 +333,22 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
                       Delete
                     </button>
                   </div>
-                  {openRun === j.name && <RunFilesList server={server} remote={remote} name={j.name} />}
+                  {openRun === j.name && (
+                    <>
+                      {!live(j) && (
+                        <Rating
+                          outcome={j.outcome}
+                          onRate={async o => {
+                            const path = `/v1/portable/jobs/${encodeURIComponent(j.name)}/outcome?remote=${encodeURIComponent(remote)}`;
+                            if (o) await call(server, 'PUT', path, o);
+                            else await del(server, path);
+                            runs.reload();
+                          }}
+                        />
+                      )}
+                      <RunFilesList server={server} remote={remote} name={j.name} />
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

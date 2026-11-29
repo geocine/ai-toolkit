@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/geocine/aitoolkit/internal/artifacts"
+	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/v1api"
@@ -387,7 +388,62 @@ func chooseCheckpoint(w http.ResponseWriter, r *http.Request) {
 		v1api.Internal(w, r, err)
 		return
 	}
+	portable.PushMeta(ctx, j.ID)
 	respondJob(w, r, http.StatusOK, j.ID)
+}
+
+// rateJob is PUT /v1/jobs/{id}/outcome {rating, note?}: how the run turned
+// out (great, okay, poor); DELETE clears it. It goes to the sync remote too.
+func rateJob(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	j, ok := loadJob(w, r)
+	if !ok {
+		return
+	}
+	var o *state.Outcome
+	if r.Method != http.MethodDelete {
+		var ok bool
+		if o, ok = decodeOutcome(w, r); !ok {
+			return
+		}
+	}
+	if err := state.SetOutcome(ctx, j.ID, o); err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	portable.PushMeta(ctx, j.ID)
+	respondJob(w, r, http.StatusOK, j.ID)
+}
+
+func decodeOutcome(w http.ResponseWriter, r *http.Request) (*state.Outcome, bool) {
+	var b struct {
+		Rating string `json:"rating"`
+		Note   string `json:"note"`
+	}
+	if !v1api.Decode(w, r, &b) {
+		return nil, false
+	}
+	o, err := state.NewOutcome(b.Rating, b.Note)
+	if err != nil {
+		v1api.Fail(w, v1api.CodeInvalidRequest, err.Error())
+		return nil, false
+	}
+	return o, true
+}
+
+// datasetSnapshot is GET /v1/jobs/{id}/dataset-snapshot: what each dataset
+// held when the run's latest attempt started, against what it holds now.
+func datasetSnapshot(w http.ResponseWriter, r *http.Request) {
+	j, ok := loadJob(w, r)
+	if !ok {
+		return
+	}
+	s, err := portable.JobSnapshot(r.Context(), j.ID)
+	if err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	v1api.OK(w, s)
 }
 
 // cachedHash is the file's sha256, cached in file_hashes by path, size and

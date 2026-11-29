@@ -13,11 +13,14 @@ import {
   streamEvents,
   trainingFilePath,
   type Checkpoint,
+  type DatasetSnapshot,
   type Items,
   type Job,
+  type JobState,
   type LossSeries,
   type Remote,
   type Sample,
+  type Server,
   type SyncStatus,
   type Upload,
 } from '../lib/api';
@@ -26,6 +29,7 @@ import { ago, bytes, duration, stepsPerSecond } from '../lib/format';
 import { href } from '../lib/route';
 import { totalSteps } from './Runs';
 import { Select } from '../components/Select';
+import { Rating } from '../components/Rating';
 
 const ACTIVE = ['queued', 'starting', 'running', 'stopping'];
 
@@ -301,6 +305,16 @@ export function RunView({ id }: { id: string }) {
         </div>
       </Section>
 
+      {(['completed', 'stopped', 'failed', 'interrupted'] as JobState[]).includes(j.state) && (
+        <Section title="How did it turn out?" description="Your rating stays with the run, on its storage too, to learn which settings work.">
+          <Rating
+            outcome={j.outcome}
+            onRate={async o => job.setData(o ? await call<Job>(server, 'PUT', `/v1/jobs/${j.id}/outcome`, o) : await call<Job>(server, 'DELETE', `/v1/jobs/${j.id}/outcome`))}
+          />
+          <TrainedOn server={server} jobId={j.id} />
+        </Section>
+      )}
+
       <Section title="Checkpoints">
         <Checkpoints job={j} items={ckpts} remotes={remotes.data?.items ?? []} uploads={uploads.data?.items ?? []} onUpload={uploads.reload} onJob={job.setData} />
       </Section>
@@ -333,6 +347,31 @@ export function RunView({ id }: { id: string }) {
           document.body,
         )}
     </>
+  );
+}
+
+/** What the run's latest attempt started from, against the dataset now. */
+function TrainedOn({ server, jobId }: { server: Server; jobId: string }) {
+  const snap = useLoad(server, s => get<DatasetSnapshot>(s, `/v1/jobs/${jobId}/dataset-snapshot`).catch(() => null), [jobId]);
+  const d = snap.data;
+  if (!d?.recorded) return null;
+  return (
+    <ul className="trained-on">
+      {d.datasets.map(x => {
+        const n = x.added.length + x.removed.length + x.changed.length;
+        const parts = [
+          x.changed.length ? `${x.changed.length} changed` : '',
+          x.added.length ? `${x.added.length} added` : '',
+          x.removed.length ? `${x.removed.length} removed` : '',
+        ].filter(Boolean);
+        return (
+          <li key={x.name} className="quiet-note" title={[...x.changed, ...x.added, ...x.removed].slice(0, 20).join('\n') || undefined}>
+            Trained on <strong>{x.name}</strong>: {x.images} images, {x.files} files with captions.{' '}
+            {x.missing ? 'The dataset is no longer on this server.' : n ? `Since then: ${parts.join(', ')}.` : 'Unchanged since.'}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

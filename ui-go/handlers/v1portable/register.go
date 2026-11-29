@@ -12,6 +12,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/httpx"
 	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/v1api"
 	"github.com/geocine/aitoolkit/internal/worker"
@@ -27,6 +28,8 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}", deleteRun)
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files", runFiles)
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files/link", runFileLink)
+	httpx.Handle(mux, "PUT /v1/portable/jobs/{name}/outcome", rateRun)
+	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}/outcome", rateRun)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/sync", getSync)
 	httpx.Handle(mux, "POST /v1/jobs/{id}/sync", postSync)
 }
@@ -80,6 +83,36 @@ func runFiles(w http.ResponseWriter, r *http.Request) {
 
 // runFileLink is a direct download link for one file (?remote=&key=), good
 // for 15 minutes. The file comes straight from the store, not through here.
+// rateRun is PUT /v1/portable/jobs/{name}/outcome?remote= {rating, note?}:
+// rates a run kept on a remote (its server may be gone); DELETE clears it.
+func rateRun(w http.ResponseWriter, r *http.Request) {
+	rem := r.URL.Query().Get("remote")
+	if rem == "" {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "remote is required")
+		return
+	}
+	var o *state.Outcome
+	if r.Method != http.MethodDelete {
+		var b struct {
+			Rating string `json:"rating"`
+			Note   string `json:"note"`
+		}
+		if !v1api.Decode(w, r, &b) {
+			return
+		}
+		var err error
+		if o, err = state.NewOutcome(b.Rating, b.Note); err != nil {
+			v1api.Fail(w, v1api.CodeInvalidRequest, err.Error())
+			return
+		}
+	}
+	if err := portable.RateRemote(r.Context(), rem, r.PathValue("name"), o); err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, map[string]any{"name": r.PathValue("name"), "outcome": o})
+}
+
 func runFileLink(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("remote") == "" || q.Get("key") == "" {

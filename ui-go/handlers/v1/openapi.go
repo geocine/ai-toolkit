@@ -60,6 +60,9 @@ var ops = []op{
 	{"POST", "/v1/datasets/{name}/captions/fix", "datasets", "Bulk-edit captions (preview unless apply)", nil, "object", 200, "object"},
 	{"PUT", "/v1/jobs/{id}/chosen", "jobs", "Mark the checkpoint picked as the run's result", nil, "object", 200, "Job"},
 	{"DELETE", "/v1/jobs/{id}/chosen", "jobs", "Clear the chosen checkpoint", nil, "", 200, "Job"},
+	{"PUT", "/v1/jobs/{id}/outcome", "jobs", "Rate how the run turned out ({rating: great|okay|poor, note?}); kept on the sync remote too", nil, "object", 200, "Job"},
+	{"DELETE", "/v1/jobs/{id}/outcome", "jobs", "Clear the run's rating", nil, "", 200, "Job"},
+	{"GET", "/v1/jobs/{id}/dataset-snapshot", "jobs", "The dataset files the run's latest attempt started from, against what the dataset holds now", nil, "", 200, "object"},
 	{"POST", "/v1/jobs/preflight", "jobs", "Checks a config or job before it runs (block, warn, info)", nil, "object", 200, "object"},
 	{"POST", "/v1/datasets/{name}/caption", "datasets", "Caption the dataset with a captioner model (queues a caption job)", nil, "CaptionRequest", 201, "Job"},
 	{"PUT", "/v1/datasets/{name}/files/{file}", "datasets", "Write one file (raw body), replacing it", nil, "binary", 200, "DatasetItem"},
@@ -112,6 +115,8 @@ var ops = []op{
 	{"GET", "/v1/portable/jobs", "portable", "Portable jobs on a remote", []string{"remote:string"}, "", 200, "items:PortableJob"},
 	{"POST", "/v1/portable/import", "portable", "Import a job from a remote and continue it here", nil, "PortableImport", 201, "Job"},
 	{"GET", "/v1/portable/jobs/{name}/files", "portable", "A run's files on a remote, the finished LoRA first", []string{"remote:string"}, "", 200, "PortableFiles"},
+	{"PUT", "/v1/portable/jobs/{name}/outcome", "portable", "Rate a run kept on a remote ({rating, note?}); its server may be gone", []string{"remote:string"}, "object", 200, "object"},
+	{"DELETE", "/v1/portable/jobs/{name}/outcome", "portable", "Clear the rating of a run kept on a remote", []string{"remote:string"}, "", 200, "object"},
 	{"GET", "/v1/portable/jobs/{name}/files/link", "portable", "A direct download link for one of a run's files (S3-compatible remotes; 15 minutes)", []string{"remote:string", "key:string"}, "", 200, "PortableFileLink"},
 	{"DELETE", "/v1/portable/jobs/{name}", "portable", "Delete a run's copy on a remote (its datasets too when unused elsewhere)", []string{"remote:string", "force:boolean"}, "", 200, "PortableDeleted"},
 

@@ -34,6 +34,8 @@ func TestAllowed(t *testing.T) {
 		{"DELETE", "/v1/portable/jobs/my_lora", true}, // remote only
 		{"POST", "/v1/portable/jobs/my_lora", false},
 		{"GET", "/v1/portable/jobs/my_lora/files/link", true},
+		{"PUT", "/v1/portable/jobs/my_lora/outcome", true}, // rating needs the remote only
+		{"PUT", "/v1/portable/jobs/my_lora", false},
 		{"DELETE", "/v1/files/x", false},
 		{"GET", "/v1/system", true},
 		{"GET", "/v1/system/cuda", false},

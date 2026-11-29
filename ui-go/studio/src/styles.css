@@ -4614,6 +4614,41 @@ a.runs-row:hover {
   }
 }
 
+.rating {
+  display: grid;
+  gap: 6px;
+}
+
+.rating-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.rating-btn.is-on {
+  border-color: var(--tone);
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+
+.rating-note {
+  flex: 1 1 260px;
+  height: 30px !important;
+  font-size: 13px !important;
+}
+
+.task .rating {
+  flex-basis: 100%;
+  margin-top: 8px;
+}
+
+.trained-on {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .mcp-card {
   display: grid;
   gap: 10px;

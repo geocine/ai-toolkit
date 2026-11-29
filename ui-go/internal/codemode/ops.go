@@ -74,6 +74,15 @@ var Ops = []Op{
 	{Group: "jobs", Name: "choose", Method: "PUT", Path: "/v1/jobs/{id}/chosen", Result: "Job",
 		Doc:    "Mark the checkpoint picked as the run's result (job.chosen): by step or file name, with the LoRA strength it works best at and a note. A step kept only on a remote is fine.",
 		Params: []Param{p("id", "string", "path", "job id"), opt("step", "number", "body", ""), opt("file", "string", "body", "checkpoint file name"), opt("strength", "number", "body", "e.g. 0.9"), opt("note", "string", "body", "")}},
+	{Group: "jobs", Name: "rate", Method: "PUT", Path: "/v1/jobs/{id}/outcome", Result: "Job",
+		Doc:    "Record how the run turned out (job.outcome): great, okay or poor, with a note on why. Kept on the sync remote too, so it outlives the GPU server.",
+		Params: []Param{p("id", "string", "path", ""), p("rating", `"great" | "okay" | "poor"`, "body", ""), opt("note", "string", "body", "")}},
+	{Group: "jobs", Name: "unrate", Method: "DELETE", Path: "/v1/jobs/{id}/outcome", Result: "Job", Doc: "Clear the run's rating.",
+		Params: []Param{p("id", "string", "path", "")}},
+	{Group: "jobs", Name: "datasetSnapshot", Method: "GET", Path: "/v1/jobs/{id}/dataset-snapshot",
+		Result: "{ recorded: boolean; datasets: { name: string; files: number; images: number; added: string[]; removed: string[]; changed: string[]; missing: boolean }[] }",
+		Doc:    "What the run trained on: every dataset file (captions included) as its latest attempt started, compared with the dataset now (added, removed, changed files). recorded is false for a run that never started with sync on.",
+		Params: []Param{p("id", "string", "path", "")}},
 	{Group: "jobs", Name: "unchoose", Method: "DELETE", Path: "/v1/jobs/{id}/chosen", Result: "Job", Doc: "Clear the run's chosen checkpoint.",
 		Params: []Param{p("id", "string", "path", "job id")}},
 	{Group: "jobs", Name: "preflight", Method: "POST", Path: "/v1/jobs/preflight", Result: "Preflight",
@@ -191,7 +200,7 @@ var Ops = []Op{
 		Doc: "Check a remote is reachable and writable.", Params: []Param{p("id", "string", "path", "")}},
 	{Group: "remotes", Name: "credentials", Method: "POST", Path: "/v1/remotes/{id}/credentials/reveal",
 		Result: "{ id: string; name: string; kind: string; config: RemoteConfig; credentials: RemoteCredentials }",
-		Doc: "A remote with its stored keys, to copy to another setup. They are secrets: give them only to the person asking, never into logs or files.",
+		Doc:    "A remote with its stored keys, to copy to another setup. They are secrets: give them only to the person asking, never into logs or files.",
 		Params: []Param{p("id", "string", "path", "remote id or name")}},
 	{Group: "uploads", Name: "create", Method: "POST", Path: "/v1/uploads", Result: "Upload",
 		Doc: "Upload a file ({remote, root, path}) or a job checkpoint ({remote, job_id, checkpoint}) in the background.",
@@ -261,6 +270,11 @@ var Ops = []Op{
 		Doc: "Delete a run's copy on a remote to free its storage: its checkpoints, optimizer state and logs, its datasets when no other run there uses them, and blobs nothing references (blobs written in the last hour are kept). Refused (409) while the run is training somewhere, unless force. Local jobs and files are untouched. It can't be undone.",
 		Params: []Param{p("name", "string", "path", "the run's name (PortableJob.name)"), p("remote", "string", "query", "remote id or name"),
 			opt("force", "boolean", "query", "delete even while its lease is live")}},
+	{Group: "portable", Name: "rate", Method: "PUT", Path: "/v1/portable/jobs/{name}/outcome", Result: "{ name: string; outcome: Outcome | null }",
+		Doc:    "Rate a run kept on a remote (great, okay or poor, and a note), when its GPU server is gone. On the studio API this is how runs get rated.",
+		Params: []Param{p("name", "string", "path", ""), p("remote", "string", "query", "remote id or name"), p("rating", `"great" | "okay" | "poor"`, "body", ""), opt("note", "string", "body", "")}},
+	{Group: "portable", Name: "unrate", Method: "DELETE", Path: "/v1/portable/jobs/{name}/outcome", Result: "{ name: string; outcome: null }",
+		Doc: "Clear the rating of a run kept on a remote.", Params: []Param{p("name", "string", "path", ""), p("remote", "string", "query", "")}},
 	{Group: "portable", Name: "files", Method: "GET", Path: "/v1/portable/jobs/{name}/files", Result: "PortableFiles",
 		Doc:    "A run's files on a remote: the finished LoRA first, then the newest checkpoint, samples, optimizer state, logs and config. links says whether portable.file_link works for this remote.",
 		Params: []Param{p("name", "string", "path", "the run's name (PortableJob.name)"), p("remote", "string", "query", "remote id or name")}},
@@ -515,7 +529,7 @@ type Job = {
   id: string; name: string; type: string; ref: string | null; gpu_ids: string;
   state: JobState; status: string; info: string; step: number; total_steps: number | null; speed: string;
   queue_position: number; pid: number | null; created_at: string; updated_at: string;
-  config: JobConfig; policy: JobPolicy; attempts: number; last_attempt: Attempt | null; latest_checkpoint: Checkpoint | null; chosen: Chosen | null;
+  config: JobConfig; policy: JobPolicy; attempts: number; last_attempt: Attempt | null; latest_checkpoint: Checkpoint | null; chosen: Chosen | null; outcome: Outcome | null;
 };
 type LogChunk = { offset: number; next_offset: number; size: number; text: string };
 type LossSeries = { keys: string[]; key: string; points: { step: number; value: number; wall_time: number }[] };
@@ -549,7 +563,8 @@ type PortableDeleted = { name: string; objects: number; bytes: number; /** datas
 type PortableFile = { name: string; key: string; size: number; step: number | null; kind: "lora" | "checkpoint" | "optimizer" | "sample" | "log" | "config" | "other" };
 type PortableFiles = { name: string; step: number; state: string; files: PortableFile[]; /** the remote hands out direct download links (portable.file_link) */ links: boolean };
 type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
-type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[] };
+type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[]; chosen: Chosen | null; outcome: Outcome | null; dataset_files: number };
+type Outcome = { rating: "great" | "okay" | "poor"; note?: string; at: number };
 type Settings = { training_folder: string; datasets_folder: string; data_root: string; models_path: string; hf_token_set: boolean; auto_resume_default: boolean; max_auto_resumes_default: number; /** the remote new jobs sync to, and GPU servers launched here copy when the launch names none */ sync_remote_default: string | null };
 type ApiKey = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
 type TemplateArch = { name: string; label: string; group: string; source: string; defaults: Record<string, [unknown, unknown]>; disable_sections: string[]; additional_sections: string[]; controls: unknown[]; is_video_model: boolean; python_arch: string; python_accepted: boolean };

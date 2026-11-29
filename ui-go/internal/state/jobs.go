@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -144,8 +147,10 @@ func DeleteJobState(ctx context.Context, jobID string) error {
 	if _, err := DB.ExecContext(ctx, `DELETE FROM job_attempts WHERE job_id = ?`, jobID); err != nil {
 		return err
 	}
-	if _, err := DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, chosenKey(jobID)); err != nil {
-		return err
+	for _, k := range []string{chosenKey(jobID), outcomeKey(jobID), datasetsAtStartKey(jobID)} {
+		if _, err := DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, k); err != nil {
+			return err
+		}
 	}
 	_, err := DB.ExecContext(ctx, `DELETE FROM job_policies WHERE job_id = ?`, jobID)
 	return err
@@ -183,6 +188,71 @@ func SetChosen(ctx context.Context, jobID string, c *Chosen) error {
 	}
 	b, _ := json.Marshal(c)
 	return SetSetting(ctx, chosenKey(jobID), string(b))
+}
+
+// Ratings of a finished run (Outcome.Rating).
+var Ratings = []string{"great", "okay", "poor"}
+
+// Outcome is how the user rated the run's result: great, okay or poor, and a
+// note. It feeds preset tuning later; nothing is sent anywhere.
+type Outcome struct {
+	Rating string `json:"rating"`
+	Note   string `json:"note,omitempty"`
+	At     int64  `json:"at"`
+}
+
+func outcomeKey(jobID string) string { return "job.outcome." + jobID }
+
+// NewOutcome checks a rating and note from a request.
+func NewOutcome(rating, note string) (*Outcome, error) {
+	if !slices.Contains(Ratings, rating) {
+		return nil, errors.New("rating must be great, okay or poor")
+	}
+	note = strings.TrimSpace(note)
+	if len(note) > 2000 {
+		return nil, errors.New("note is longer than 2000 characters")
+	}
+	return &Outcome{Rating: rating, Note: note, At: NowMs()}, nil
+}
+
+// GetOutcome returns the job's rating, or nil.
+func GetOutcome(ctx context.Context, jobID string) (*Outcome, error) {
+	v, ok, err := Setting(ctx, outcomeKey(jobID))
+	if err != nil || !ok || v == "" {
+		return nil, err
+	}
+	var o Outcome
+	if err := json.Unmarshal([]byte(v), &o); err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+// SetOutcome stores (or, with nil, clears) the job's rating.
+func SetOutcome(ctx context.Context, jobID string, o *Outcome) error {
+	if o == nil {
+		_, err := DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, outcomeKey(jobID))
+		return err
+	}
+	b, _ := json.Marshal(o)
+	return SetSetting(ctx, outcomeKey(jobID), string(b))
+}
+
+func datasetsAtStartKey(jobID string) string { return "job.datasets_at_start." + jobID }
+
+// DatasetsAtStart is the dataset file list the run's latest attempt started
+// from (portable.DatasetManifest JSON, one per dataset), or nil.
+func DatasetsAtStart(ctx context.Context, jobID string) (json.RawMessage, error) {
+	v, ok, err := Setting(ctx, datasetsAtStartKey(jobID))
+	if err != nil || !ok || v == "" {
+		return nil, err
+	}
+	return json.RawMessage(v), nil
+}
+
+// SetDatasetsAtStart records what the run started from.
+func SetDatasetsAtStart(ctx context.Context, jobID string, raw json.RawMessage) error {
+	return SetSetting(ctx, datasetsAtStartKey(jobID), string(raw))
 }
 
 // Policy is a job's headless behavior. Nil fields fall back to the defaults.

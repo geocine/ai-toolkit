@@ -75,6 +75,13 @@ type Manifest struct {
 	Attempts   []*state.Attempt `json:"attempts"`
 	Lease      *Lease           `json:"lease"`
 	UpdatedAt  time.Time        `json:"updated_at"`
+	// DatasetsAtStart: every file of each dataset (captions included) as the
+	// latest attempt started, so what a run trained on outlives its server.
+	DatasetsAtStart []DatasetManifest `json:"datasets_at_start,omitempty"`
+	// Chosen and Outcome: the checkpoint picked and how the run was rated,
+	// kept here so they survive the GPU server too.
+	Chosen  *state.Chosen  `json:"chosen,omitempty"`
+	Outcome *state.Outcome `json:"outcome,omitempty"`
 }
 
 // DatasetManifest is datasets/<name>/manifest.json.

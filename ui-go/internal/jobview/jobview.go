@@ -53,6 +53,8 @@ type Job struct {
 	LatestCheckpoint *artifacts.Checkpoint `json:"latest_checkpoint"`
 	// the checkpoint picked as the run's result (jobs.choose)
 	Chosen *state.Chosen `json:"chosen"`
+	// how the run was rated (jobs.rate): great, okay or poor
+	Outcome *state.Outcome `json:"outcome"`
 }
 
 // Folder is the job's folder under the training root.
@@ -112,6 +114,9 @@ func View(ctx context.Context, j *store.Job) (*Job, error) {
 		}
 	}
 	if v.Chosen, err = state.GetChosen(ctx, j.ID); err != nil {
+		return nil, err
+	}
+	if v.Outcome, err = state.GetOutcome(ctx, j.ID); err != nil {
 		return nil, err
 	}
 	return v, nil

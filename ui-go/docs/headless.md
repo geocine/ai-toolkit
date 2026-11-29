@@ -106,6 +106,11 @@ with step 0 and no trainer progress yet).
 - `PATCH /v1/jobs/{id} {name?, gpu_ids?, config?, policy?}` → Job (409 while queued/running)
 - `PUT /v1/jobs/{id}/chosen {step | file, strength?, note?}` → Job (`chosen: {step, file, strength, note, at}`);
   `DELETE` clears it: the checkpoint picked as the run's result
+- `PUT /v1/jobs/{id}/outcome {rating: great|okay|poor, note?}` → Job (`outcome: {rating, note, at}`); `DELETE` clears it.
+  The pick and the rating are also written into the job manifest on its sync remote, so they outlive the GPU server.
+- `GET /v1/jobs/{id}/dataset-snapshot` → `{recorded, datasets: [{name, files, images, added, removed, changed, missing}]}`:
+  every dataset file (captions included) as the latest attempt started (recorded at the start sync of a job with
+  `sync_remote`), against the dataset now. The manifest keeps the same list as `datasets_at_start`.
 - `POST /v1/jobs/preflight {config | job_id}` → `{ok, checks: [{level: block|warn|info, message, fix?}]}`: what
   would go wrong or be wasted before a GPU is paid for: keys the trainer ignores, a missing dataset
   folder, images it skips (it reads jpg, jpeg, png, webp), uncaptioned, trigger-less or cut-off
@@ -508,6 +513,9 @@ Import (on the new server):
   creates the job with the same name (ai-toolkit resumes from the newest
   checkpoint it finds there), sets `sync_remote` to the same remote, takes the
   lease and, with `start: true`, queues it.
+- `PUT /v1/portable/jobs/{name}/outcome?remote= {rating, note?}` → `{name, outcome}`; `DELETE` clears it: rates a run
+  kept on a remote when its server is gone (the studio API does it this way). `GET /v1/portable/jobs` lists each
+  run's `chosen`, `outcome` and `dataset_files`.
 - `POST /v1/jobs/{id}/sync` → forces a sync now; `GET /v1/jobs/{id}/sync` →
   `{remote, last_sync_at, last_error, lease}`.
 

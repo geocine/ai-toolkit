@@ -35,6 +35,17 @@ export interface PortableJob {
   lease: { node_label: string; expires_at: string } | null;
   updated_at: string;
   datasets: string[];
+  chosen?: { step: number | null; file: string; strength?: number; note?: string; at: number } | null;
+  outcome?: Outcome | null;
+  /** files the latest attempt started from (0: not recorded) */
+  dataset_files?: number;
+}
+/** How a run turned out (PUT /v1/jobs/{id}/outcome). */
+export interface Outcome { rating: 'great' | 'okay' | 'poor'; note?: string; at: number }
+/** GET /v1/jobs/{id}/dataset-snapshot */
+export interface DatasetSnapshot {
+  recorded: boolean;
+  datasets: { name: string; files: number; images: number; added: string[]; removed: string[]; changed: string[]; missing: boolean }[];
 }
 /** GET /v1/portable/jobs/{name}/files: a run's files on a remote, the finished LoRA first. */
 export interface PortableFile { name: string; key: string; size: number; step: number | null; kind: 'lora' | 'checkpoint' | 'optimizer' | 'sample' | 'log' | 'config' | 'other' }
@@ -283,6 +294,7 @@ export interface Job {
   config: JobConfig; policy: { auto_resume: boolean; sync_remote: string | null; auto_upload_remote: string | null; keep_checkpoints?: number | null };
   attempts: number; last_attempt: Attempt | null; latest_checkpoint: Checkpoint | null;
   chosen?: { step: number | null; file: string; strength?: number; note?: string; at: number } | null;
+  outcome?: Outcome | null;
 }
 export interface Dataset { name: string; path: string; images: number; captions: number; size: number; modified: string }
 export interface DatasetItem { file: string; caption: string | null; size: number; width?: number; height?: number }
