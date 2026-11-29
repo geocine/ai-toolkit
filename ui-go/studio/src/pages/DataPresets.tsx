@@ -28,14 +28,16 @@ const RECENT_MS = 3600 * 1000;
 /**
  * Data presets: run bundles kept in a remote's library (bundles/), loaded
  * onto this server to continue training; plus uploads from this computer.
+ * runsOnly (the studio API, which trains nothing): only the runs GPU servers
+ * synced to the remote, to download or delete.
  */
-export function DataPresets({ server }: { server: Server }) {
+export function DataPresets({ server, runsOnly = false }: { server: Server; runsOnly?: boolean }) {
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes'), []);
   const [picked, setPicked] = useStored<string>(`aitk.studio.library.${server.id}`, '');
   const list = remotes.data?.items ?? [];
   const remote = list.find(r => r.name === picked)?.name ?? list[0]?.name ?? '';
-  const library = useLoad(server, s => (remote ? get<Items<LibraryBundle>>(s, `/v1/bundles?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
-  const sessions = useLoad(server, s => get<Items<BundleUpload>>(s, '/v1/bundles/uploads'), []);
+  const library = useLoad(server, s => (remote && !runsOnly ? get<Items<LibraryBundle>>(s, `/v1/bundles?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
+  const sessions = useLoad(server, s => (runsOnly ? Promise.resolve({ items: [] }) : get<Items<BundleUpload>>(s, '/v1/bundles/uploads')), []);
   const runs = useLoad(server, s => (remote ? get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
   const [dropRun, setDropRun] = useState<PortableJob | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
@@ -136,8 +138,30 @@ export function DataPresets({ server }: { server: Server }) {
   const busyCount = transfers.length + orphans.length + activeTasks.length;
   const items = library.data?.items ?? [];
 
+  const picker = list.length > 1 && (
+    <label className="field field-inline">
+      <span>Remote</span>
+      <select value={remote} onChange={e => setPicked(e.target.value)}>
+        {list.map(r => (
+          <option key={r.id} value={r.name}>
+            {r.name} ({r.kind})
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <>
+      {runsOnly && <ErrorNote error={remotes.error} />}
+      {runsOnly && remotes.data && !list.length && (
+        <Empty icon={<Archive />}>
+          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to download.
+        </Empty>
+      )}
+      {runsOnly && <ErrorNote error={error} />}
+      {!runsOnly && (
+      <>
       <div
         className={over ? 'dropzone dropzone-row is-over' : 'dropzone dropzone-row'}
         onDragOver={e => {
@@ -267,8 +291,11 @@ export function DataPresets({ server }: { server: Server }) {
         )}
       </Section>
 
+      </>
+      )}
+
       {remote && (
-        <Section title="Runs kept on this remote" description={<>Checkpoints, logs and datasets that GPU servers synced to {remote}. Delete a run you no longer need to free its storage.</>}>
+        <Section title="Runs kept on this remote" description={<>Checkpoints, logs and datasets that GPU servers synced to {remote}. Download the finished LoRA or any checkpoint; delete a run you no longer need to free its storage.</>} actions={runsOnly ? picker : undefined}>
           <ErrorNote error={runs.error} />
           {dropped && (
             <p className="quiet-note">
@@ -309,7 +336,7 @@ export function DataPresets({ server }: { server: Server }) {
         </Section>
       )}
 
-      {recentTasks.length > 0 && (
+      {!runsOnly && recentTasks.length > 0 && (
         <Section title="Recent loads">
           <ul className="task-list">
             {recentTasks.map(t => (
@@ -319,7 +346,7 @@ export function DataPresets({ server }: { server: Server }) {
         </Section>
       )}
 
-      {load && (
+      {!runsOnly && load && (
         <LoadDialog
           server={server}
           source={load}

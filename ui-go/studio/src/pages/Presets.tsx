@@ -113,7 +113,8 @@ function PresetTabs({ tab }: { tab: 'settings' | 'data' }) {
   );
 }
 
-export function Presets({ tab = 'settings' }: { tab?: 'settings' | 'data' }) {
+/** runsOnly: the studio API, where the data tab is only the runs kept on a remote. */
+export function Presets({ tab = 'settings', runsOnly = false }: { tab?: 'settings' | 'data'; runsOnly?: boolean }) {
   const { active } = useStudio();
   if (tab === 'data') {
     if (!active) return <NeedServer title="Presets" />;
@@ -121,10 +122,14 @@ export function Presets({ tab = 'settings' }: { tab?: 'settings' | 'data' }) {
       <>
         <PageHeader
           title="Presets"
-          description="A data preset is a whole run in one zip: the dataset with its caches, checkpoints, optimizer state and samples. Load one onto any server and training continues where it stopped."
+          description={
+            runsOnly
+              ? 'Runs your GPU servers synced to your storage: the finished LoRA, the newest checkpoint and samples, kept after the servers are gone.'
+              : 'A data preset is a whole run in one zip: the dataset with its caches, checkpoints, optimizer state and samples. Load one onto any server and training continues where it stopped.'
+          }
         />
         <PresetTabs tab="data" />
-        <DataPresets key={active.id} server={active} />
+        <DataPresets key={active.id} server={active} runsOnly={runsOnly} />
       </>
     );
   }

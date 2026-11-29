@@ -204,9 +204,13 @@ function Shell() {
           )}
           {route.page === 'presets' &&
             (route.tab === 'data' ? (
-              <Trainer title="Presets">
-                <Presets tab="data" />
-              </Trainer>
+              activeMode === 'studio-api' ? (
+                <Presets tab="data" runsOnly />
+              ) : (
+                <Trainer title="Presets">
+                  <Presets tab="data" />
+                </Trainer>
+              )
             ) : (
               <Presets tab="settings" />
             ))}
