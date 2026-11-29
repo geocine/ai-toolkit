@@ -26,6 +26,10 @@ func TestNeedsToken(t *testing.T) {
 		{"GET", "/v1/jobs", true},
 		{"POST", "/mcp", true},
 		{"GET", "/studio/", false},
+		{"POST", "/v1/auth/login", false},
+		{"POST", "/v1/auth/logout", false},
+		{"GET", "/v1/auth/github/callback", false},
+		{"GET", "/v1/authx", true},
 		// the relay passes the machine's public reads and signed links through
 		{"GET", "/v1/machines/mch_1/relay/api/img/a/b.png", false},
 		{"HEAD", "/v1/machines/mch_1/relay/api/audio/art/x.jpg", false},

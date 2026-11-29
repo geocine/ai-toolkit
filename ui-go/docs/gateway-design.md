@@ -148,6 +148,10 @@ compose file in `ui-go/docker/` runs the studio API image with Caddy:
     browsers require over plain http.
   - That is the only difference: the allowlist and flow are the same.
 - With the GitHub variables unset, the studio keeps today's token prompt.
+- **Built.** Sign-in, sessions and sign-out are in (`handlers/v1auth`,
+  `internal/session`; `docs/studio-api.md`, "Signing in"). The token prompt
+  also trades the token for a session. Not built yet: the sessions list
+  for revoking one device (`logout?all=1` ends every session).
 
 ## 3. Shell sessions
 

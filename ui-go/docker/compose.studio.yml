@@ -9,8 +9,8 @@
 #   2. Environment: set AI_TOOLKIT_AUTH and AITK_PUBLIC_URL (below).
 #   3. Domains: service "studio", port 8675, your host (loraboard.com), HTTPS on.
 #      Dokploy adds the Traefik labels and network itself.
-#   4. Deploy, open https://<host>/studio/ and add the server
-#      https://<host> with the AI_TOOLKIT_AUTH token.
+#   4. Deploy, open https://<host>/studio/ and sign in (GitHub, or the
+#      AI_TOOLKIT_AUTH token).
 #
 # The image is public on GHCR: Dokploy pulls it with no registry login.
 
@@ -23,6 +23,11 @@ services:
       AI_TOOLKIT_AUTH: ${AI_TOOLKIT_AUTH:?set AI_TOOLKIT_AUTH to a long random token}
       # required: the public https URL GPU servers dial for their tunnel
       AITK_PUBLIC_URL: ${AITK_PUBLIC_URL:?set AITK_PUBLIC_URL, e.g. https://loraboard.com}
+      # optional: GitHub sign-in for the studio. An OAuth App with callback
+      # https://<host>/v1/auth/github/callback; USERS lists who may sign in
+      AITK_GITHUB_CLIENT_ID: ${AITK_GITHUB_CLIENT_ID:-}
+      AITK_GITHUB_CLIENT_SECRET: ${AITK_GITHUB_CLIENT_SECRET:-}
+      AITK_GITHUB_USERS: ${AITK_GITHUB_USERS:-}
       # optional: provider keys used when none is saved in the studio
       AITK_PROVISION_RUNPOD_KEY: ${AITK_PROVISION_RUNPOD_KEY:-}
       AITK_PROVISION_VAST_KEY: ${AITK_PROVISION_VAST_KEY:-}

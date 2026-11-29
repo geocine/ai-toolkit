@@ -49,7 +49,11 @@ function headers(s: Server, extra?: HeadersInit): Headers {
   return h;
 }
 
+/** Fired when this studio's own server answers 401: its session ended (lib/auth.ts). */
+export const SIGNED_OUT = 'aitk:signed-out';
+
 async function fail(res: Response): Promise<never> {
+  if (res.status === 401 && res.url.startsWith(window.location.origin + '/')) window.dispatchEvent(new Event(SIGNED_OUT));
   let code = 'http_' + res.status;
   let message = res.statusText || `HTTP ${res.status}`;
   let details: unknown;

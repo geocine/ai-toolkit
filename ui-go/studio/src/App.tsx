@@ -1,9 +1,11 @@
-import { Layers, List, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
 import { LifeBanner } from './components/LifeBanner';
 import { PageHeader, useLoad } from './components/ui';
 import { get, type Health } from './lib/api';
+import { adoptHome, getSession, SIGNED_OUT, signOut, takeSignInError, type AuthSession } from './lib/auth';
 import { StudioProvider, useStudio } from './lib/context';
 import { LifecycleProvider } from './lib/lifecycle';
 import { href, useRoute, type Route } from './lib/route';
@@ -177,6 +179,7 @@ function Shell() {
               <span>Theme</span>
               <ThemeToggle />
             </div>
+            <Account />
           </div>
         </div>
       </aside>
@@ -221,10 +224,62 @@ function Shell() {
   );
 }
 
+/** Who is signed in to this studio's own server, and how to sign out (null: no sign-in here). */
+const AuthCtx = createContext<{ session: AuthSession | null; signOut: () => void }>({ session: null, signOut: () => {} });
+
+function Account() {
+  const { session, signOut } = useContext(AuthCtx);
+  const s = session?.session;
+  if (!s) return null;
+  return (
+    <div className="account-row">
+      <span className="account-name" title={s.method === 'github' ? `Signed in with GitHub as ${s.user}` : 'Signed in with the access token'}>
+        {s.method === 'github' ? s.user : 'Access token'}
+      </span>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={signOut}>
+        <LogOut />
+        Sign out
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Served by a server that needs credentials: its sign-in screen until a
+ * session exists, then the studio with that server added (no token: the
+ * session cookie goes with every same-origin request). Anywhere else (dev
+ * server, an open or older server) the studio shows as before.
+ */
+function AuthGate({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<{ phase: 'checking' | 'out' | 'in' | 'none'; session: AuthSession | null }>({ phase: 'checking', session: null });
+  const [error] = useState(takeSignInError);
+  const check = useCallback(async () => {
+    const s = await getSession();
+    if (!s || s.open) return setState({ phase: 'none', session: null });
+    if (s.signed_in) adoptHome();
+    setState({ phase: s.signed_in ? 'in' : 'out', session: s });
+  }, []);
+  useEffect(() => {
+    check();
+    window.addEventListener(SIGNED_OUT, check);
+    return () => window.removeEventListener(SIGNED_OUT, check);
+  }, [check]);
+  const out = useCallback(async () => {
+    await signOut();
+    check();
+  }, [check]);
+
+  if (state.phase === 'checking') return null;
+  if (state.phase === 'out' && state.session) return <SignIn session={state.session} error={error} onSignedIn={check} />;
+  return <AuthCtx.Provider value={{ session: state.session, signOut: out }}>{children}</AuthCtx.Provider>;
+}
+
 export function App() {
   return (
-    <StudioProvider>
-      <Shell />
-    </StudioProvider>
+    <AuthGate>
+      <StudioProvider>
+        <Shell />
+      </StudioProvider>
+    </AuthGate>
   );
 }

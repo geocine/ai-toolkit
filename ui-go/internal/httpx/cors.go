@@ -92,3 +92,6 @@ func originAllowed(origin string) bool {
 	}
 	return false
 }
+
+// SameOrigin is sameOrigin for other packages.
+func SameOrigin(origin string, r *http.Request) bool { return sameOrigin(origin, r) }

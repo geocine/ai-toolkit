@@ -15,6 +15,12 @@ var notOps = map[string]string{
 	"GET /v1/openapi.json":  "describes the HTTP API; agents read the client's declaration from aitk_api instead",
 
 	"GET /v1/fleet/tunnel": "a worker's own connection to this server (a WebSocket with its handshake), never a client call",
+
+	"GET /v1/auth/session":         "browser sign-in to the studio (a session cookie); agents use bearer credentials",
+	"POST /v1/auth/login":          "browser sign-in to the studio (a session cookie); agents use bearer credentials",
+	"POST /v1/auth/logout":         "browser sign-in to the studio (a session cookie); agents use bearer credentials",
+	"GET /v1/auth/github/start":    "browser sign-in to the studio (a session cookie); agents use bearer credentials",
+	"GET /v1/auth/github/callback": "browser sign-in to the studio (a session cookie); agents use bearer credentials",
 }
 
 var param = regexp.MustCompile(`\{[^}]*\}`)

@@ -31,6 +31,7 @@ The binary serves the studio build in `studio/dist` next to it. `go run .
 |---|---|
 | `AITK_MODE=studio-api`, `--studio-api`, `AITK_STUDIO_API=1` | Studio API mode (the slim image sets `AITK_MODE`). |
 | `AITK_PUBLIC_URL` | This studio API's public https URL, such as `https://loraboard.com`. Every GPU server it creates is a worker that dials this URL for its tunnel, so a real launch is refused while it is unset (the browser's origin is used then) or points at this computer or a private address. See [GPU servers dial in](#gpu-servers-dial-in). |
+| `AITK_GITHUB_CLIENT_ID`, `AITK_GITHUB_CLIENT_SECRET`, `AITK_GITHUB_USERS` | GitHub sign-in for the studio (optional; see [Signing in](#signing-in)). `AITK_GITHUB_USERS` lists who may sign in, such as `geocine`. |
 | `--data-dir`, `AITK_STUDIO_API_DIR` | Where the databases live. Default: `%AppData%\aitk-studio-api` on Windows, `~/Library/Application Support/aitk-studio-api` on macOS, `~/.config/aitk-studio-api` on Linux. The folder is made private to you (0700) and the database files 0600; Windows keeps its own permissions. |
 | `--port`, `PORT` | Port, default 8675. |
 | `--host` | Address to listen on. Default `127.0.0.1` in studio API mode (the plain server listens on `0.0.0.0`). |
@@ -118,6 +119,34 @@ Every GPU server the studio API creates runs `AITK_MODE=worker`.
 A server started from an older image has no worker mode: it keeps listening
 on its public port, and the studio API reaches it there as before.
 
+## Signing in
+
+With `AI_TOOLKIT_AUTH` set (or any API key), `/studio/` opens on a sign-in
+screen. Signing in starts a session on the server, sent as an `HttpOnly`
+cookie (`__Host-aitk_session` over https, `aitk_session` over plain http). The
+browser keeps no token. The studio adds this server by itself, and **Sign
+out** in the sidebar ends the session.
+
+- **Access token.** Enter `AI_TOOLKIT_AUTH` or an API key. Always available.
+- **GitHub.** Create a GitHub OAuth App (Settings → Developer settings → OAuth
+  Apps) with homepage `https://<host>` and callback URL
+  `https://<host>/v1/auth/github/callback`, then set
+  `AITK_GITHUB_CLIENT_ID`, `AITK_GITHUB_CLIENT_SECRET` and
+  `AITK_GITHUB_USERS=geocine`. The app asks for no scopes. The first sign-in
+  of a listed name pins that account's numeric id, so a renamed account still
+  gets in and a new owner of the name does not.
+- **Testing locally.** A second OAuth App with callback
+  `http://127.0.0.1:8675/v1/auth/github/callback`, used from
+  `http://127.0.0.1:8675/studio/`.
+- Sessions last 30 days from last use. `POST /v1/auth/logout?all=1` ends
+  every session.
+- The cookie counts only for requests from this origin: a write or WebSocket
+  handshake from another site, or with no `Origin`, gets nothing from it.
+  `AITK_CORS_ORIGINS` never extends to the cookie; a studio hosted elsewhere
+  uses the token.
+- Agents and workers are unchanged: bearer tokens, API keys and the tunnel
+  handshake. A worker takes no cookies.
+
 ## Connecting the studio
 
 - **Easiest.** Open `http://127.0.0.1:8675/studio/`. It is the same origin,
@@ -163,17 +192,15 @@ behind Dokploy's Traefik, with HTTPS.
 2. **Environment**: set `AI_TOOLKIT_AUTH` (a long random token) and
    `AITK_PUBLIC_URL` (`https://loraboard.com`).
    - The deploy fails at once, naming the variable, if either is missing.
-   - Optional: provider keys (`AITK_PROVISION_*_KEY`), `AITK_CORS_ORIGINS`,
+   - Optional: provider keys (`AITK_PROVISION_*_KEY`), GitHub sign-in
+     (`AITK_GITHUB_*`, see [Signing in](#signing-in)), `AITK_CORS_ORIGINS`,
      `AITK_PROVISION_SIMULATE=1`, and `AITK_STUDIO_TAG` to pin a build instead
      of `latest`.
 3. **Domains**: service `studio`, container port `8675`, your host, HTTPS on.
    Dokploy adds the Traefik labels and network itself. The compose file
    publishes no host port.
-4. **Registry**: the image is private unless you make the package public. Add
-   `ghcr.io` under Dokploy's registries with a GitHub token that has
-   `read:packages`.
-5. **Deploy**, open `https://<host>/studio/` and add the server
-   `https://<host>` with the token.
+4. **Deploy**, open `https://<host>/studio/` and sign in with GitHub or the
+   token. The image is public, so no registry login is needed.
 
 The `studio-data` volume holds the provider keys, machines and settings. It
 survives redeploys, and Dokploy's Volume Backups can back it up. Deleting the

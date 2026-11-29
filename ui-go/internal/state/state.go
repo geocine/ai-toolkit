@@ -160,6 +160,15 @@ var migrations = []string{
 	);`,
 	// 6: keep optimizer.pt on the sync remote after a run completes (NULL: the default)
 	`ALTER TABLE job_policies ADD COLUMN keep_optimizer INTEGER;`,
+	// 7: signed-in browsers (internal/session); id is the cookie's sha256
+	`CREATE TABLE sessions (
+		id         TEXT PRIMARY KEY,
+		user       TEXT NOT NULL,
+		method     TEXT NOT NULL,
+		created_ms INTEGER NOT NULL,
+		seen_ms    INTEGER NOT NULL,
+		expires_ms INTEGER NOT NULL
+	);`,
 }
 
 // NodeID identifies this server (stable across restarts, new per database):

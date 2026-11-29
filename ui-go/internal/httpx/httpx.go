@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/geocine/aitoolkit/internal/links"
+	"github.com/geocine/aitoolkit/internal/session"
 	"github.com/geocine/aitoolkit/internal/state"
 )
 
@@ -129,6 +130,14 @@ func Auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, withAuthenticated(r))
 			return
 		}
+		// a signed-in browser (internal/session): the cookie rides along on
+		// requests other sites trigger, so it counts only for this origin
+		if token == "" && cookieOrigin(r) {
+			if _, ok := session.Lookup(r); ok {
+				next.ServeHTTP(w, withAuthenticated(r))
+				return
+			}
+		}
 		if !needsToken(r) || (token == "" && links.Valid(r)) {
 			next.ServeHTTP(w, r)
 			return
@@ -142,6 +151,23 @@ func Auth(next http.Handler) http.Handler {
 	})
 }
 
+// cookieOrigin: a request a session cookie may authenticate. A browser sends
+// Origin on every write and WebSocket handshake, so one without it, or from
+// another origin (CSRF, cross-site WebSocket hijacking), gets nothing from
+// the cookie. Reads from this origin may omit it. AITK_CORS_ORIGINS never
+// extends to cookies: other origins use the bearer token.
+func cookieOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return !unsafeMethod(r.Method) && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	}
+	return sameOrigin(origin, r)
+}
+
+// authPath: the sign-in routes (handlers/v1auth) act on the session cookie or
+// the token in their body, never on a bearer token.
+const authPath = "/v1/auth/"
+
 // tunnelPath is internal/tunnel.Path: a worker's tunnel carries no bearer
 // token; its handshake is the credential.
 const tunnelPath = "/v1/fleet/tunnel"
@@ -149,6 +175,9 @@ const tunnelPath = "/v1/fleet/tunnel"
 func needsToken(r *http.Request) bool {
 	p := r.URL.Path
 	if p == tunnelPath && r.Method == http.MethodGet {
+		return false
+	}
+	if strings.HasPrefix(p, authPath) {
 		return false
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
