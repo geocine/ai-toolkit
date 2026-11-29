@@ -29,6 +29,10 @@ const (
 	PlainCookieName = "aitk_session"
 	// TTL is how long a session lasts since it was last used.
 	TTL = 30 * 24 * time.Hour
+	// cookieAge is the cookie's own lifetime, the most browsers keep one: the
+	// session row decides when a session ends (TTL since last use), so the
+	// cookie must outlive it however long the session slides.
+	cookieAge = 400 * 24 * time.Hour
 	// slideEvery bounds how often use pushes the expiry out (one write per
 	// session per interval, not per request).
 	slideEvery = 10 * time.Minute
@@ -116,7 +120,7 @@ func Start(w http.ResponseWriter, r *http.Request, user, method string) (Session
 		return Session{}, err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName(r), Value: value, Path: "/", MaxAge: int(TTL / time.Second),
+		Name: cookieName(r), Value: value, Path: "/", MaxAge: int(cookieAge / time.Second),
 		HttpOnly: true, Secure: Secure(r), SameSite: http.SameSiteLaxMode,
 	})
 	return s, nil

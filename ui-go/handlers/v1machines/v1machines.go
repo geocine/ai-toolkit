@@ -142,13 +142,17 @@ func guard(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // authenticated reports whether r carried this server's own credentials
-// (AI_TOOLKIT_AUTH or an API key), or came from this machine to an open
-// server. Only then does the relay add the machine's token; a request that
-// reached the relay without them (a public media GET, a signed link) is
-// forwarded with no credentials and the machine decides.
+// (AI_TOOLKIT_AUTH or an API key), came from a signed-in browser of this
+// origin (httpx.Auth checked its session cookie), or came from this machine
+// to an open server. Only then does the relay add the machine's token; a
+// request that reached the relay without them (a public media GET, a signed
+// link) is forwarded with no credentials and the machine decides.
 func authenticated(r *http.Request) bool {
 	if httpx.IsOpen() {
 		return localCaller(r)
+	}
+	if httpx.Authenticated(r) {
+		return true
 	}
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {

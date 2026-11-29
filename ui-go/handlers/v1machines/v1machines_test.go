@@ -27,6 +27,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/provision/vast"
 	"github.com/geocine/aitoolkit/internal/provision/vast/vastmock"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/session"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/testutil"
@@ -527,6 +528,32 @@ func TestAuthenticated(t *testing.T) {
 	}
 	if !authenticated(req(bearer(key), fromRemote)) {
 		t.Error("an API key is authenticated")
+	}
+
+	// a signed-in browser: httpx.Auth checked its session cookie
+	prev := session.Enabled
+	session.Enabled = func() bool { return true }
+	t.Cleanup(func() { session.Enabled = prev })
+	rec := httptest.NewRecorder()
+	if _, err := session.Start(rec, req(), "geocine", "github"); err != nil {
+		t.Fatal(err)
+	}
+	c := rec.Result().Cookies()[0]
+	var got *bool
+	h := httpx.Auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ok := authenticated(r); got = &ok }))
+	r := req(fromRemote)
+	r.AddCookie(c)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got == nil || !*got {
+		t.Error("a signed-in browser's relay request is authenticated")
+	}
+	got = nil
+	r = req(fromRemote)
+	r.AddCookie(c)
+	r.Header.Set("Origin", "https://evil.example")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got != nil && *got {
+		t.Error("the cookie from another origin is not authenticated")
 	}
 }
 

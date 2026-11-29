@@ -150,10 +150,11 @@ out** in the sidebar ends the session.
 ## Connecting the studio
 
 - **Easiest.** Open `http://127.0.0.1:8675/studio/`. It is the same origin,
-  so no CORS and no token are needed on loopback. Then **Servers → Add
-  server** with base URL `http://127.0.0.1:8675`, plus the token if you set
-  one. The server shows a *Studio API* badge, and **Create a GPU server**
-  rents your first GPU server through it.
+  so no CORS is needed. With a token set, sign in ([Signing in](#signing-in))
+  and the studio adds this server by itself; without one, **Servers → Add
+  server** with base URL `http://127.0.0.1:8675`. The server shows a *Studio
+  API* badge, and **Create a GPU server** rents your first GPU server through
+  it.
 - **Studio dev server.** `cd ui-go/studio && npm run dev` (port 5174). The
   Vite proxy sends `/aitk` to `AITK_API` (default `http://127.0.0.1:8675`), so
   add a server with base URL `/aitk`. No CORS is needed.

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/geocine/aitoolkit/internal/httpx"
 	"github.com/geocine/aitoolkit/internal/session"
@@ -103,7 +104,9 @@ func TestTokenSignIn(t *testing.T) {
 	}
 	w := e.do("POST", "/v1/auth/login", `{"token":"admin-token-123"}`, "Origin", self)
 	c := cookie(w, session.PlainCookieName)
-	if w.Code != 200 || c == nil || !c.HttpOnly || c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+	// the cookie outlives the session's TTL: the server row slides, the cookie does not
+	if w.Code != 200 || c == nil || !c.HttpOnly || c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" ||
+		c.MaxAge <= int(session.TTL/time.Second) {
 		t.Fatalf("login = %d %s cookie %+v", w.Code, w.Body, c)
 	}
 	jar := c.Name + "=" + c.Value
