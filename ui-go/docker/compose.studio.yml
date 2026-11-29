@@ -12,8 +12,7 @@
 #   4. Deploy, open https://<host>/studio/ and add the server
 #      https://<host> with the AI_TOOLKIT_AUTH token.
 #
-# The image is private on GHCR unless you make it public: add ghcr.io with a
-# read:packages token under Dokploy's registries, or make the package public.
+# The image is public on GHCR: Dokploy pulls it with no registry login.
 
 services:
   studio:
