@@ -313,7 +313,8 @@ Generic access inside the allowed roots: `datasets`, `training`, `data`, `models
 ### Remote uploads
 `Remote = {id, name, kind: s3|hf|fs, config, created_at}` where `config` is
 `s3: {endpoint, bucket, region, prefix, path_style}` (R2: endpoint
-`https://<account>.r2.cloudflarestorage.com`, region `auto`),
+`https://<account>.r2.cloudflarestorage.com`, region `auto`; MEGA S4: endpoint
+`https://s3.<region>.megas4.com`, region and path-style from the endpoint),
 `hf: {repo_id, repo_type: model|dataset, private, path_in_repo, revision}` or
 `fs: {path}` (a mounted shared volume). Every kind implements
 `internal/remote.Client`.

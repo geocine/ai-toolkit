@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -253,5 +253,31 @@ func TestS3DownloadURL(t *testing.T) {
 	}
 	if cd := q.Get("response-content-disposition"); !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, "my lora.safetensors") {
 		t.Fatalf("content disposition %q", cd)
+	}
+}
+
+func TestS3MegaS4(t *testing.T) {
+	for host, want := range map[string]string{
+		"s3.eu-amsterdam-1.megas4.com": "eu-amsterdam-1", "S3.AP-TOKYO-2.MEGAS4.COM:443": "ap-tokyo-2",
+		"s3.ca-montreal-1.megas4.com": "ca-montreal-1", "megas4.com": "", "s3.x.megas4.com.evil.example": "", "s3.hf.co": "",
+	} {
+		if got := megaRegion(host); got != want {
+			t.Errorf("megaRegion(%q) = %q, want %q", host, got, want)
+		}
+	}
+	c, err := newS3(json.RawMessage(`{"endpoint":"https://s3.eu-amsterdam-1.megas4.com","bucket":"loras"}`),
+		json.RawMessage(`{"access_key_id":"AK","secret_access_key":"secret"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.(Linker).DownloadURL(context.Background(), "jobs/a/files/x/a.safetensors", "a.safetensors", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(raw)
+	// path-style, signed for the endpoint's region
+	if u.Host != "s3.eu-amsterdam-1.megas4.com" || !strings.HasPrefix(u.Path, "/loras/jobs/a/") ||
+		!strings.Contains(u.Query().Get("X-Amz-Credential"), "/eu-amsterdam-1/s3/") {
+		t.Fatalf("presigned %s", raw)
 	}
 }

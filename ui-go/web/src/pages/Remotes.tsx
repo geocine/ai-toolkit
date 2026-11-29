@@ -447,7 +447,7 @@ function CreateRemote({ onClose, onCreated }: { onClose: () => void; onCreated: 
           </div>
           {kind === 's3' && (
             <>
-              <Field label="Endpoint" hint="https://<account>.r2.cloudflarestorage.com or https://s3.<region>.amazonaws.com">
+              <Field label="Endpoint" hint="https://<account>.r2.cloudflarestorage.com, https://s3.<region>.megas4.com or https://s3.<region>.amazonaws.com">
                 <input type="text" value={f.endpoint ?? ''} onChange={set('endpoint')} required />
               </Field>
               <div className="form-grid">

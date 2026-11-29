@@ -156,7 +156,7 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
       {runsOnly && <ErrorNote error={remotes.error} />}
       {runsOnly && remotes.data && !list.length && (
         <Empty icon={<Archive />}>
-          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to download.
+          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2, MEGA S4 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to download.
         </Empty>
       )}
       {runsOnly && <ErrorNote error={error} />}

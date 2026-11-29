@@ -42,6 +42,7 @@ services:
       # optional: where GPU servers keep results. One S3-compatible remote:
       # Cloudflare R2 (https://<account>.r2.cloudflarestorage.com) or a
       # Hugging Face storage bucket (https://<namespace>.s3.hf.co, HFAK... keys)
+      # or MEGA S4 (https://s3.<region>.megas4.com, e.g. s3.eu-amsterdam-1)
       AITK_S3_NAME: ${AITK_S3_NAME:-}
       AITK_S3_ENDPOINT: ${AITK_S3_ENDPOINT:-}
       AITK_S3_BUCKET: ${AITK_S3_BUCKET:-}

@@ -131,7 +131,7 @@ func RunFileLink(ctx context.Context, remoteName, name, key string) (FileLink, e
 	l, ok := c.(remote.Linker)
 	if !ok {
 		return FileLink{}, v1api.Errorf(v1api.CodeInvalidRequest,
-			"this remote can't hand out download links: use an S3-compatible remote (Cloudflare R2, a Hugging Face storage bucket, S3)")
+			"this remote can't hand out download links: use an S3-compatible remote (Cloudflare R2, MEGA S4, a Hugging Face storage bucket, S3)")
 	}
 	filename := path.Base(f.Name)
 	u, err := l.DownloadURL(ctx, key, filename, linkTTL)

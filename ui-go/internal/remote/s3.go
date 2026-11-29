@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 // s3 is any S3-compatible bucket: Cloudflare R2 (endpoint
 // https://<account>.r2.cloudflarestorage.com, region "auto"), AWS S3, MinIO,
 // and Hugging Face storage buckets through their S3 gateway (endpoint
-// https://<namespace>.s3.hf.co, keys generated from a Hugging Face token).
+// https://<namespace>.s3.hf.co, keys generated from a Hugging Face token),
+// MEGA S4 (https://s3.<region>.megas4.com, region and path-style set from it).
 // Config {endpoint, bucket, region, prefix, path_style}; secret
 // {access_key_id, secret_access_key}.
 func init() { RegisterKind("s3", newS3) }
@@ -55,14 +57,34 @@ const s3PartSize = 16 << 20
 // gateway (storage-buckets-s3: multipart_chunksize 256MB).
 const hfPartSize = 256 << 20
 
-// hfGateway reports a Hugging Face storage-bucket S3 gateway host
-// (s3.hf.co or <namespace>.s3.hf.co). It serves path-style addressing only,
-// in one region, us-east-1.
-func hfGateway(host string) bool {
+// megaS4 is a MEGA S4 endpoint, s3.<region>.megas4.com
+// (help.mega.io/megas4/setup-guides/mega-s4-endpoint-urls).
+var megaS4 = regexp.MustCompile(`^s3\.([a-z0-9-]+)\.megas4\.com$`)
+
+// megaRegion is the signing region of a MEGA S4 endpoint host
+// ("s3.eu-amsterdam-1.megas4.com" is eu-amsterdam-1), or "". Any MEGA
+// endpoint reaches any bucket, so the region is the endpoint's own.
+func megaRegion(host string) string {
+	if m := megaS4.FindStringSubmatch(bareHost(host)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// bareHost lowercases host and drops a port.
+func bareHost(host string) string {
 	h := strings.ToLower(host)
 	if i := strings.LastIndex(h, ":"); i >= 0 && !strings.Contains(h[i:], "]") {
 		h = h[:i]
 	}
+	return h
+}
+
+// hfGateway reports a Hugging Face storage-bucket S3 gateway host
+// (s3.hf.co or <namespace>.s3.hf.co). It serves path-style addressing only,
+// in one region, us-east-1.
+func hfGateway(host string) bool {
+	h := bareHost(host)
 	return h == "s3.hf.co" || strings.HasSuffix(h, ".s3.hf.co")
 }
 
@@ -96,6 +118,13 @@ func newS3(config, secret json.RawMessage) (Client, error) {
 		lookup = minio.BucketLookupPath
 	}
 	partSize := uint64(s3PartSize)
+	if r := megaRegion(host); r != "" {
+		// MEGA's own object URLs are path-style (/<account>/<bucket>/<key>)
+		lookup = minio.BucketLookupPath
+		if region == "" {
+			region = r
+		}
+	}
 	if hfGateway(host) {
 		lookup, partSize = minio.BucketLookupPath, hfPartSize
 		if region == "" {

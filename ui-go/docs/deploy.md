@@ -204,6 +204,7 @@ contacted.
 | `AITK_S3_ENDPOINT`, `AITK_S3_BUCKET`, `AITK_S3_ACCESS_KEY_ID`, `AITK_S3_SECRET_ACCESS_KEY` | An S3-compatible remote (Cloudflare R2, AWS S3, MinIO, Backblaze B2, ...). |
 | `AITK_S3_REGION` (empty: `auto` for R2, else the bucket's own), `AITK_S3_PREFIX`, `AITK_S3_PATH_STYLE` (`1` for MinIO), `AITK_S3_NAME` (`s3`) | Its options and the name it gets. |
 | Hugging Face storage bucket | An `s3` remote whose endpoint is `https://<namespace>.s3.hf.co`, with S3 keys (`HFAK…`) generated from a Hugging Face token: `AITK_S3_ENDPOINT=https://<namespace>.s3.hf.co`, `AITK_S3_BUCKET=<bucket>`. Path-style addressing, region `us-east-1` and 256 MB upload parts are set automatically. Unlike a repo, a bucket keeps no history, so a deleted checkpoint frees its space. |
+| MEGA S4 | An `s3` remote whose endpoint is one of MEGA's regional endpoints, `https://s3.<region>.megas4.com` (such as `https://s3.eu-amsterdam-1.megas4.com`; the list is in your MEGA S4 settings), with an access key from Object storage → Keys. Any endpoint reaches any bucket, so pick the one closest to your GPU servers. Path-style addressing and the region (taken from the endpoint) are set automatically. |
 | `AITK_HF_REPO`, `AITK_HF_REPO_TYPE` (`model`), `AITK_HF_PATH`, `AITK_HF_TOKEN` (else `HF_TOKEN`), `AITK_HF_NAME` (`hf`) | A private Hugging Face repo remote (created if missing). |
 | `AITK_REMOTES` | Any number of remotes as JSON: `[{"name","kind":"s3"\|"hf"\|"fs","config":{...},"credentials":{...}}]` (shapes in docs/headless.md). |
 
