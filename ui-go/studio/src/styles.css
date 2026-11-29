@@ -595,6 +595,12 @@ a.conn:hover {
   border-radius: 2px;
 }
 
+/* a link inside running text: underlined so it reads as clickable */
+.link-inline {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .link:hover {
   text-decoration: underline;
   text-underline-offset: 2px;

@@ -714,7 +714,7 @@ function CreateForm({
                 {problem.link && (
                   <>
                     {' '}
-                    <a href={problem.link} target="_blank" rel="noreferrer">
+                    <a className="link link-inline" href={problem.link} target="_blank" rel="noreferrer">
                       Open the {label} console
                     </a>
                   </>
@@ -1175,7 +1175,7 @@ function KeyStep({
         )}
       </div>
       <small>
-        <a href={p.keys_url} target="_blank" rel="noreferrer">
+        <a className="link link-inline" href={p.keys_url} target="_blank" rel="noreferrer">
           Where do I find it?
         </a>
         {p.key_scopes.length > 0 && <> Give it {p.key_scopes.join(', ')}.</>} It is checked with {p.label}, kept on this server and never stored in the browser.
