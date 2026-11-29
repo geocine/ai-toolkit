@@ -10,6 +10,7 @@ export function Dialog({
   children,
   footer,
   wide,
+  inline,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -17,11 +18,14 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** A page instead of a modal: no backdrop, no focus trap, the footer sticks to the bottom. */
+  inline?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
+    if (inline) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
     window.addEventListener('keydown', onKey);
     const first = panel.current?.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
@@ -32,7 +36,20 @@ export function Dialog({
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (inline)
+    return (
+      <div ref={panel} className="dialog-inline" aria-label={typeof title === 'string' ? title : undefined}>
+        <header className="page-head">
+          <div className="page-head-main">
+            <h1>{title}</h1>
+            {description && <p className="page-desc">{description}</p>}
+          </div>
+        </header>
+        <div className="dialog-inline-body">{children}</div>
+        {footer && <footer className="dialog-foot dialog-inline-foot">{footer}</footer>}
+      </div>
+    );
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <div ref={panel} className={wide ? 'dialog dialog-wide' : 'dialog'} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} tabIndex={-1}>

@@ -10,7 +10,7 @@ export function StudioApiNote({ title }: { title?: string }) {
       <Empty
         icon={<Cpu />}
         action={
-          <button className="btn btn-primary" onClick={() => go({ page: 'servers', create: true })}>
+          <button className="btn btn-primary" onClick={() => go({ page: 'rent' })}>
             Create a GPU server
           </button>
         }

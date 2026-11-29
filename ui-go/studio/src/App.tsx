@@ -18,6 +18,7 @@ import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
 import { McpPage } from './pages/Mcp';
+import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
@@ -28,7 +29,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'New run', icon: <Plus />, route: { page: 'new' }, match: ['new'] },
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
-  { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor'] },
+  { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor', 'rent'] },
   { label: 'Launch profiles', icon: <SlidersHorizontal />, route: { page: 'profiles' }, match: ['profiles'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
@@ -239,6 +240,7 @@ function Shell() {
           {route.page === 'notify' && <NotifyPage />}
           {route.page === 'profiles' && <Profiles />}
           {route.page === 'mcp' && <McpPage />}
+          {route.page === 'rent' && <Rent />}
           {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
           {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>

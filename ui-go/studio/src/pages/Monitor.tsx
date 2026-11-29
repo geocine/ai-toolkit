@@ -347,7 +347,7 @@ export function Monitor({ create }: { create?: boolean } = {}) {
   const tracked = useMachines(servers);
   // the server that rents: the one serving this studio, else the one in use
   const owner = servers.find(s => !s.machine && isHome(s)) ?? (active && !active.machine ? active : null) ?? active ?? null;
-  const [creating, setCreating] = useState(!!create);
+  const [creating, setCreating] = useState(false);
   const [guide, setGuide] = useState<{ kind?: ProviderKind } | null>(null);
   const [finding, setFinding] = useState(false);
   const [canFind, setCanFind] = useState(false);
@@ -365,7 +365,7 @@ export function Monitor({ create }: { create?: boolean } = {}) {
   }, [owner?.id, owner?.base, owner?.token]); // eslint-disable-line react-hooks/exhaustive-deps
   // ?create=1 opens the dialog once; drop it so a reload does not reopen it
   useEffect(() => {
-    if (create) window.location.replace('#/monitor');
+    if (create) window.location.replace('#/rent');
   }, [create]);
 
   // like the Servers page: a ready machine becomes an ordinary server once per
@@ -429,7 +429,7 @@ export function Monitor({ create }: { create?: boolean } = {}) {
                 Find on your account
               </button>
             )}
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <button className="btn btn-primary" onClick={() => go({ page: 'rent' })}>
               <Cpu />
               Create a GPU server
             </button>

@@ -107,7 +107,10 @@ export function CreateGpuServer({
   onCreated,
   onGuide,
   onAddServer,
+  page,
 }: {
+  /** Render as the Rent a GPU page instead of a dialog. */
+  page?: boolean;
   owner: Server | null;
   /** The model arch of the run the user came from, for "What will you train?". */
   model?: string;
@@ -118,7 +121,7 @@ export function CreateGpuServer({
 }) {
   if (!owner)
     return (
-      <Dialog wide title="Create a GPU server" onClose={onClose}>
+      <Dialog wide inline={page} title="Create a GPU server" onClose={onClose}>
         <Empty
           icon={<Cpu />}
           action={
@@ -136,7 +139,7 @@ export function CreateGpuServer({
         </Empty>
       </Dialog>
     );
-  return <CreateForm owner={owner} model={model} onClose={onClose} onCreated={onCreated} onGuide={onGuide} />;
+  return <CreateForm owner={owner} model={model} onClose={onClose} onCreated={onCreated} onGuide={onGuide} page={page} />;
 }
 
 function CreateForm({
@@ -145,12 +148,14 @@ function CreateForm({
   onClose,
   onCreated,
   onGuide,
+  page,
 }: {
   owner: Server;
   model?: string;
   onClose: () => void;
   onCreated: (m: Machine, owner: Server) => void;
   onGuide: (kind?: ProviderKind) => void;
+  page?: boolean;
 }) {
   const provs = useLoad(s, providers, []);
   // upstream's model list as this server has it built in; an older server
@@ -751,7 +756,8 @@ function CreateForm({
   return (
     <Dialog
       wide
-      title="Create a GPU server"
+      inline={page}
+      title={page ? 'Rent a GPU' : 'Create a GPU server'}
       description={
         <>
           Created through <strong>{s.name}</strong>, which tracks it and holds the provider keys.
