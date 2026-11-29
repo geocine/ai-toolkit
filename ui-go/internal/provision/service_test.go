@@ -446,6 +446,10 @@ func TestKeyStoreAndHint(t *testing.T) {
 	if len(ps) != 3 || !ps[0].Configured || ps[1].Configured || ps[0].MaxRunning != DefaultMaxRunning {
 		t.Fatalf("providers %+v", ps)
 	}
+	// the stubs leave the lists unset: the studio reads .length, so never null
+	if b, _ := json.Marshal(ps); strings.Contains(string(b), `"unconfirmed":null`) || strings.Contains(string(b), `"key_scopes":null`) {
+		t.Fatalf("a list is null: %s", b)
+	}
 	if err := e.s.RemoveKey(e.ctx, RunPod); err != nil {
 		t.Fatal(err)
 	}

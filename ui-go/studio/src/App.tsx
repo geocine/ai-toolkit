@@ -124,7 +124,8 @@ function Shell() {
   const pending = !!active && !health;
   return (
     <ActiveMode.Provider value={{ mode: activeMode, pending }}>
-    <LifecycleProvider server={active}>
+    {/* the studio API has no "when done": wait for health instead of asking it */}
+    <LifecycleProvider server={activeMode && activeMode !== 'studio-api' ? active : null}>
     <div className="app">
       <aside className={menu ? 'sidebar is-open' : 'sidebar'}>
         <div className="sidebar-top">

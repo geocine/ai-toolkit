@@ -777,11 +777,11 @@ function CreateForm({
                   )}
                 </p>
               )}
-              {p.unconfirmed.length > 0 && (
+              {(p.unconfirmed ?? []).length > 0 && (
                 <details className="create-unverified">
                   <summary>What is not verified</summary>
                   <ul>
-                    {p.unconfirmed.map(u => (
+                    {(p.unconfirmed ?? []).map(u => (
                       <li key={u}>{u}</li>
                     ))}
                   </ul>

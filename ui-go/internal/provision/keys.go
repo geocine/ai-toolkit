@@ -112,6 +112,13 @@ func (s *Service) view(ctx context.Context, c Cloud) (ProviderView, error) {
 		return ProviderView{}, err
 	}
 	v := ProviderView{KindInfo: c.Info(), Configured: source != "", KeySource: source, MaxRunning: mr, Running: running, Simulated: sim}
+	// lists are [] in JSON, never null: the studio reads .length on them
+	if v.Unconfirmed == nil {
+		v.Unconfirmed = []string{}
+	}
+	if v.KeyScopes == nil {
+		v.KeyScopes = []string{}
+	}
 	if source == sourceAPI || source == sourceEnv {
 		h := KeyHint(key)
 		v.KeyHint = &h
