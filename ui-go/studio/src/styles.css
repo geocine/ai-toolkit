@@ -4470,6 +4470,10 @@ a.runs-row:hover {
 }
 
 /* GPU servers monitor */
+.monitor-find {
+  margin: 0 0 16px;
+}
+
 .monitor-summary {
   margin: 0 0 12px;
   color: var(--text-2);

@@ -32,6 +32,7 @@ The binary serves the studio build in `studio/dist` next to it. `go run .
 | `AITK_MODE=studio-api`, `--studio-api`, `AITK_STUDIO_API=1` | Studio API mode (the slim image sets `AITK_MODE`). |
 | `AITK_PUBLIC_URL` | This studio API's public https URL, such as `https://loraboard.com`. Every GPU server it creates is a worker that dials this URL for its tunnel, so a real launch is refused while it is unset (the browser's origin is used then) or points at this computer or a private address. See [GPU servers dial in](#gpu-servers-dial-in). |
 | `AITK_GITHUB_CLIENT_ID`, `AITK_GITHUB_CLIENT_SECRET`, `AITK_GITHUB_USERS` | GitHub sign-in for the studio (optional; see [Signing in](#signing-in)). `AITK_GITHUB_USERS` lists who may sign in, such as `geocine`. |
+| `AITK_STUDIO_MULTI_SERVER` | `1` shows the Servers page in the studio served here, to add other servers by URL and token. Off (the default), the studio works with this server and the GPU servers it creates: Servers is hidden and the sidebar picker reads "Train on". |
 | `--data-dir`, `AITK_STUDIO_API_DIR` | Where the databases live. Default: `%AppData%\aitk-studio-api` on Windows, `~/Library/Application Support/aitk-studio-api` on macOS, `~/.config/aitk-studio-api` on Linux. The folder is made private to you (0700) and the database files 0600; Windows keeps its own permissions. |
 | `--port`, `PORT` | Port, default 8675. |
 | `--host` | Address to listen on. Default `127.0.0.1` in studio API mode (the plain server listens on `0.0.0.0`). |

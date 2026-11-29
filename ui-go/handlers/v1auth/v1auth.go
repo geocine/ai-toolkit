@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,10 +51,22 @@ type SessionView struct {
 	Session  *session.Session `json:"session"`
 	// GitHub: GitHub sign-in is set up (AITK_GITHUB_CLIENT_ID, _SECRET, _USERS).
 	GitHub bool `json:"github"`
+	// MultiServer (AITK_STUDIO_MULTI_SERVER=1): the studio served here also
+	// shows the Servers page, to add servers by URL and token. Off, it works
+	// with this server and the GPU servers it creates only.
+	MultiServer bool `json:"multi_server"`
+}
+
+func multiServer() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AITK_STUDIO_MULTI_SERVER"))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
 }
 
 func getSession(w http.ResponseWriter, r *http.Request) {
-	v := SessionView{Open: httpx.IsOpen(), GitHub: session.GitHubConfigured()}
+	v := SessionView{Open: httpx.IsOpen(), GitHub: session.GitHubConfigured(), MultiServer: multiServer()}
 	if s, ok := session.Lookup(r); ok {
 		v.SignedIn, v.Session = true, &s
 	}

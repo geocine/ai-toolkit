@@ -3,15 +3,20 @@
 // card per saved server added by hand. A card whose server the studio can
 // reach polls it every 5 s while the page is visible: GPU use, VRAM,
 // temperature and power (GET /v1/system) and the run it is on (GET /v1/jobs).
-import { Activity, Cpu, ExternalLink, Link2, Play, ScrollText, Square } from 'lucide-react';
+import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Search, Square } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
+import { FindMachines } from '../components/FindMachines';
+import { ProviderGuide } from '../components/ProviderGuide';
+import { isHome } from '../lib/auth';
 import { LogsDialog } from '../components/MachineRow';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
-import { start, stop, terminate } from '../lib/provision';
+import { providers, start, stop, terminate } from '../lib/provision';
+import type { ProviderKind } from '../lib/provisionTypes';
 import type { Machine } from '../lib/provisionTypes';
 import { go } from '../lib/route';
 
@@ -324,9 +329,31 @@ function MonitorCard({
   );
 }
 
-export function Monitor() {
-  const { servers, setServers } = useStudio();
+export function Monitor({ create }: { create?: boolean } = {}) {
+  const { servers, setServers, active } = useStudio();
   const tracked = useMachines(servers);
+  // the server that rents: the one serving this studio, else the one in use
+  const owner = servers.find(s => !s.machine && isHome(s)) ?? (active && !active.machine ? active : null) ?? active ?? null;
+  const [creating, setCreating] = useState(!!create);
+  const [guide, setGuide] = useState<{ kind?: ProviderKind } | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [canFind, setCanFind] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setCanFind(false);
+    if (owner)
+      providers(owner).then(
+        list => live && setCanFind(list.some(p => p.configured)),
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, [owner?.id, owner?.base, owner?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ?create=1 opens the dialog once; drop it so a reload does not reopen it
+  useEffect(() => {
+    if (create) window.location.replace('#/monitor');
+  }, [create]);
 
   // like the Servers page: a ready machine becomes an ordinary server once per
   // browser (so its GPUs can be read), and a linked one that came back at a new
@@ -378,19 +405,36 @@ export function Monitor() {
         title="GPU servers"
         description="Every GPU server you rented or added, live: what each GPU is doing, the run it is on, and what it costs. Updates every 5 seconds."
         actions={
-          <button className="btn btn-primary" onClick={() => go({ page: 'servers', create: true })}>
-            <Cpu />
-            Create a GPU server
-          </button>
+          <>
+            <button className="btn btn-ghost" onClick={() => setGuide({})}>
+              <BookOpen />
+              Set up a template yourself
+            </button>
+            {canFind && (
+              <button className="btn btn-ghost" aria-expanded={finding} onClick={() => setFinding(f => !f)}>
+                <Search />
+                Find on your account
+              </button>
+            )}
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Cpu />
+              Create a GPU server
+            </button>
+          </>
         }
       />
+      {finding && owner && canFind && (
+        <div className="monitor-find">
+          <FindMachines key={owner.id} owner={owner} onAdopted={(m, o) => tracked.put(o.id, m)} />
+        </div>
+      )}
       {live.length > 0 && (
         <p className="monitor-summary num">
           {live.length} running · {perHour(perHourTotal)} together
         </p>
       )}
       {!cards.length ? (
-        <Empty icon={<Activity />}>No GPU servers yet. Create one, or add one you already run on the Servers page.</Empty>
+        <Empty icon={<Activity />}>No GPU servers yet. Create one, or find one you already run on your provider account.</Empty>
       ) : (
         <ul className="monitor-grid">
           {cards.map(c => (
@@ -411,6 +455,34 @@ export function Monitor() {
             />
           ))}
         </ul>
+      )}
+      {creating && (
+        <CreateGpuServer
+          owner={owner}
+          onClose={() => setCreating(false)}
+          onCreated={(m, o) => tracked.put(o.id, m)}
+          onGuide={kind => {
+            setCreating(false);
+            setGuide({ kind });
+          }}
+          onAddServer={() => {
+            setCreating(false);
+            if (canFind) setFinding(true);
+            else go({ page: 'servers' });
+          }}
+        />
+      )}
+      {guide && (
+        <ProviderGuide
+          owner={owner}
+          initial={guide.kind}
+          onClose={() => setGuide(null)}
+          onAddServer={() => {
+            setGuide(null);
+            if (canFind) setFinding(true);
+            else go({ page: 'servers' });
+          }}
+        />
       )}
     </>
   );

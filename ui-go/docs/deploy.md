@@ -240,6 +240,7 @@ contacted.
 | `AITK_NOTIFY_SAMPLE_EVERY` (`15m`) | At most one sample grid per job this often. |
 | `AITK_PUBLIC_URL` | This server's public URL, for tap-through links (default: RunPod's proxy URL or Vast.ai's mapped port when detected) and for signed download links (`POST /v1/links`; default: the URL the client called). |
 | `AITK_GITHUB_CLIENT_ID`, `AITK_GITHUB_CLIENT_SECRET`, `AITK_GITHUB_USERS` | GitHub sign-in for the studio (studio and studio-api modes): an OAuth App with callback `<origin>/v1/auth/github/callback`, and the GitHub names allowed to sign in. Without them the studio signs in with the token. See `docs/studio-api.md`, "Signing in". |
+| `AITK_STUDIO_MULTI_SERVER` | `1` shows the studio's Servers page (add servers by URL and token). Off by default: the studio served by a server works with that server and the GPU servers it creates. |
 | `AITK_STUDIO_URL` | Where links open the studio (default `<public url>/studio/` when the image serves it). |
 | `AITK_WHEN_DONE` (`keep`) | `stop` or `destroy` this server once every queue is idle and the last job reached the trigger, after verifying the finished jobs' results are on a remote (never when they are only here). |
 | `AITK_WHEN_DONE_DELAY` (`10m`) | Countdown before acting; cancel, extend or skip it from the studio, the API or MCP. A job queued meanwhile cancels it; only training runs arm it (not caption jobs or inference engines), and it waits for bundle transfers and uploads in flight. |

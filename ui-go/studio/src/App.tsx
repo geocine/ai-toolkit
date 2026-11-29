@@ -5,7 +5,7 @@ import { StudioApiNote } from './components/StudioApiNote';
 import { LifeBanner } from './components/LifeBanner';
 import { PageHeader, useLoad } from './components/ui';
 import { get, type Health } from './lib/api';
-import { adoptHome, getSession, SIGNED_OUT, signOut, takeSignInError, type AuthSession } from './lib/auth';
+import { adoptHome, getSession, isHosted, SIGNED_OUT, signOut, takeSignInError, type AuthSession } from './lib/auth';
 import { StudioProvider, useStudio } from './lib/context';
 import { LifecycleProvider } from './lib/lifecycle';
 import { href, useRoute, type Route } from './lib/route';
@@ -102,6 +102,7 @@ function ThemeToggle() {
 function Shell() {
   const route = useRoute();
   const { servers, active, setActiveId } = useStudio();
+  const hosted = isHosted(useContext(AuthCtx).session);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [route]);
   // each answer carries its server id: right after a switch the previous
@@ -149,7 +150,9 @@ function Shell() {
         </div>
         <div className="sidebar-body">
           <nav className="nav">
-            {nav.map(t => {
+            {nav
+              .filter(t => !(hosted && t.route.page === 'servers'))
+              .map(t => {
               const on = t.match.includes(route.page);
               return (
                 <a key={t.label} href={href(t.route)} className={on ? 'nav-item is-active' : 'nav-item'} aria-current={on ? 'page' : undefined}>
@@ -161,7 +164,7 @@ function Shell() {
           </nav>
           <div className="sidebar-foot">
             <div className="server-pick">
-              <label htmlFor="server-pick">Server</label>
+              <label htmlFor="server-pick">{hosted ? 'Train on' : 'Server'}</label>
               {servers.length ? (
                 <>
                   <select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
@@ -225,7 +228,7 @@ function Shell() {
             </Trainer>
           )}
           {route.page === 'monitor' && <GpuMonitor />}
-          {route.page === 'servers' && <Servers create={route.create} activeMode={activeMode} />}
+          {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
           {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>
       </main>

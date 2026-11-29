@@ -9,7 +9,12 @@ export interface AuthSession {
   signed_in: boolean;
   session: { user: string; method: 'github' | 'token'; created_at: string; expires_at: string } | null;
   github: boolean;
+  /** AITK_STUDIO_MULTI_SERVER: show the Servers page (add servers by URL and token). */
+  multi_server?: boolean;
 }
+
+/** Hosted: served by a server that keeps the studio to itself and its GPU servers. */
+export const isHosted = (s: AuthSession | null) => !!s && !s.multi_server;
 
 /** Served by a server at /studio/ (not the dev server or a file). */
 export const servedHere = () => window.location.pathname.startsWith('/studio');
