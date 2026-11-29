@@ -4589,6 +4589,49 @@ a.runs-row:hover {
   }
 }
 
+.mcp-card {
+  display: grid;
+  gap: 10px;
+}
+
+.mcp-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.mcp-key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-key-form input {
+  flex: 1 1 240px;
+}
+
+.mcp-secret {
+  word-break: break-all;
+}
+
+.mcp-code {
+  display: grid;
+  gap: 6px;
+}
+
+.mcp-code .code-block {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.mcp-code .copy-secret {
+  justify-self: start;
+}
+
 .env-rows {
   display: grid;
   gap: 8px;

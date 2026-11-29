@@ -1,4 +1,4 @@
-import { Activity, Bell, Database, Layers, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, Database, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -17,6 +17,7 @@ import { RunView } from './pages/RunView';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
+import { McpPage } from './pages/Mcp';
 import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
@@ -32,6 +33,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
   { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
+  { label: 'MCP', icon: <Plug />, route: { page: 'mcp' }, match: ['mcp'] },
 ];
 
 function Mark() {
@@ -236,6 +238,7 @@ function Shell() {
           {route.page === 'monitor' && <GpuMonitor />}
           {route.page === 'notify' && <NotifyPage />}
           {route.page === 'profiles' && <Profiles />}
+          {route.page === 'mcp' && <McpPage />}
           {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
           {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>

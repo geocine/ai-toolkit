@@ -120,6 +120,8 @@ var ops = []op{
 	{"GET", "/v1/keys", "keys", "API keys", nil, "", 200, "items:APIKey"},
 	{"POST", "/v1/keys", "keys", "Create an API key (the secret is returned once)", nil, "NameBody", 201, "APIKeyCreated"},
 	{"DELETE", "/v1/keys/{id}", "keys", "Revoke an API key", nil, "", 204, ""},
+	{"GET", "/v1/mcp/info", "keys", "What an MCP client needs: the /mcp URL, transport, whether a token is needed", nil, "", 200, "object"},
+	{"POST", "/v1/mcp/token", "keys", "The server token (AI_TOOLKIT_AUTH) itself, to configure an MCP client; an API key is better", nil, "", 200, "object"},
 
 	{"GET", "/v1/events", "events", "Stored events after a cursor (wait_ms: long poll)", []string{"after:integer", "job_id:string", "types:string", "limit:integer", "wait_ms:integer"}, "", 200, "EventPage"},
 	{"GET", "/v1/events/stream", "events", "Server-Sent Events (honors Last-Event-ID)", []string{"after:integer", "job_id:string", "types:string"}, "", 200, "sse"},

@@ -13,6 +13,8 @@ import (
 var notOps = map[string]string{
 	"GET /v1/events/stream": "an SSE stream never ends inside one sandboxed call; events.list with wait_ms long-polls the same events",
 	"GET /v1/openapi.json":  "describes the HTTP API; agents read the client's declaration from aitk_api instead",
+	"GET /v1/mcp/info":      "how to connect an MCP client; an agent calling it is already connected",
+	"POST /v1/mcp/token":    "hands a person the server token for an MCP client; an agent already holds one",
 
 	"GET /v1/fleet/tunnel": "a worker's own connection to this server (a WebSocket with its handshake), never a client call",
 

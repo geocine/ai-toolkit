@@ -339,6 +339,8 @@ back to the HF_TOKEN setting) are accepted on create and never returned.
 - `GET /v1/keys` → `{items: [{id, name, prefix, created_at, last_used_at}]}`;
   `POST /v1/keys {name}` → 201 `{id, name, prefix, key}` (`key` shown once);
   `DELETE /v1/keys/{id}` → 204
+- `GET /v1/mcp/info` → `{url, transport, open, token_set, keys}`: what an MCP client needs (the studio's MCP page);
+  `POST /v1/mcp/token` → `{token}`: `AI_TOOLKIT_AUTH` itself (404 when unset), `Cache-Control: no-store`. A named key is the better thing to give a client.
 
 ### Templates
 Job configs are built from upstream's own UI definitions (read from
