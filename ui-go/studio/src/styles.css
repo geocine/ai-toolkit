@@ -4469,6 +4469,132 @@ a.runs-row:hover {
   margin: 0;
 }
 
+/* GPU servers monitor */
+.monitor-summary {
+  margin: 0 0 12px;
+  color: var(--text-2);
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.monitor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.monitor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.monitor-head .server-name {
+  min-width: 0;
+}
+
+.monitor-up {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.monitor-gpus {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.gpu-meters {
+  display: grid;
+  gap: 4px;
+}
+
+.gpu-meters-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.meter-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.meter-label {
+  color: var(--text-2);
+}
+
+.meter {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.6s ease;
+}
+
+.meter.is-hot > span {
+  background: var(--danger);
+}
+
+.meter-value {
+  min-width: 9ch;
+  text-align: right;
+}
+
+.monitor-run {
+  display: grid;
+  gap: 6px;
+}
+
+.monitor-run-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.monitor-run-head .link {
+  min-width: 0;
+  text-align: left;
+}
+
+.monitor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
 .offer-empty {
   padding: 16px 0;
   text-align: center;

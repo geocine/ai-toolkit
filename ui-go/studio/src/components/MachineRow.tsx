@@ -297,7 +297,7 @@ export function MachineRow({
   );
 }
 
-function LogsDialog({ server, machine, onClose }: { server: Server; machine: Machine; onClose: () => void }) {
+export function LogsDialog({ server, machine, onClose }: { server: Server; machine: Machine; onClose: () => void }) {
   const [data, setData] = useState<MachineLogs | null>(null);
   const [error, setError] = useState<unknown>(null);
   const read = () => {
