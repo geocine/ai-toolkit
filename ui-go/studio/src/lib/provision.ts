@@ -7,6 +7,7 @@ import { call, del, get, post, type Items, type Server } from './api';
 import type {
   AdoptRequest,
   GpuRecommendation,
+  LaunchProfile,
   LaunchRequest,
   Machine,
   MachineLink,
@@ -50,6 +51,16 @@ export const setKey = (s: Server, kind: ProviderKind, apiKey: string) => updateP
 export const removeKey = (s: Server, kind: ProviderKind) => del<void>(s, `/v1/providers/${k(kind)}`);
 /** The stored key itself, to copy to another setup (POST: only this origin's signed-in page). */
 export const revealKey = (s: Server, kind: ProviderKind) => post<{ api_key: string; source: 'api' | 'env' }>(s, `/v1/providers/${k(kind)}/key/reveal`);
+// launch profiles: saved launch settings (internal/provision/profiles.go)
+export type ProfileInput = Omit<LaunchProfile, 'id' | 'env' | 'warnings' | 'default' | 'created_at' | 'updated_at'> & {
+  env: { name: string; value?: string; secret?: boolean }[];
+};
+export const launchProfiles = (s: Server) => get<{ items: LaunchProfile[]; default_id: string | null }>(s, '/v1/launch-profiles');
+export const createProfile = (s: Server, p: ProfileInput) => post<LaunchProfile>(s, '/v1/launch-profiles', p);
+export const updateProfile = (s: Server, id: string, p: ProfileInput) => call<LaunchProfile>(s, 'PUT', `/v1/launch-profiles/${encodeURIComponent(id)}`, p);
+export const deleteProfile = (s: Server, id: string) => del<void>(s, `/v1/launch-profiles/${encodeURIComponent(id)}`);
+export const setDefaultProfile = (s: Server, id: string | null) => call<{ items: LaunchProfile[]; default_id: string | null }>(s, 'PUT', '/v1/launch-profiles/default', { id });
+export const revealProfile = (s: Server, id: string) => post<{ env: Record<string, string> }>(s, `/v1/launch-profiles/${encodeURIComponent(id)}/reveal`);
 export const testKey = (s: Server, kind: ProviderKind) => post<ProviderTest>(s, `/v1/providers/${k(kind)}/test`);
 /** Cheapest first. */
 export const offers = async (s: Server, kind: ProviderKind, q: OfferQuery = {}) =>

@@ -10,6 +10,7 @@ export type Route =
   | { page: 'storage' }
   | { page: 'monitor' }
   | { page: 'notify' }
+  | { page: 'profiles' }
   | { page: 'servers'; create?: boolean };
 
 export function parse(hash: string): Route {
@@ -30,6 +31,8 @@ export function parse(hash: string): Route {
       return { page: 'monitor' };
     case 'notify':
       return { page: 'notify' };
+    case 'profiles':
+      return { page: 'profiles' };
     case 'servers':
       // ?create=1 opens the create dialog once (Servers drops it from the hash)
       return new URLSearchParams(query).get('create') === '1' ? { page: 'servers', create: true } : { page: 'servers' };

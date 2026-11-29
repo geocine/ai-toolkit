@@ -4589,6 +4589,30 @@ a.runs-row:hover {
   }
 }
 
+.env-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 2fr auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .env-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.profile-env {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .monitor-find {
   margin: 0 0 16px;
 }

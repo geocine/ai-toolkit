@@ -4,8 +4,8 @@ import { ApiError, call, get, type Items, type Remote, type Server, type Setting
 import type { NotifyConfig } from '../lib/lifecycle';
 import { perHour, providerNames } from '../lib/machines';
 import { priceCap } from '../lib/priceCap';
-import { launch, offers as listOffers, providers, recommend, recommendAll, removeKey, revealKey, setKey, templates as listTemplates, testKey } from '../lib/provision';
-import type { GpuRecommendation, Machine, Offer, OfferQuery, Provider, ProviderKind, ProviderTemplate, RecommendQuery, WhenDone } from '../lib/provisionTypes';
+import { launch, launchProfiles, offers as listOffers, providers, recommend, recommendAll, removeKey, revealKey, setKey, templates as listTemplates, testKey } from '../lib/provision';
+import type { GpuRecommendation, LaunchProfile, Machine, Offer, OfferQuery, Provider, ProviderKind, ProviderTemplate, RecommendQuery, WhenDone } from '../lib/provisionTypes';
 import { archName, checkImage, DEFAULT_IMAGE, gb, hostModels, imageTag, minutes, modelGroups, recommendImage, type ImageCheckRequest, type ImageRecommendRequest } from '../lib/serverImage';
 import type { CheckAction, ImageCheck, ImageCheckItem, ImageRecommendation, ImageRequirements } from '../lib/serverImageTypes';
 import { Dialog } from './Dialog';
@@ -551,6 +551,45 @@ function CreateForm({
     if (!notifyPicked && (extras.data?.sinks ?? 0) > 0) setCopyNotify(true);
   }, [extras.data, notifyPicked]);
   const [copyHf, setCopyHf] = useState(false);
+  // a launch profile fills the form below and is sent as profile_id, so its
+  // env (secrets included) reaches the launch without passing through here
+  const profiles = useLoad(s, x => launchProfiles(x).catch(() => ({ items: [] as LaunchProfile[], default_id: null })), []);
+  const [profileId, setProfileId] = useState('');
+  const profile = profiles.data?.items.find(x => x.id === profileId) ?? null;
+  const applyProfile = (id: string) => {
+    setProfileId(id);
+    const pr = profiles.data?.items.find(x => x.id === id);
+    if (!pr) return;
+    if (pr.image) setPicked(pr.image);
+    if (pr.disk_gb) {
+      setDisk(String(pr.disk_gb));
+      setDiskTouched(true);
+    }
+    if (pr.gpu_count) setCount(pr.gpu_count);
+    if (pr.cloud) setCloud(pr.cloud);
+    if (pr.template_id) setTemplateId(pr.template_id);
+    if (pr.copy_remote !== undefined) {
+      setRemote(pr.copy_remote);
+      setRemotePicked(true);
+    }
+    if (pr.copy_hf_token !== undefined) setCopyHf(pr.copy_hf_token);
+    if (pr.copy_notify !== undefined) {
+      setCopyNotify(pr.copy_notify);
+      setNotifyPicked(true);
+    }
+    if (pr.self_destroy_key !== undefined) setSelfKey(pr.self_destroy_key);
+    if (pr.when_done) {
+      setChosen(pr.when_done);
+      setTouched(true);
+    }
+  };
+  // the default profile, once, when the list arrives
+  const profileApplied = useRef(false);
+  useEffect(() => {
+    if (profileApplied.current || !profiles.data || !extras.data) return;
+    profileApplied.current = true;
+    if (profiles.data.default_id) applyProfile(profiles.data.default_id);
+  }, [profiles.data, extras.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [selfKey, setSelfKey] = useState(false);
   const [chosen, setChosen] = useState<WhenDone>('keep');
   const [touched, setTouched] = useState(false);
@@ -658,10 +697,13 @@ function CreateForm({
         studio_url: window.location.origin + window.location.pathname,
         // always sent: "" is an explicit "none" (the server applies its default only when this is absent)
         copy_remote: remote,
-        copy_hf_token: copyHf || undefined,
-        copy_notify: copyNotify || undefined,
+        // with a profile, false is sent too: it must win over the profile's true
+        copy_hf_token: profile ? copyHf : copyHf || undefined,
+        copy_notify: profile ? copyNotify : copyNotify || undefined,
+        self_destroy_key: profile ? keyDestroy && selfKey : undefined,
+        profile_id: profile?.id,
         when_done: whenDone,
-        self_destroy_key: keyDestroy && selfKey ? true : undefined,
+        ...(profile ? {} : { self_destroy_key: keyDestroy && selfKey ? true : undefined }),
         env: Object.keys(envParsed.env).length ? envParsed.env : undefined,
       });
       onCreated(m, s);
@@ -947,6 +989,29 @@ function CreateForm({
             )}
 
             <div className="form-grid create-settings">
+              {(profiles.data?.items.length ?? 0) > 0 && (
+                <label className="field field-wide">
+                  <span>Launch profile</span>
+                  <Select value={profileId} onChange={e => (e.target.value ? applyProfile(e.target.value) : setProfileId(''))}>
+                    <option value="">None: set everything here</option>
+                    {profiles.data!.items.map(x => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                        {x.default ? ' (default)' : ''}
+                      </option>
+                    ))}
+                  </Select>
+                  <small>
+                    {profile
+                      ? `Fills the settings below${profile.env.length ? ` and adds its ${profile.env.length} environment variable${profile.env.length === 1 ? '' : 's'}` : ''}; what you change here wins. `
+                      : 'Saved settings and environment variables for new servers. '}
+                    <a className="link link-inline" href="#/profiles">
+                      Manage profiles
+                    </a>
+                  </small>
+                  {profile && profile.warnings.length > 0 && <Callout kind="warn">{profile.warnings.join(' ')}</Callout>}
+                </label>
+              )}
               {(!fromTemplate || tpl) && (
                 <ImageRow
                   label={fromTemplate && tpl ? `Image (from template ${tpl.name})` : 'Image'}
@@ -1367,8 +1432,14 @@ function TemplateStep({
   tpl: ProviderTemplate | null;
   onGuide: () => void;
 }) {
+  // only templates that run the AI Toolkit worker, unless asked: an account
+  // collects templates for everything else it rents
+  const [all, setAll] = useState(false);
   if (error) return <ErrorNote error={error} />;
   if (!tpls) return <p className="quiet-note">Loading templates…</p>;
+  const ours = tpls.filter(t => t.ours);
+  const shown = all || !ours.length ? tpls : ours.some(t => t.id === templateId) || !templateId ? ours : [...ours, ...tpls.filter(t => t.id === templateId)];
+  const others = tpls.length - ours.length;
   if (!tpls.length)
     return (
       <Callout kind="info">
@@ -1382,16 +1453,25 @@ function TemplateStep({
     <label className="field">
       <span>Template</span>
       <Select value={templateId} onChange={e => setTemplateId(e.target.value)}>
-        {tpls.map(t => (
+        {shown.map(t => (
           <option key={t.id} value={t.id}>
             {t.name}
-            {t.ours ? ' (aitk)' : ''}
+            {t.ours ? '' : ' (not AI Toolkit)'}
           </option>
         ))}
       </Select>
+      {!ours.length && <Callout kind="warn">None of your QuickPod templates runs the AI Toolkit worker image. Make one first.</Callout>}
       {tpl && !tpl.publishes_port && <Callout kind="warn">This template doesn't publish port 8675.</Callout>}
       {tpl && !tpl.has_token && <Callout kind="warn">Add -e AI_TOOLKIT_AUTH to the template so the server never starts open.</Callout>}
       <small>
+        {ours.length > 0 && others > 0 && (
+          <>
+            <button type="button" className="link" onClick={() => setAll(a => !a)}>
+              {all ? 'Only AI Toolkit templates' : `Show all ${tpls.length} templates`}
+            </button>
+            {' · '}
+          </>
+        )}
         <button type="button" className="link" onClick={onGuide}>
           How to make one
         </button>

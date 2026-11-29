@@ -1,4 +1,4 @@
-import { Activity, Bell, Database, Layers, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, Database, Layers, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -18,6 +18,7 @@ import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
 import { NotifyPage } from './pages/Notify';
+import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
 import { Select } from './components/Select';
 
@@ -27,6 +28,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor'] },
+  { label: 'Launch profiles', icon: <SlidersHorizontal />, route: { page: 'profiles' }, match: ['profiles'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
   { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
@@ -233,6 +235,7 @@ function Shell() {
           )}
           {route.page === 'monitor' && <GpuMonitor />}
           {route.page === 'notify' && <NotifyPage />}
+          {route.page === 'profiles' && <Profiles />}
           {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
           {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
         </div>
