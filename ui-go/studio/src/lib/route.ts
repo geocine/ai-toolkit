@@ -10,6 +10,7 @@ export type Route =
   | { page: 'storage' }
   | { page: 'monitor'; find?: boolean }
   | { page: 'templates'; kind?: 'runpod' | 'vast' | 'quickpod' }
+  | { page: 'datasets'; name?: string }
   | { page: 'notify' }
   | { page: 'profiles' }
   | { page: 'mcp' }
@@ -33,6 +34,8 @@ export function parse(hash: string): Route {
     case 'monitor':
       // ?find=1 opens "Find on your account" once (after a template guide)
       return new URLSearchParams(query).get('find') === '1' ? { page: 'monitor', find: true } : { page: 'monitor' };
+    case 'datasets':
+      return parts[1] ? { page: 'datasets', name: parts[1] } : { page: 'datasets' };
     case 'templates':
       return parts[1] === 'runpod' || parts[1] === 'vast' || parts[1] === 'quickpod' ? { page: 'templates', kind: parts[1] } : { page: 'templates' };
     case 'notify':
@@ -56,6 +59,7 @@ export function href(r: Route): string {
   if (r.page === 'servers' && r.create) return '#/servers?create=1';
   if (r.page === 'monitor' && r.find) return '#/monitor?find=1';
   if (r.page === 'templates' && r.kind) return `#/templates/${r.kind}`;
+  if (r.page === 'datasets' && r.name) return `#/datasets/${encodeURIComponent(r.name)}`;
   return `#/${r.page}`;
 }
 

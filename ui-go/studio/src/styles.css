@@ -5735,3 +5735,167 @@ a.runs-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- datasets (pages/Datasets.tsx) ---- */
+
+.dataset-new input {
+  flex: 1;
+}
+
+.dataset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dataset-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.dataset-row:hover {
+  border-color: var(--border-strong);
+}
+
+.dataset-row-name {
+  font-weight: 600;
+}
+
+.dataset-task {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.photo-grid,
+.crop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.photo-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.photo-tile img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.photo-name,
+.photo-size {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crop-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.crop-apply {
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.crop-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crop-box {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.crop-box:active {
+  cursor: grabbing;
+}
+
+.crop-box img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.crop-window {
+  position: absolute;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.crop-tile.is-skipped .crop-box {
+  opacity: 0.45;
+}
+
+.crop-tile-foot {
+  font-size: 12px;
+  min-width: 0;
+}
+
+.caption-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.caption-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.caption-row img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.caption-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.caption-row-file {
+  font-size: 12px;
+}
+
+.caption-row textarea {
+  width: 100%;
+  resize: vertical;
+}

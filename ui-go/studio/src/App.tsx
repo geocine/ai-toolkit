@@ -1,4 +1,4 @@
-import { Activity, Bell, BookOpen, Database, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, BookOpen, Database, Images, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -19,6 +19,7 @@ import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
 import { UpdateNotice } from './components/UpdateNotice';
 import { McpPage } from './pages/Mcp';
+import { DatasetsPage } from './pages/Datasets';
 import { Templates } from './pages/Templates';
 import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
@@ -29,6 +30,7 @@ import { Select } from './components/Select';
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
   { label: 'New run', icon: <Plus />, route: { page: 'new' }, match: ['new'] },
+  { label: 'Datasets', icon: <Images />, route: { page: 'datasets' }, match: ['datasets'] },
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor', 'rent'] },
@@ -248,6 +250,7 @@ function Shell() {
           )}
           {route.page === 'monitor' && <GpuMonitor find={route.find} />}
           {route.page === 'templates' && <Templates kind={route.kind} />}
+          {route.page === 'datasets' && <DatasetsPage name={route.name} />}
           {route.page === 'notify' && <NotifyPage />}
           {route.page === 'profiles' && <Profiles />}
           {route.page === 'mcp' && <McpPage />}
