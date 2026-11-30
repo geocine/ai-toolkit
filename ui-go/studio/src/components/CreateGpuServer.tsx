@@ -1044,7 +1044,7 @@ function CreateForm({
                     setRemotePicked(true);
                   }}
                 >
-                  <option value="">Don't copy a remote</option>
+                  <option value="">Nowhere: results stay on the GPU server only</option>
                   {(extras.data?.remotes ?? []).map(r => (
                     <option key={r.id} value={r.name}>
                       {r.name} ({r.kind === 's3' ? 'S3' : 'Hugging Face'})
@@ -1068,9 +1068,22 @@ function CreateForm({
                   </button>
                 )}
                 <small>
-                  {extras.data?.defaultRemote && remote === extras.data.defaultRemote ? 'Your default remote. ' : ''}
-                  Copies this remote, keys included, into the new server's environment. Anyone with access to your provider account can read them.
-                  {!remote && ' Without one, everything on the server is lost when it is deleted.'}
+                  {(extras.data?.remotes ?? []).length === 0 ? (
+                    <>
+                      Storage (an S3 bucket or a Hugging Face repo) gets a copy of each run's checkpoints and samples while it trains, so they survive when the GPU server is
+                      deleted, and a run can continue on another server. You have none yet: everything is lost when this server is deleted.{' '}
+                      <a className="link link-inline" href="#/storage">
+                        Add storage
+                      </a>
+                    </>
+                  ) : (
+                    <>
+                      {extras.data?.defaultRemote && remote === extras.data.defaultRemote ? 'Your default storage. ' : ''}
+                      Checkpoints and samples are copied here while the runs train, so they survive the server. Its keys go into the new server's environment, where
+                      anyone with access to your provider account can read them.
+                      {!remote && ' Without storage, everything on the server is lost when it is deleted.'}
+                    </>
+                  )}
                 </small>
               </label>
               {((extras.data?.sinks ?? 0) > 0 || extras.data?.hfToken) && (
