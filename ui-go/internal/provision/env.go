@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -160,6 +161,22 @@ func BuildEnv(ctx context.Context, req LaunchRequest, kind Kind, machineID, toke
 		env["AITK_WHEN_DONE"] = string(req.WhenDone)
 		env["AITK_WHEN_DONE_PROVIDER"] = string(kind)
 	}
+	if req.LimitH > 0 {
+		env["AITK_WHEN_DONE_LIMIT"] = strconv.FormatFloat(req.LimitH, 'f', -1, 64)
+		env["AITK_WHEN_DONE_LIMIT_ACTION"] = string(cmp.Or(req.LimitAction, WhenStop))
+		env["AITK_WHEN_DONE_PROVIDER"] = string(kind)
+	}
+	if req.IdleMin > 0 {
+		env["AITK_WHEN_DONE_IDLE"] = strconv.Itoa(req.IdleMin)
+		env["AITK_WHEN_DONE_IDLE_ACTION"] = string(cmp.Or(req.IdleAction, WhenStop))
+		env["AITK_WHEN_DONE_PROVIDER"] = string(kind)
+	}
+	if req.StallMin > 0 {
+		env["AITK_WHEN_DONE_STALL"] = strconv.Itoa(req.StallMin)
+		if req.StallStop {
+			env["AITK_WHEN_DONE_STALL_STOP"] = "1"
+		}
+	}
 	if req.SelfDestroyKey && key != "" {
 		switch kind {
 		case RunPod:
@@ -168,7 +185,8 @@ func BuildEnv(ctx context.Context, req LaunchRequest, kind Kind, machineID, toke
 			env["AITK_QUICKPOD_API_KEY"] = key
 		}
 	}
-	if kind == RunPod && req.WhenDone == WhenDestroy && !req.SelfDestroyKey {
+	if kind == RunPod && !req.SelfDestroyKey && (req.WhenDone == WhenDestroy || (req.LimitH > 0 && req.LimitAction == WhenDestroy) ||
+		(req.IdleMin > 0 && req.IdleAction == WhenDestroy)) {
 		warnings = append(warnings, warnRunPodNoKey)
 	}
 

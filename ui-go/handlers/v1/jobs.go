@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -473,21 +474,39 @@ func scheduleForceKillBackstop(pid int, jobID string) {
 // itself (the supervisor finishes the stop if the process is already gone).
 // A queued job just leaves the queue.
 func stopJob(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	j, ok := loadJob(w, r)
 	if !ok {
 		return
 	}
+	if err := stopJobNow(r.Context(), j); err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	respondJob(w, r, http.StatusOK, j.ID)
+}
+
+// StopJobByID stops a run the way POST /v1/jobs/{id}/stop does (when done's
+// stalled-run trigger uses it).
+func StopJobByID(ctx context.Context, id string) error {
+	j, err := store.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if j == nil {
+		return fmt.Errorf("job %s not found", id)
+	}
+	return stopJobNow(ctx, j)
+}
+
+func stopJobNow(ctx context.Context, j *store.Job) error {
 	switch j.Status {
 	case "queued":
 		if _, err := store.UpdateJob(ctx, j.ID, store.Fields{"status": "stopped", "info": "Job stopped", "stop": false}); err != nil {
-			v1api.Internal(w, r, err)
-			return
+			return err
 		}
 	case "running", "stopping":
 		if _, err := store.UpdateJob(ctx, j.ID, store.Fields{"stop": true, "status": "stopping", "info": "Stopping job..."}); err != nil {
-			v1api.Internal(w, r, err)
-			return
+			return err
 		}
 		if j.Pid != nil {
 			// Windows: the stop flag is the signal (see proc.Interrupt). Both:
@@ -501,7 +520,7 @@ func stopJob(w http.ResponseWriter, r *http.Request) {
 			scheduleForceKillBackstop(*j.Pid, j.ID)
 		}
 	}
-	respondJob(w, r, http.StatusOK, j.ID)
+	return nil
 }
 
 // killJob force-stops the job (a hung model load ignoring the graceful stop).

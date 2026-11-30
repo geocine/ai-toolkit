@@ -39,6 +39,12 @@ type ProfileSpec struct {
 	CopyHFToken    *bool     `json:"copy_hf_token,omitempty"`
 	CopyNotify     *bool     `json:"copy_notify,omitempty"`
 	SelfDestroyKey *bool     `json:"self_destroy_key,omitempty"`
+	LimitH         *float64  `json:"limit_h,omitempty"`
+	LimitAction    *WhenDone `json:"limit_action,omitempty"`
+	IdleMin        *int      `json:"idle_min,omitempty"`
+	IdleAction     *WhenDone `json:"idle_action,omitempty"`
+	StallMin       *int      `json:"stall_min,omitempty"`
+	StallStop      *bool     `json:"stall_stop,omitempty"`
 }
 
 // ProfileEnv is one variable as listed: a secret's value is never shown.
@@ -112,6 +118,19 @@ func (in ProfileInput) validate(ctx context.Context, old map[string]storedEnv) (
 	}
 	if s.WhenDone != nil && !slices.Contains([]WhenDone{WhenKeep, WhenStop, WhenDestroy}, *s.WhenDone) {
 		return nil, profileInvalid("when_done must be keep, stop or destroy")
+	}
+	for _, a := range []*WhenDone{s.LimitAction, s.IdleAction} {
+		if a != nil && *a != WhenStop && *a != WhenDestroy {
+			return nil, profileInvalid("limit_action and idle_action must be stop or destroy")
+		}
+	}
+	if s.LimitH != nil && (*s.LimitH < 0 || *s.LimitH > 720) {
+		return nil, profileInvalid("limit_h must be 0 to 720 hours")
+	}
+	for _, n := range []*int{s.IdleMin, s.StallMin} {
+		if n != nil && (*n < 0 || *n > 10080) {
+			return nil, profileInvalid("idle_min and stall_min must be 0 to 10080 minutes")
+		}
 	}
 	if s.CopyRemote != nil && *s.CopyRemote != "" {
 		r, err := remote.Get(ctx, *s.CopyRemote)
@@ -383,6 +402,24 @@ func ApplyProfile(ctx context.Context, id string, req *LaunchRequest) (setsRemot
 	}
 	if s.SelfDestroyKey != nil {
 		req.SelfDestroyKey = *s.SelfDestroyKey
+	}
+	if s.LimitH != nil {
+		req.LimitH = *s.LimitH
+	}
+	if s.LimitAction != nil {
+		req.LimitAction = *s.LimitAction
+	}
+	if s.IdleMin != nil {
+		req.IdleMin = *s.IdleMin
+	}
+	if s.IdleAction != nil {
+		req.IdleAction = *s.IdleAction
+	}
+	if s.StallMin != nil {
+		req.StallMin = *s.StallMin
+	}
+	if s.StallStop != nil {
+		req.StallStop = *s.StallStop
 	}
 	if len(r.env) > 0 {
 		req.Env = make(map[string]string, len(r.env))

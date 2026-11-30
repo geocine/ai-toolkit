@@ -105,7 +105,7 @@ func Run(ctx context.Context) {
 	lifecycle.OnBeforeAct(Flush)
 	ch, cancel := events.Subscribe(events.Filter{Types: map[string]bool{
 		events.JobAttempt: true, events.JobState: true, events.JobSample: true, portable.JobSync: true,
-		events.UploadState: true, lifecycle.Event: true,
+		events.UploadState: true, lifecycle.Event: true, lifecycle.StallEvent: true,
 	}})
 	defer cancel()
 	c := newComposer()
@@ -149,6 +149,10 @@ func (c *composer) handle(ctx context.Context, e events.Event) {
 	}()
 	if e.Type == lifecycle.Event {
 		c.lifecycle(e)
+		return
+	}
+	if e.Type == lifecycle.StallEvent {
+		stalled(e)
 		return
 	}
 	if e.JobID == nil {
@@ -591,7 +595,11 @@ func (c *composer) lifecycle(e events.Event) {
 	c.mu.Unlock()
 	cfg := Current()
 	verb, done := "Destroying", "destroyed"
-	if s.Mode == lifecycle.ModeStop {
+	action := s.Action
+	if action == "" {
+		action = s.Mode
+	}
+	if action == lifecycle.ModeStop {
 		verb, done = "Stopping", "stopped"
 	}
 	dry := ""
@@ -647,6 +655,27 @@ func (c *composer) lifecycle(e events.Event) {
 	}
 	if s.Provider != "" {
 		m.Body += "\nProvider: " + s.Provider + "."
+	}
+	Send(m)
+}
+
+// stalled tells about a run whose step stopped moving (lifecycle.StallEvent).
+func stalled(e events.Event) {
+	var s lifecycle.Stall
+	if json.Unmarshal(e.Data, &s) != nil {
+		return
+	}
+	cfg := Current()
+	if len(cfg.Sinks) == 0 {
+		return
+	}
+	m := Message{Kind: KindStalled, Level: LevelWarn, JobID: s.JobID, JobName: s.JobName, URL: JobLink(cfg, s.JobID)}
+	m.Title = fmt.Sprintf("%s: stuck at step %d", s.JobName, s.Step)
+	m.Body = fmt.Sprintf("No step for %d min.", s.Minutes)
+	if s.Stopping {
+		m.Body += " Stopping the run, as set under When done."
+	} else {
+		m.Body += " Open it to check its log."
 	}
 	Send(m)
 }

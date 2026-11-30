@@ -561,6 +561,15 @@ type LaunchRequest struct {
 	// allowed (on QuickPod only with self_destroy_key), else keep.
 	WhenDone       WhenDone          `json:"when_done"`
 	SelfDestroyKey bool              `json:"self_destroy_key"` // put the account key in the machine env
+	// The machine's other "when done" triggers (internal/lifecycle/triggers.go),
+	// 0 is off: a time limit in hours, an idle time in minutes (no run, GPU
+	// low), and a stalled run in minutes (reported; stopped with StallStop).
+	LimitH      float64  `json:"limit_h"`
+	LimitAction WhenDone `json:"limit_action"` // stop (default) or destroy
+	IdleMin     int      `json:"idle_min"`
+	IdleAction  WhenDone `json:"idle_action"` // stop (default) or destroy
+	StallMin    int      `json:"stall_min"`
+	StallStop   bool     `json:"stall_stop"`
 	Env            map[string]string `json:"env"`              // allow-listed passthrough
 	// SkipImageCheck is honoured only for custom (non-Go) images or
 	// registries that cannot be read, never to bypass a host-side block.

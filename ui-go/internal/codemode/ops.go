@@ -351,11 +351,17 @@ var Ops = []Op{
 		Params: []Param{p("path", "string", "body", "server path with its query"), opt("ttl_s", "number", "body", "seconds (default 3600, max 604800)")}},
 	// when done (unattended runs)
 	{Group: "lifecycle", Name: "get", Method: "GET", Path: "/v1/lifecycle", Result: "Lifecycle",
-		Doc: "What happens to this server when the work is done: mode (keep/stop/destroy), state, countdown deadline, reason, provider, and the results check."},
+		Doc: "What happens to this server when the work is done: mode (keep/stop/destroy), state, countdown deadline, reason, provider, and the results check. Also the other triggers: a time limit (limit_h, limit_at), idle (idle_min, idle_since) and stalled runs (stall_min); cause says which one armed the countdown and action what it will do."},
 	{Group: "lifecycle", Name: "update", Method: "PATCH", Path: "/v1/lifecycle", Result: "Lifecycle",
 		Doc: "Change when done at runtime (persisted). A change restarts the decision: a countdown starts over with the new delay.",
 		Params: []Param{opt("mode", "LifecycleMode", "body", ""), opt("on", `"completed" | "any"`, "body", "any also triggers on a failed last job"),
-			opt("delay_s", "number", "body", "countdown length in seconds"), opt("dry_run", "boolean", "body", "log and emit events instead of calling the provider")}},
+			opt("delay_s", "number", "body", "countdown length in seconds"), opt("dry_run", "boolean", "body", "log and emit events instead of calling the provider"),
+			opt("limit_h", "number", "body", "time limit in hours from now (0: off); acts whatever runs, warned 10 min ahead; a destroy becomes a stop while a run is going or results are only here"),
+			opt("limit_action", `"stop" | "destroy"`, "body", ""),
+			opt("idle_min", "number", "body", "act after this many minutes with no run and every GPU under idle_gpu_pct (0: off)"),
+			opt("idle_action", `"stop" | "destroy"`, "body", ""), opt("idle_gpu_pct", "number", "body", "default 5"),
+			opt("stall_min", "number", "body", "report a run whose step has not moved for this many minutes (0: off)"),
+			opt("stall_stop", "boolean", "body", "also stop the stalled run")}},
 	{Group: "lifecycle", Name: "cancel", Method: "POST", Path: "/v1/lifecycle/cancel", Result: "Lifecycle",
 		Doc: "Cancel the countdown: the server stays up until another job runs and ends (409 when nothing is pending)."},
 	{Group: "lifecycle", Name: "extend", Method: "POST", Path: "/v1/lifecycle/extend", Result: "Lifecycle", Doc: "Push the countdown deadline out (409 without a countdown).",
@@ -599,9 +605,13 @@ type Lifecycle = {
   state: "off" | "waiting" | "countdown" | "verifying" | "acting" | "held" | "cancelled" | "done" | "failed";
   deadline: string | null; reason: string; provider: "runpod" | "vast" | "quickpod" | "command" | "exit";
   job_id: string | null; job_name: string | null;
+  cause: "" | "done" | "limit" | "idle" | "now"; action: "" | "stop" | "destroy";
+  limit_h: number; limit_action: "stop" | "destroy"; limit_at: string | null;
+  idle_min: number; idle_action: "stop" | "destroy"; idle_gpu_pct: number; idle_since: string | null;
+  stall_min: number; stall_stop: boolean;
   results: { job_id: string; job_name: string; safe: boolean; via: string; detail: string }[]; updated_at: string;
 };
-type NotifyKind = "started" | "resumed" | "sample" | "checkpoint" | "completed" | "failed" | "interrupted" | "lease_lost" | "sync_failed" | "lifecycle";
+type NotifyKind = "started" | "resumed" | "sample" | "checkpoint" | "completed" | "failed" | "interrupted" | "lease_lost" | "sync_failed" | "lifecycle" | "stalled";
 type NotifySink = { id: string; kind: "ntfy" | "discord" | "telegram" | "pushover" | "webhook"; target: string; source: "env" | "api"; created_at: string };
 type NotifyConfig = { sinks: NotifySink[]; events: NotifyKind[] | null; kinds: NotifyKind[]; public_url: string; studio_url: string; sample_every_s: number };
 type NotifyResult = { sink: string; kind: string; target: string; ok: boolean; detail: string };

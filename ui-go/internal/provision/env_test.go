@@ -314,3 +314,31 @@ func TestEnvRemoteKinds(t *testing.T) {
 		t.Fatalf("hf token copied instead: %v", warn) // this server has none either (e.hf == "")
 	}
 }
+
+func TestEnvTriggers(t *testing.T) {
+	e := newEnv(t)
+	req := LaunchRequest{LimitH: 10, LimitAction: WhenDestroy, IdleMin: 30, StallMin: 20, StallStop: true}
+	if err := checkTriggers(RunPod, &req); err != nil || req.IdleAction != WhenStop {
+		t.Fatalf("check: %v %+v", err, req)
+	}
+	env, warns, err := e.build(RunPod, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"AITK_WHEN_DONE_LIMIT": "10", "AITK_WHEN_DONE_LIMIT_ACTION": "destroy", "AITK_WHEN_DONE_IDLE": "30",
+		"AITK_WHEN_DONE_IDLE_ACTION": "stop", "AITK_WHEN_DONE_STALL": "20", "AITK_WHEN_DONE_STALL_STOP": "1", "AITK_WHEN_DONE_PROVIDER": "runpod"}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+	if len(warns) == 0 {
+		t.Error("a destroy without self_destroy_key on RunPod should warn")
+	}
+	if err := checkTriggers(QuickPod, &LaunchRequest{IdleMin: 30}); err == nil {
+		t.Error("QuickPod idle without the key must be refused")
+	}
+	if err := checkTriggers(RunPod, &LaunchRequest{LimitAction: "explode"}); err == nil {
+		t.Error("a bad action must be refused")
+	}
+}

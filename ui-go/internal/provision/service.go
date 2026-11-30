@@ -376,6 +376,33 @@ func whenDone(k Kind, req LaunchRequest) (WhenDone, string, error) {
 	return "", "", bad("when_done must be keep, stop or destroy")
 }
 
+// checkTriggers checks the time limit, idle and stall settings and fills
+// their actions in (stop when unset). Neither needs a remote: the limit
+// stops instead of destroying unsaved results, idle holds them.
+func checkTriggers(k Kind, req *LaunchRequest) error {
+	if req.LimitH < 0 || req.LimitH > 720 {
+		return bad("limit_h must be 0 (off) to 720 hours")
+	}
+	if req.IdleMin < 0 || req.IdleMin > 10080 {
+		return bad("idle_min must be 0 (off) to 10080 minutes")
+	}
+	if req.StallMin < 0 || req.StallMin > 10080 {
+		return bad("stall_min must be 0 (off) to 10080 minutes")
+	}
+	for _, a := range []*WhenDone{&req.LimitAction, &req.IdleAction} {
+		if *a == "" {
+			*a = WhenStop
+		}
+		if *a != WhenStop && *a != WhenDestroy {
+			return bad("limit_action and idle_action must be stop or destroy")
+		}
+	}
+	if (req.LimitH > 0 || req.IdleMin > 0) && k == QuickPod && !req.SelfDestroyKey {
+		return v1api.Errorf(v1api.CodeInvalidConfig, "QuickPod can stop the pod only with your key; tick self_destroy_key to use a time limit or idle")
+	}
+	return nil
+}
+
 // defaultName is "<gpu> on <provider>", numbered when a live machine has it.
 func defaultName(ctx context.Context, k Kind, o Offer, count int) (string, error) {
 	gpu := o.GPU
@@ -515,6 +542,9 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest, origin string) 
 		return Machine{}, false, err
 	}
 	req.WhenDone = when
+	if err := checkTriggers(k, &req); err != nil {
+		return Machine{}, false, err
+	}
 
 	// max_running
 	sim := Simulated.Load()

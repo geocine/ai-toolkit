@@ -339,7 +339,7 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("AITK_WHEN_DONE_ON", "any")
 	t.Setenv("AITK_WHEN_DONE_DRY_RUN", "1")
 	c, err := normalize(configFromEnv(Config{DelayS: 600}))
-	if err != nil || c != (Config{Mode: ModeDestroy, On: OnAny, DelayS: 90, DryRun: true}) {
+	if err != nil || c != (Config{Mode: ModeDestroy, On: OnAny, DelayS: 90, DryRun: true, LimitAction: ModeStop, IdleAction: ModeStop, IdleGPU: DefaultIdleGPU}) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	t.Setenv("AITK_WHEN_DONE_DELAY", "5")
@@ -815,5 +815,123 @@ func TestDonePersistsAndTransfersHold(t *testing.T) {
 	}
 	if c := p.Calls(); len(c) != 1 {
 		t.Fatalf("calls %v", c)
+	}
+}
+
+func TestTriggersFromEnv(t *testing.T) {
+	t.Setenv("AITK_WHEN_DONE_LIMIT", "10")
+	t.Setenv("AITK_WHEN_DONE_LIMIT_ACTION", "destroy")
+	t.Setenv("AITK_WHEN_DONE_IDLE", "45m")
+	t.Setenv("AITK_WHEN_DONE_IDLE_GPU", "8%")
+	t.Setenv("AITK_WHEN_DONE_STALL", "20")
+	t.Setenv("AITK_WHEN_DONE_STALL_STOP", "1")
+	c, err := normalize(configFromEnv(Config{DelayS: 600}))
+	if err != nil || c.LimitH != 10 || c.LimitAction != ModeDestroy || c.IdleMin != 45 || c.IdleAction != ModeStop ||
+		c.IdleGPU != 8 || c.StallMin != 20 || !c.StallStop {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := normalize(Config{LimitAction: "explode"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad action: %v", err)
+	}
+}
+
+func runningJob(t *testing.T, name string, step int) *store.Job {
+	t.Helper()
+	ctx := context.Background()
+	j, err := store.CreateJob(ctx, store.NewJob{Name: name, GpuIDs: "0", JobConfig: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err = store.UpdateJob(ctx, j.ID, store.Fields{"status": "running", "step": step, "total_steps": 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// The time limit acts while a run is still going, as a stop (not a
+// destroy), and does not act again after.
+func TestTimeLimit(t *testing.T) {
+	setup(t)
+	runningJob(t, "lora_limit", 10)
+	p := &fakeProvider{}
+	m := startManager(t, Config{Mode: ModeKeep, LimitH: 10, LimitAction: ModeDestroy}, p)
+	m.transfers = func(context.Context) string { return "" }
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	m.loadLimit()
+	m.evaluate()
+	if s := m.Snapshot(); s.State != StateWaiting || s.LimitAt == nil {
+		t.Fatalf("before the limit: %+v", s)
+	}
+	clock = clock.Add(10*time.Hour - 5*time.Minute) // inside the warning
+	m.evaluate()
+	s := m.Snapshot()
+	if s.State != StateCountdown || s.Cause != CauseLimit || s.Action != ModeDestroy || !strings.Contains(s.Reason, "time limit") {
+		t.Fatalf("warning: %+v", s)
+	}
+	// extending moves the limit itself
+	if s, err := Extend(time.Hour); err != nil || s.LimitAt == nil || !s.LimitAt.Equal(*s.Deadline) {
+		t.Fatalf("extend: %+v %v", s, err)
+	}
+	clock = clock.Add(2 * time.Hour)
+	s = waitState(t, m, StateDone)
+	if c := p.Calls(); len(c) != 1 || c[0] != "stop" || !strings.Contains(s.Reason, "a run was still going") || s.LimitAt != nil {
+		t.Fatalf("acted %v: %+v", c, s)
+	}
+}
+
+// Idle: no run and the GPU low for idle_min, then the countdown and act. A
+// busy GPU keeps it from arming.
+func TestIdle(t *testing.T) {
+	setup(t)
+	p := &fakeProvider{}
+	m := startManager(t, Config{Mode: ModeKeep, IdleMin: 30, DelayS: 0}, p)
+	m.transfers = func(context.Context) string { return "" }
+	util := 60.0
+	m.gpuUtil = func(context.Context) (float64, bool) { return util, true }
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	m.evaluate()
+	clock = clock.Add(40 * time.Minute)
+	m.evaluate()
+	if s := m.Snapshot(); s.State != StateWaiting || s.IdleSince != nil {
+		t.Fatalf("busy GPU: %+v", s)
+	}
+	util = 1
+	clock = clock.Add(time.Minute)
+	m.evaluate()
+	if s := m.Snapshot(); s.IdleSince == nil || s.State != StateWaiting {
+		t.Fatalf("idle starts: %+v", s)
+	}
+	clock = clock.Add(31 * time.Minute)
+	s := waitState(t, m, StateDone)
+	if c := p.Calls(); len(c) != 1 || c[0] != "stop" || s.Cause != CauseIdle {
+		t.Fatalf("acted %v: %+v", c, s)
+	}
+}
+
+// A run stuck on one step is reported once and, with stall_stop, stopped.
+func TestStall(t *testing.T) {
+	setup(t)
+	j := runningJob(t, "lora_stuck", 42)
+	var stopped []string
+	StopJob = func(_ context.Context, id string) error { stopped = append(stopped, id); return nil }
+	t.Cleanup(func() { StopJob = nil })
+	m := startManager(t, Config{Mode: ModeKeep, StallMin: 20, StallStop: true}, &fakeProvider{})
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	m.evaluate()
+	clock = clock.Add(10 * time.Minute)
+	m.evaluate()
+	clock = clock.Add(11 * time.Minute)
+	m.evaluate()
+	m.evaluate()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(stopped) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(stopped) != 1 || stopped[0] != j.ID {
+		t.Fatalf("stopped %v", stopped)
 	}
 }

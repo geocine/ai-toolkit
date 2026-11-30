@@ -37,12 +37,13 @@ const (
 	KindLeaseLost   = "lease_lost"
 	KindSyncFailed  = "sync_failed"
 	KindLifecycle   = "lifecycle"
+	KindStalled     = "stalled" // a run stuck on one step (when done's stall trigger)
 	KindTest        = "test" // POST /v1/notify/test; never filtered
 )
 
 // Kinds lists every filterable kind, in the order the docs give them.
 var Kinds = []string{KindStarted, KindResumed, KindSample, KindCheckpoint, KindCompleted, KindFailed,
-	KindInterrupted, KindLeaseLost, KindSyncFailed, KindLifecycle}
+	KindInterrupted, KindLeaseLost, KindSyncFailed, KindLifecycle, KindStalled}
 
 // Levels say how loud a message is (ntfy priority, Discord colour).
 const (

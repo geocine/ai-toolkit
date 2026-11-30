@@ -16,6 +16,7 @@ func Register(mux *http.ServeMux) {
 	bg.Go("bundles", bundleLoop)
 	bg.Go("bundles-bootstrap", bootstrapLoop)
 	lifecycle.RegisterSaverFirst(bundleSaver{})
+	lifecycle.StopJob = StopJobByID
 
 	httpx.Handle(mux, "GET /v1/health", health)
 	httpx.Handle(mux, "GET /v1/system", system)

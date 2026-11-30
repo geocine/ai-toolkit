@@ -23,6 +23,9 @@ var provisionOps = []Op{
 			opt("gpu_count", "number", "body", "RunPod"), opt("cloud", `"secure" | "community"`, "body", "RunPod"), opt("template_id", "string", "body", "QuickPod"),
 			opt("when_done", "WhenDone", "body", ""), opt("copy_remote", "string", "body", `storage name; "" = none`),
 			opt("copy_hf_token", "boolean", "body", ""), opt("copy_notify", "boolean", "body", ""), opt("self_destroy_key", "boolean", "body", ""),
+			opt("limit_h", "number", "body", "time limit in hours (0: off): stop or destroy then, whatever runs"), opt("limit_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("idle_min", "number", "body", "act after this many minutes with no run and the GPU idle (0: off)"), opt("idle_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("stall_min", "number", "body", "report a run stuck on one step this many minutes (0: off)"), opt("stall_stop", "boolean", "body", "also stop it"),
 			opt("env", "{ name: string; value: string; secret?: boolean }[]", "body", "")}},
 	{Group: "launchProfiles", Name: "get", Method: "GET", Path: "/v1/launch-profiles/{id}", Result: "LaunchProfile", Doc: "One launch profile by id or name.",
 		Params: []Param{p("id", "string", "path", "")}},
@@ -32,6 +35,9 @@ var provisionOps = []Op{
 			opt("gpu_count", "number", "body", ""), opt("cloud", `"secure" | "community"`, "body", ""), opt("template_id", "string", "body", ""),
 			opt("when_done", "WhenDone", "body", ""), opt("copy_remote", "string", "body", ""), opt("copy_hf_token", "boolean", "body", ""),
 			opt("copy_notify", "boolean", "body", ""), opt("self_destroy_key", "boolean", "body", ""),
+			opt("limit_h", "number", "body", "time limit in hours (0: off): stop or destroy then, whatever runs"), opt("limit_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("idle_min", "number", "body", "act after this many minutes with no run and the GPU idle (0: off)"), opt("idle_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("stall_min", "number", "body", "report a run stuck on one step this many minutes (0: off)"), opt("stall_stop", "boolean", "body", "also stop it"),
 			opt("env", "{ name: string; value?: string; secret?: boolean }[]", "body", "")}},
 	{Group: "launchProfiles", Name: "delete", Method: "DELETE", Path: "/v1/launch-profiles/{id}", Result: "null", Doc: "Delete a launch profile.",
 		Params: []Param{p("id", "string", "path", "")}},
@@ -92,6 +98,9 @@ var provisionOps = []Op{
 			opt("copy_hf_token", "boolean", "body", "copy this server's Hugging Face token"), opt("copy_notify", "boolean", "body", "copy this server's notification sinks"),
 			opt("when_done", "WhenDone", "body", "default destroy with copy_remote (QuickPod also needs self_destroy_key), else keep"),
 			opt("self_destroy_key", "boolean", "body", "put the account key in the machine's env so it can delete itself"),
+			opt("limit_h", "number", "body", "time limit in hours (0: off): stop or destroy then, whatever runs"), opt("limit_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("idle_min", "number", "body", "act after this many minutes with no run and the GPU idle (0: off)"), opt("idle_action", `"stop" | "destroy"`, "body", "default stop"),
+			opt("stall_min", "number", "body", "report a run stuck on one step this many minutes (0: off)"), opt("stall_stop", "boolean", "body", "also stop it"),
 			opt("profile_id", "string", "body", "start from a launch profile (launchProfiles.list); fields sent here win over it"),
 			opt("env", "Record<string, string>", "body", "extra AITK_*, HF_* or TZ variables"),
 			opt("skip_image_check", "boolean", "body", "only for custom images or registries that cannot be read; never skips a host block")}},
@@ -174,10 +183,10 @@ interface ProviderTest { ok: boolean; detail: string; credit: number | null }
 interface OfferQuery { gpu?: string; min_vram_gb?: number; max_price?: number; gpu_count?: number; cloud?: 'secure' | 'community'; disk_gb?: number; limit?: number; image?: string; model?: string; show_all?: boolean; fast?: boolean; max_vram_gb?: number }
 interface Offer { id: string; provider: ProviderKind; gpu: string; gpu_count: number; vram_gb: number; price_per_hour: number; stopped_price_per_hour: number | null; location: string; reliability: number | null; availability: 'high' | 'medium' | 'low' | 'available'; max_disk_gb: number | null; cloud?: string; https: boolean; host: HostFacts | null; fit: OfferFit | null }
 interface ProviderTemplate { id: string; name: string; image: string; ours: boolean; publishes_port: boolean; has_token: boolean }
-interface LaunchRequest { provider: ProviderKind; offer_id: string; max_price_per_hour: number; request_id?: string; name?: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: 'secure' | 'community'; template_id?: string; cors_origins?: string[]; studio_url?: string; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; when_done?: WhenDone; self_destroy_key?: boolean; env?: Record<string, string>; skip_image_check?: boolean; profile_id?: string }
+interface LaunchRequest { provider: ProviderKind; offer_id: string; max_price_per_hour: number; request_id?: string; name?: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: 'secure' | 'community'; template_id?: string; cors_origins?: string[]; studio_url?: string; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; when_done?: WhenDone; self_destroy_key?: boolean; limit_h?: number; limit_action?: 'stop' | 'destroy'; idle_min?: number; idle_action?: 'stop' | 'destroy'; stall_min?: number; stall_stop?: boolean; env?: Record<string, string>; skip_image_check?: boolean; profile_id?: string }
 interface Machine { id: string; name: string; label: string; provider: ProviderKind; provider_id: string; status: MachineStatus; problem: MachineProblem | null; detail: string; provider_status: string; gpu: string; gpu_count: number; vram_gb: number; location: string; image: string; image_digest: string | null; image_launch_ref: string | null; image_warnings: string[]; disk_gb: number; base_url: string | null; secure: boolean; tunnel: boolean; relay_path: string; price_per_hour: number | null; stopped_price_per_hour: number | null; when_done: WhenDone; self_destroy_key: boolean; copied_remote: string; actions: ('stop' | 'start' | 'terminate' | 'forget')[]; self: boolean; simulated: boolean; warnings: string[]; created_at: string; updated_at: string; ready_at: string | null; ended_at: string | null }
 interface MachinePatch { name?: string; token?: string }
-interface LaunchProfile { id: string; name: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: "secure" | "community"; template_id?: string; when_done?: WhenDone; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; self_destroy_key?: boolean; env: { name: string; value: string | null; secret: boolean }[]; warnings: string[]; default: boolean; created_at: string; updated_at: string }
+interface LaunchProfile { id: string; name: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: "secure" | "community"; template_id?: string; when_done?: WhenDone; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; self_destroy_key?: boolean; limit_h?: number; limit_action?: 'stop' | 'destroy'; idle_min?: number; idle_action?: 'stop' | 'destroy'; stall_min?: number; stall_stop?: boolean; env: { name: string; value: string | null; secret: boolean }[]; warnings: string[]; default: boolean; created_at: string; updated_at: string }
 interface MachineLink { name: string; base_url: string; token: string; secure: boolean; tunnel: boolean; relay_path: string }
 interface MachineLogs { text: string; source: string; truncated: boolean }
 interface GuideEnv { name: string; value: string; secret: boolean; note: string }

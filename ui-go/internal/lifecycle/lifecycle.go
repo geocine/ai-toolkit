@@ -62,6 +62,14 @@ type Config struct {
 	On     string `json:"on"`
 	DelayS int    `json:"delay_s"`
 	DryRun bool   `json:"dry_run"`
+	// triggers.go: a time limit, an idle server, a stalled run (0: off)
+	LimitH      float64 `json:"limit_h"`
+	LimitAction string  `json:"limit_action"`
+	IdleMin     int     `json:"idle_min"`
+	IdleAction  string  `json:"idle_action"`
+	IdleGPU     int     `json:"idle_gpu_pct"`
+	StallMin    int     `json:"stall_min"`
+	StallStop   bool    `json:"stall_stop"`
 }
 
 // DefaultDelay is AITK_WHEN_DONE_DELAY's default.
@@ -77,6 +85,21 @@ type Status struct {
 	Deadline *time.Time `json:"deadline"`
 	Reason   string     `json:"reason"`
 	Provider string     `json:"provider"`
+	// what armed the countdown (done, limit, idle, now) and what it will do
+	// (stop or destroy); empty while nothing is armed
+	Cause  string `json:"cause"`
+	Action string `json:"action"`
+	// the triggers' settings, the time limit's deadline and since when the
+	// server has been idle (null: off, or busy)
+	LimitH      float64    `json:"limit_h"`
+	LimitAction string     `json:"limit_action"`
+	LimitAt     *time.Time `json:"limit_at"`
+	IdleMin     int        `json:"idle_min"`
+	IdleAction  string     `json:"idle_action"`
+	IdleGPU     int        `json:"idle_gpu_pct"`
+	IdleSince   *time.Time `json:"idle_since"`
+	StallMin    int        `json:"stall_min"`
+	StallStop   bool       `json:"stall_stop"`
 	// the last job to end (what armed the countdown)
 	JobID     *string     `json:"job_id"`
 	JobName   *string     `json:"job_name"`
@@ -165,6 +188,16 @@ type Manager struct {
 	now        func() time.Time
 	// transfers reports work in flight besides jobs (tests replace it)
 	transfers func(context.Context) string
+
+	cause, action string     // the armed countdown's (triggers.go)
+	actActive     bool       // a job was running when the act started
+	limitAt       *time.Time // the time limit's deadline
+	idleSince     *time.Time // idle (no run, no transfer, GPU low) since
+	stalls        map[string]*stallTrack
+	gpuMu         sync.Mutex
+	gpuAt         time.Time
+	gpuWas        bool
+	gpuUtil       func(context.Context) (float64, bool) // tests replace it
 }
 
 var (
@@ -219,7 +252,7 @@ func normalize(c Config) (Config, error) {
 	if c.DelayS < 0 {
 		return c, failf(ErrInvalid, "delay must not be negative")
 	}
-	return c, nil
+	return normalizeTriggers(c)
 }
 
 func boolEnv(key string) (bool, bool) {
@@ -253,7 +286,7 @@ func configFromEnv(c Config) Config {
 	if v, ok := boolEnv("AITK_WHEN_DONE_DRY_RUN"); ok {
 		c.DryRun = v
 	}
-	return c
+	return triggersFromEnv(c)
 }
 
 func loadConfig(ctx context.Context) Config {
@@ -267,7 +300,7 @@ func loadConfig(ctx context.Context) Config {
 	n, err := normalize(c)
 	if err != nil {
 		log.Printf("lifecycle: %v; keeping the server (mode keep)", err)
-		n = Config{Mode: ModeKeep, On: OnCompleted, DelayS: int(DefaultDelay.Seconds())}
+		n, _ = normalize(Config{Mode: ModeKeep, On: OnCompleted, DelayS: int(DefaultDelay.Seconds())})
 	}
 	return n
 }
@@ -284,6 +317,7 @@ var tick = 3 * time.Second
 func Start(ctx context.Context) {
 	m := newManager(ctx, loadConfig(ctx), detectProvider())
 	m.restoreHandled()
+	m.loadLimit()
 	mgrMu.Lock()
 	mgr = m
 	mgrMu.Unlock()
@@ -295,11 +329,20 @@ func Start(ctx context.Context) {
 		log.Printf("lifecycle: when done: %s via %s after %s, on %s%s", m.cfg.Mode, m.provider.Name(),
 			time.Duration(m.cfg.DelayS)*time.Second, m.cfg.On, dry)
 	}
+	if m.limitAt != nil {
+		log.Printf("lifecycle: time limit: %s at %s UTC", m.cfg.LimitAction, m.limitAt.Format("2006-01-02 15:04"))
+	}
+	if m.cfg.IdleMin > 0 {
+		log.Printf("lifecycle: when idle for %d min (GPU under %d%%): %s", m.cfg.IdleMin, m.cfg.IdleGPU, m.cfg.IdleAction)
+	}
+	if m.cfg.StallMin > 0 {
+		log.Printf("lifecycle: a run stuck on one step for %d min is reported (stopped: %t)", m.cfg.StallMin, m.cfg.StallStop)
+	}
 	m.run(ctx)
 }
 
 func newManager(ctx context.Context, c Config, p Provider) *Manager {
-	m := &Manager{cfg: c, provider: p, ctx: ctx, now: time.Now, transfers: transfers}
+	m := &Manager{cfg: c, provider: p, ctx: ctx, now: time.Now, transfers: transfers, gpuUtil: readGPU}
 	m.st = Status{State: StateWaiting, Results: []JobResult{}}
 	if c.Mode == ModeKeep {
 		m.st.State, m.st.Reason = StateOff, "when done: keep the server"
@@ -331,6 +374,19 @@ func (m *Manager) run(ctx context.Context) {
 func (m *Manager) fill() {
 	m.st.Mode, m.st.On, m.st.DelayS, m.st.DryRun = m.cfg.Mode, m.cfg.On, m.cfg.DelayS, m.cfg.DryRun
 	m.st.Provider = m.provider.Name()
+	c := m.cfg
+	m.st.LimitH, m.st.LimitAction, m.st.IdleMin, m.st.IdleAction, m.st.IdleGPU, m.st.StallMin, m.st.StallStop =
+		c.LimitH, c.LimitAction, c.IdleMin, c.IdleAction, c.IdleGPU, c.StallMin, c.StallStop
+	m.st.LimitAt, m.st.IdleSince = copyTime(m.limitAt), copyTime(m.idleSince)
+	switch m.st.State {
+	case StateCountdown, StateVerifying, StateActing, StateHeld, StateDone, StateFailed:
+		m.st.Cause, m.st.Action = m.cause, m.action
+		if m.st.Action == "" {
+			m.st.Action = m.cfg.Mode
+		}
+	default:
+		m.st.Cause, m.st.Action = "", ""
+	}
 	if m.st.Results == nil {
 		m.st.Results = []JobResult{}
 	}
@@ -343,7 +399,11 @@ func (m *Manager) set(st string, deadline *time.Time, reason string) {
 	m.st.State, m.st.Deadline, m.st.Reason = st, deadline, reason
 	m.fill()
 	if prev.State == m.st.State && eqTime(prev.Deadline, m.st.Deadline) && prev.Reason == m.st.Reason &&
-		prev.Mode == m.st.Mode && prev.DelayS == m.st.DelayS && prev.On == m.st.On && prev.DryRun == m.st.DryRun {
+		prev.Mode == m.st.Mode && prev.DelayS == m.st.DelayS && prev.On == m.st.On && prev.DryRun == m.st.DryRun &&
+		prev.Cause == m.st.Cause && prev.Action == m.st.Action && eqTime(prev.LimitAt, m.st.LimitAt) &&
+		eqTime(prev.IdleSince, m.st.IdleSince) && prev.LimitH == m.st.LimitH && prev.LimitAction == m.st.LimitAction &&
+		prev.IdleMin == m.st.IdleMin && prev.IdleAction == m.st.IdleAction && prev.IdleGPU == m.st.IdleGPU &&
+		prev.StallMin == m.st.StallMin && prev.StallStop == m.st.StallStop {
 		return
 	}
 	m.emitLocked()
@@ -360,6 +420,14 @@ func (m *Manager) emitLocked() {
 	}
 }
 
+func copyTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
+}
+
 func eqTime(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -370,10 +438,7 @@ func eqTime(a, b *time.Time) bool {
 func (m *Manager) snapshotLocked() Status {
 	s := m.st
 	s.Results = append([]JobResult{}, m.st.Results...)
-	if m.st.Deadline != nil {
-		d := *m.st.Deadline
-		s.Deadline = &d
-	}
+	s.Deadline, s.LimitAt, s.IdleSince = copyTime(m.st.Deadline), copyTime(m.st.LimitAt), copyTime(m.st.IdleSince)
 	return s
 }
 
@@ -421,12 +486,12 @@ func transfers(ctx context.Context) string {
 	return strings.Join(parts, ", ")
 }
 
-// survey reads the jobs: whether any is queued/running/stopping, and the
-// training run that ended last.
-func survey(ctx context.Context) (active *store.Job, last *lastEnd, err error) {
+// survey reads the jobs: the first queued/running/stopping one, every
+// running one, and the training run that ended last.
+func survey(ctx context.Context) (active *store.Job, running []*store.Job, last *lastEnd, err error) {
 	jobs, err := store.FindJobs(ctx, store.JobQuery{OrderBy: `"created_at" ASC`})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, j := range jobs {
 		if j.JobType == "inference" {
@@ -436,6 +501,9 @@ func survey(ctx context.Context) (active *store.Job, last *lastEnd, err error) {
 		case "queued", "running", "stopping":
 			if active == nil {
 				active = j
+			}
+			if j.Status == "running" {
+				running = append(running, j)
 			}
 			continue
 		}
@@ -457,7 +525,7 @@ func survey(ctx context.Context) (active *store.Job, last *lastEnd, err error) {
 			last = &lastEnd{job: j, key: j.ID + "#" + strconv.Itoa(n), state: st, at: at}
 		}
 	}
-	return active, last, nil
+	return active, running, last, nil
 }
 
 // interruptGrace is how long an interrupted run may sit before when done
@@ -476,10 +544,12 @@ func (m *Manager) triggers(l *lastEnd) bool {
 	return false
 }
 
-// evaluate moves the state machine on from what the jobs look like now.
+// evaluate moves the state machine on from what the jobs look like now. The
+// time limit comes first (it acts whatever runs), then new work (which
+// cancels a countdown), the runs-done trigger, and the idle trigger.
 func (m *Manager) evaluate() {
 	ctx := m.ctx
-	active, last, err := survey(ctx)
+	active, running, last, err := survey(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("lifecycle: %v", err)
@@ -487,20 +557,35 @@ func (m *Manager) evaluate() {
 		return
 	}
 	m.mu.Lock()
+	idleOn, threshold := m.cfg.IdleMin > 0, m.cfg.IdleGPU
+	m.mu.Unlock()
+	gpuBusy := idleOn && active == nil && m.gpuBusy(ctx, threshold)
+	work := m.transfers(ctx)
+
+	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cfg.Mode == ModeKeep {
-		m.armedKey = ""
+	now := m.now()
+	m.checkStallsLocked(running, now)
+	if m.cfg.Mode == ModeKeep && m.limitAt == nil && m.cfg.IdleMin == 0 {
+		if m.stopKey != "" && m.cause != "" {
+			return // a time limit or idle ending that was dealt with: its outcome stays
+		}
+		m.armedKey, m.cause = "", ""
 		m.set(StateOff, nil, "when done: keep the server")
 		return
 	}
 	if m.busy {
-		if active != nil && (m.st.State == StateVerifying || m.st.State == StateActing) {
+		if active != nil && m.cause != CauseLimit && (m.st.State == StateVerifying || m.st.State == StateActing) {
 			// act sees the state change and stands down before calling the provider
 			m.set(StateWaiting, nil, "cancelled: job "+active.Name+" was queued")
 		}
 		return
 	}
+	if m.limitLocked(now, active, work) {
+		return
+	}
 	if active != nil {
+		m.idleSince = nil
 		reason := "job " + active.Name + " is " + jobstate.FromStatus(active.Status, active.Step, active.Info)
 		if m.st.State == StateCountdown {
 			reason = "countdown cancelled: job " + active.Name + " was queued"
@@ -509,43 +594,49 @@ func (m *Manager) evaluate() {
 		if m.stopKey != "" {
 			m.remember("", "")
 		}
-		m.armedKey, m.stopKey = "", ""
+		m.armedKey, m.stopKey, m.cause = "", "", ""
 		m.st.JobID, m.st.JobName = nil, nil
 		m.set(StateWaiting, nil, reason)
 		return
 	}
-	if last == nil {
-		if m.stopKey == "now" {
-			return // an explicit /now with no jobs: its outcome stays
+	handled := false // the last ending was already dealt with: its state stays
+	if last != nil {
+		id, name := last.job.ID, last.job.Name
+		m.st.JobID, m.st.JobName = &id, &name
+		if m.cfg.Mode != ModeKeep && m.triggers(last) {
+			if last.key == m.stopKey {
+				handled = true
+			} else {
+				if m.st.State != StateCountdown || m.armedKey != last.key {
+					m.armLocked(last.key, CauseDone, m.cfg.Mode, now.Add(time.Duration(m.cfg.DelayS)*time.Second), fmt.Sprintf(
+						"job %s %s; %s in %s unless cancelled", name, last.state, actionWord(m.cfg.Mode), time.Duration(m.cfg.DelayS)*time.Second))
+				}
+				if m.st.Deadline != nil && !now.Before(*m.st.Deadline) {
+					// bundles and uploads still moving: act once they settle
+					if work != "" {
+						m.set(StateCountdown, m.st.Deadline, "waiting for "+work+" to finish")
+						return
+					}
+					m.startActLocked(false)
+				}
+				return
+			}
 		}
+	}
+	if m.idleLocked(now, gpuBusy, work) || handled {
+		return
+	}
+	if last == nil && m.stopKey == "now" {
+		return // an explicit /now with no jobs: its outcome stays
+	}
+	m.armedKey, m.cause = "", ""
+	switch {
+	case last == nil:
 		m.set(StateWaiting, nil, "no job has finished yet")
-		return
-	}
-	id, name := last.job.ID, last.job.Name
-	m.st.JobID, m.st.JobName = &id, &name
-	if !m.triggers(last) {
-		m.armedKey = ""
-		m.set(StateWaiting, nil, fmt.Sprintf("last job %s ended %s (when done on %s)", name, last.state, m.cfg.On))
-		return
-	}
-	if last.key == m.stopKey {
-		return // cancelled, held, failed or done for this ending: stay as is
-	}
-	now := m.now()
-	if m.st.State != StateCountdown || m.armedKey != last.key {
-		m.armedKey = last.key
-		d := now.Add(time.Duration(m.cfg.DelayS) * time.Second).UTC().Truncate(time.Second)
-		m.st.Results = []JobResult{}
-		m.set(StateCountdown, &d, fmt.Sprintf("job %s %s; %s in %s unless cancelled", name, last.state,
-			actionWord(m.cfg.Mode), time.Duration(m.cfg.DelayS)*time.Second))
-	}
-	if m.st.Deadline != nil && !now.Before(*m.st.Deadline) {
-		// bundles and uploads still moving: act once they settle
-		if work := m.transfers(ctx); work != "" {
-			m.set(StateCountdown, m.st.Deadline, "waiting for "+work+" to finish")
-			return
-		}
-		m.startActLocked()
+	case m.cfg.Mode == ModeKeep:
+		m.set(StateWaiting, nil, "when done: keep the server")
+	default:
+		m.set(StateWaiting, nil, fmt.Sprintf("last job %s ended %s (when done on %s)", last.job.Name, last.state, m.cfg.On))
 	}
 }
 
@@ -557,8 +648,8 @@ func actionWord(mode string) string {
 }
 
 // startActLocked verifies results and acts in the background. Caller holds mu.
-func (m *Manager) startActLocked() {
-	m.busy = true
+func (m *Manager) startActLocked(active bool) {
+	m.busy, m.actActive = true, active
 	key := m.armedKey
 	m.st.Results = []JobResult{}
 	m.set(StateVerifying, nil, "checking the finished jobs' results are on a remote")
@@ -589,8 +680,21 @@ func (m *Manager) act(key string) {
 		m.mu.Unlock()
 		return
 	}
-	mode, dry, p := m.cfg.Mode, m.cfg.DryRun, m.provider
-	if !safe {
+	mode, dry, p, cause := m.action, m.cfg.DryRun, m.provider, m.cause
+	if mode == "" {
+		mode = m.cfg.Mode
+	}
+	note := ""
+	if cause == CauseLimit && mode == ModeDestroy && (!safe || m.actActive) {
+		// the time limit still ends the server, but keeps its disk
+		mode, m.action = ModeStop, ModeStop
+		if m.actActive {
+			note = " (stopping, not destroying: a run was still going)"
+		} else {
+			note = " (stopping, not destroying: results only on this server)"
+		}
+	}
+	if !safe && cause != CauseLimit {
 		m.busy, m.stopKey = false, key
 		m.remember(key, StateHeld)
 		m.set(StateHeld, nil, "results only on this server, not "+strings.TrimSuffix(actionWord(mode), " the server")+": "+unsafeSummary(results))
@@ -602,6 +706,9 @@ func (m *Manager) act(key string) {
 		verb = "stopping"
 	}
 	reason := "results are safe on remotes; " + verb + " via " + p.Name()
+	if cause == CauseLimit {
+		reason = "time limit: " + verb + " via " + p.Name() + note
+	}
 	if dry {
 		reason += " (dry run)"
 	}
@@ -645,7 +752,10 @@ func (m *Manager) act(key string) {
 		return
 	}
 	m.remember(key, StateDone)
-	m.set(StateDone, nil, detail)
+	if cause == CauseLimit {
+		m.setLimitLocked(nil) // done: a restarted server does not stop again
+	}
+	m.set(StateDone, nil, detail+note)
 }
 
 func unsafeSummary(rs []JobResult) string {
@@ -704,7 +814,15 @@ func Cancel() (Status, error) {
 	}
 	m.stopKey = m.armedKey
 	m.remember(m.stopKey, StateCancelled)
-	m.set(StateCancelled, nil, "cancelled: the server stays up until the next job finishes")
+	switch m.cause {
+	case CauseLimit:
+		m.setLimitLocked(nil)
+		m.set(StateCancelled, nil, "time limit cancelled: the server stays up")
+	case CauseIdle:
+		m.set(StateCancelled, nil, "cancelled: the server stays up until it is used and idle again")
+	default:
+		m.set(StateCancelled, nil, "cancelled: the server stays up until the next job finishes")
+	}
 	return m.snapshotLocked(), nil
 }
 
@@ -727,6 +845,9 @@ func Extend(d time.Duration) (Status, error) {
 		base = now
 	}
 	next := base.Add(d).UTC().Truncate(time.Second)
+	if m.cause == CauseLimit {
+		m.setLimitLocked(&next)
+	}
 	m.set(StateCountdown, &next, fmt.Sprintf("extended by %s", d))
 	return m.snapshotLocked(), nil
 }
@@ -738,7 +859,7 @@ func Now() (Status, error) {
 	if m == nil {
 		return Status{}, errors.New("lifecycle is not running")
 	}
-	active, last, err := survey(m.ctx)
+	active, _, last, err := survey(m.ctx)
 	if err != nil {
 		return Status{}, err
 	}
@@ -756,11 +877,11 @@ func Now() (Status, error) {
 	if work := m.transfers(m.ctx); work != "" {
 		return m.snapshotLocked(), failf(ErrConflict, "%s still in flight", work)
 	}
-	m.armedKey = "now"
+	m.armedKey, m.cause, m.action = "now", CauseNow, m.cfg.Mode
 	if last != nil {
 		m.armedKey = last.key
 	}
-	m.startActLocked()
+	m.startActLocked(false)
 	return m.snapshotLocked(), nil
 }
 
@@ -771,6 +892,14 @@ type Patch struct {
 	On     *string `json:"on"`
 	DelayS *int    `json:"delay_s"`
 	DryRun *bool   `json:"dry_run"`
+	// a new limit_h counts from now (0 turns it off)
+	LimitH      *float64 `json:"limit_h"`
+	LimitAction *string  `json:"limit_action"`
+	IdleMin     *int     `json:"idle_min"`
+	IdleAction  *string  `json:"idle_action"`
+	IdleGPU     *int     `json:"idle_gpu_pct"`
+	StallMin    *int     `json:"stall_min"`
+	StallStop   *bool    `json:"stall_stop"`
 }
 
 // Update applies p.
@@ -793,6 +922,27 @@ func Update(ctx context.Context, p Patch) (Status, error) {
 	if p.DryRun != nil {
 		c.DryRun = *p.DryRun
 	}
+	if p.LimitH != nil {
+		c.LimitH = *p.LimitH
+	}
+	if p.LimitAction != nil {
+		c.LimitAction = *p.LimitAction
+	}
+	if p.IdleMin != nil {
+		c.IdleMin = *p.IdleMin
+	}
+	if p.IdleAction != nil {
+		c.IdleAction = *p.IdleAction
+	}
+	if p.IdleGPU != nil {
+		c.IdleGPU = *p.IdleGPU
+	}
+	if p.StallMin != nil {
+		c.StallMin = *p.StallMin
+	}
+	if p.StallStop != nil {
+		c.StallStop = *p.StallStop
+	}
 	c, err := normalize(c)
 	if err != nil {
 		m.mu.Unlock()
@@ -803,16 +953,25 @@ func Update(ctx context.Context, p Patch) (Status, error) {
 		return Status{}, err
 	}
 	changed := c != m.cfg
+	newLimit := p.LimitH != nil && (c.LimitH != m.cfg.LimitH || m.limitAt == nil)
 	m.cfg = c
+	if newLimit {
+		if c.LimitH > 0 {
+			at := m.now().Add(hours(c.LimitH))
+			m.setLimitLocked(&at)
+		} else {
+			m.setLimitLocked(nil)
+		}
+	}
 	if changed && !m.busy {
 		// an explicit change decides afresh, even for an ending that was
 		// cancelled or held: a countdown starts over with the new delay
-		m.armedKey, m.stopKey = "", ""
+		m.armedKey, m.stopKey, m.cause = "", "", ""
 		m.remember("", "")
 		// not emitted: evaluate (below) publishes where it lands, so a
 		// countdown that only changed its delay is not reported as cancelled
 		m.st.State, m.st.Deadline, m.st.Reason = StateWaiting, nil, "configuration changed"
-	} else if m.busy && c.Mode == ModeKeep {
+	} else if m.busy && c.Mode == ModeKeep && m.cause != CauseLimit && m.cause != CauseIdle {
 		m.set(StateCancelled, nil, "when done set to keep")
 	}
 	m.mu.Unlock()
