@@ -44,7 +44,7 @@ var provisionOps = []Op{
 	{Group: "launchProfiles", Name: "setDefault", Method: "PUT", Path: "/v1/launch-profiles/default", Result: "{ items: LaunchProfile[]; default_id: string | null }",
 		Doc: "Set the profile the studio preselects (null clears). A launch without profile_id never uses it.", Params: []Param{p("id", "string | null", "body", "")}},
 	{Group: "launchProfiles", Name: "reveal", Method: "POST", Path: "/v1/launch-profiles/{id}/reveal", Result: "{ env: Record<string, string> }",
-		Doc: "Every env value, secrets included, to copy to another setup. They are secrets: give them only to the person asking, never into logs or files.",
+		Doc:    "Every env value, secrets included, to copy to another setup. They are secrets: give them only to the person asking, never into logs or files.",
 		Params: []Param{p("id", "string", "path", "")}},
 	{Group: "providers", Name: "list", Method: "GET", Path: "/v1/providers", Result: "Items<Provider>",
 		Doc: "GPU providers this server can rent from (RunPod, Vast.ai, QuickPod): capabilities, whether a key is configured (the key itself is never returned), running machines and max_running. Makes no provider calls; simulated is true in simulate mode."},

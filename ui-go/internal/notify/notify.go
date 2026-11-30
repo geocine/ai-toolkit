@@ -38,7 +38,7 @@ const (
 	KindSyncFailed  = "sync_failed"
 	KindLifecycle   = "lifecycle"
 	KindStalled     = "stalled" // a run stuck on one step (when done's stall trigger)
-	KindTest        = "test" // POST /v1/notify/test; never filtered
+	KindTest        = "test"    // POST /v1/notify/test; never filtered
 )
 
 // Kinds lists every filterable kind, in the order the docs give them.
