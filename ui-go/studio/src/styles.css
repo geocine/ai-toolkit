@@ -3192,6 +3192,11 @@ a.runs-row:hover {
   display: inline-flex;
   align-items: center;
   height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   color: var(--text-2);
   font-size: 14px;
   font-weight: 500;
