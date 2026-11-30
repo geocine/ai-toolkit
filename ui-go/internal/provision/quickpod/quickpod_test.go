@@ -806,3 +806,16 @@ func TestPodEnvModes(t *testing.T) {
 		}
 	}
 }
+
+func TestLogText(t *testing.T) {
+	if got := logText(rawPod{Logs: "a<br>b<br/>"}); got != "a\nb\n" {
+		t.Fatalf("tail %q", got)
+	}
+	got := logText(rawPod{Logs: "No Logs", ResponseLog: `Pulling ghcr.io/x\nDigest: sha256:1` + "\r"})
+	if got != "The container has not logged anything yet. QuickPod's create output:\nPulling ghcr.io/x\nDigest: sha256:1\n" {
+		t.Fatalf("create output %q", got)
+	}
+	if got := logText(rawPod{}); got != "" {
+		t.Fatalf("empty %q", got)
+	}
+}

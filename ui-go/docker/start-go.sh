@@ -7,4 +7,4 @@ mkdir -p /app/ai-toolkit/datasets /app/ai-toolkit/output /app/ai-toolkit/data
 # The schema belongs to upstream (ui/prisma/schema.prisma). Bring the database
 # (possibly a mounted one from an older release) up to date before serving.
 cd /app/ai-toolkit/ui && npx prisma db push --skip-generate
-cd /app/ai-toolkit/ui-go && exec ./aitk-server --port 8675
+cd /app/ai-toolkit/ui-go && exec ./aitk-server --port 8675 2>&1

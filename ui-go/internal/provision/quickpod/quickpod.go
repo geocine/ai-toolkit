@@ -155,6 +155,7 @@ type rawPod struct {
 	Destroyed    bool    `json:"destroyed"`
 	PortMappings string  `json:"port_mappings"`
 	Logs         string  `json:"logs"`
+	ResponseLog  string  `json:"responselog"` // the host's create output: image pull, container start
 	HourlyCost   float64 `json:"hourly_cost"`
 	StorageCost  float64 `json:"storage_cost"`
 	GPUCount     int     `json:"gpu_count"`
@@ -827,12 +828,29 @@ func (adapter) Terminate(ctx context.Context, key, id string) error {
 	return err
 }
 
+// logText is a pod's uploaded tail, or its create output (written with
+// literal \n) while the container has logged nothing ("No Logs").
+func logText(p rawPod) string {
+	raw := brTag.ReplaceAllString(p.Logs, "\n")
+	if t := strings.TrimSpace(raw); t != "" && !strings.EqualFold(t, "No Logs") {
+		return raw
+	}
+	r := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(p.ResponseLog, `\n`, "\n"), "\r", ""))
+	if r == "" {
+		return ""
+	}
+	return "The container has not logged anything yet. QuickPod's create output:\n" + r + "\n"
+}
+
 // brTag is how the host agent joins the log lines it uploads.
 var brTag = regexp.MustCompile(`(?i)<br\s*/?>`)
 
 // Logs asks the host agent for a fresh tail (podlogs only queues "docker
-// logs"; the agent uploads the last 25 lines on its next beat) and returns
-// the tail gpu_pods holds now, which is the previous upload until then.
+// logs"; the agent checks in every 15 s and uploads the container's last 25
+// stdout lines) and returns the tail gpu_pods holds now, which is the
+// previous upload until then: the studio's Logs view refreshes itself to
+// pick up the next one. Before the container has logged anything ("No
+// Logs"), it shows the host's create output instead (image pull, start).
 func (adapter) Logs(ctx context.Context, key, id string, tail int) (string, error) {
 	if _, err := podAction(ctx, key, "podlogs", id); err != nil {
 		return "", err
@@ -845,7 +863,7 @@ func (adapter) Logs(ctx context.Context, key, id string, tail int) (string, erro
 	if !ok {
 		return "", provision.Errorf(provision.QuickPod, provision.ClassNotFound, 0, "pod not found")
 	}
-	text := provision.Redact(brTag.ReplaceAllString(p.Logs, "\n"), key)
+	text := provision.Redact(logText(p), key)
 	if tail > 0 {
 		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 		if len(lines) > tail {

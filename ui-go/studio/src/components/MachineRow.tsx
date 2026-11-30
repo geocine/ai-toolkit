@@ -304,7 +304,13 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
     setError(null);
     logs(server, machine.id, 500).then(setData, setError);
   };
-  useEffect(read, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    read();
+    // QuickPod's host uploads a fresh tail every 15 s after each request; the
+    // others answer at once, so refreshing keeps them live too
+    const t = setInterval(() => document.visibilityState === 'visible' && logs(server, machine.id, 500).then(setData, () => {}), 5000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Dialog
       wide
