@@ -1239,8 +1239,10 @@ return { ok: check.ok, launch_ref: check.launch_ref, disk_gb: check.need?.disk_g
 
 ## MCP (code mode)
 
-`/mcp` speaks MCP over Streamable HTTP (same bearer auth). Instead of one tool
-per endpoint it exposes three:
+`/mcp` speaks MCP over Streamable HTTP (same bearer auth). With
+`AITK_ALLOWED_IPS` set, it (like every route) answers only those addresses;
+`GET /v1/mcp/info` returns the list as `allowed_ips` and the caller's address
+as `your_ip`. Instead of one tool per endpoint it exposes three:
 
 - `aitk_api` — returns the TypeScript declaration of the `aitk` client (every
   `/v1` operation with typed params and results), optionally filtered by a
