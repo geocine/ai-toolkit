@@ -8,7 +8,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
 import { FindMachines } from '../components/FindMachines';
-import { ProviderGuide } from '../components/ProviderGuide';
 import { isHome } from '../lib/auth';
 import { LogsDialog } from '../components/MachineRow';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
@@ -16,7 +15,6 @@ import { get, type Health, type Items, type Job, type Server } from '../lib/api'
 import { useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
 import { providers, start, stop, terminate } from '../lib/provision';
-import type { ProviderKind } from '../lib/provisionTypes';
 import type { Machine } from '../lib/provisionTypes';
 import { go } from '../lib/route';
 
@@ -342,14 +340,20 @@ function MonitorCard({
   );
 }
 
-export function Monitor({ create }: { create?: boolean } = {}) {
+export function Monitor({ create, find }: { create?: boolean; find?: boolean } = {}) {
   const { servers, setServers, active } = useStudio();
   const tracked = useMachines(servers);
   // the server that rents: the one serving this studio, else the one in use
   const owner = servers.find(s => !s.machine && isHome(s)) ?? (active && !active.machine ? active : null) ?? active ?? null;
   const [creating, setCreating] = useState(false);
-  const [guide, setGuide] = useState<{ kind?: ProviderKind } | null>(null);
-  const [finding, setFinding] = useState(false);
+  const [finding, setFinding] = useState(!!find);
+  useEffect(() => {
+    // #/monitor?find=1 (from Templates): open Find once, then drop the flag
+    if (find) {
+      setFinding(true);
+      window.history.replaceState(null, '', '#/monitor');
+    }
+  }, [find]);
   const [canFind, setCanFind] = useState(false);
   useEffect(() => {
     let live = true;
@@ -419,7 +423,7 @@ export function Monitor({ create }: { create?: boolean } = {}) {
         description="Every GPU server you rented or added, live: what each GPU is doing, the run it is on, and what it costs. Updates every 5 seconds."
         actions={
           <>
-            <button className="btn btn-ghost" onClick={() => setGuide({})}>
+            <button className="btn btn-ghost" onClick={() => go({ page: 'templates' })}>
               <BookOpen />
               Set up a template yourself
             </button>
@@ -474,24 +478,9 @@ export function Monitor({ create }: { create?: boolean } = {}) {
           owner={owner}
           onClose={() => setCreating(false)}
           onCreated={(m, o) => tracked.put(o.id, m)}
-          onGuide={kind => {
-            setCreating(false);
-            setGuide({ kind });
-          }}
+          onGuide={kind => go({ page: 'templates', kind })}
           onAddServer={() => {
             setCreating(false);
-            if (canFind) setFinding(true);
-            else go({ page: 'servers' });
-          }}
-        />
-      )}
-      {guide && (
-        <ProviderGuide
-          owner={owner}
-          initial={guide.kind}
-          onClose={() => setGuide(null)}
-          onAddServer={() => {
-            setGuide(null);
             if (canFind) setFinding(true);
             else go({ page: 'servers' });
           }}

@@ -1,4 +1,4 @@
-import { Activity, Bell, Database, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, BookOpen, Database, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
@@ -19,6 +19,7 @@ import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
 import { UpdateNotice } from './components/UpdateNotice';
 import { McpPage } from './pages/Mcp';
+import { Templates } from './pages/Templates';
 import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
@@ -32,6 +33,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor', 'rent'] },
   { label: 'Launch profiles', icon: <SlidersHorizontal />, route: { page: 'profiles' }, match: ['profiles'] },
+  { label: 'Templates', icon: <BookOpen />, route: { page: 'templates' }, match: ['templates'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
   { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
@@ -237,7 +239,8 @@ function Shell() {
               <Lifecycle />
             </Trainer>
           )}
-          {route.page === 'monitor' && <GpuMonitor />}
+          {route.page === 'monitor' && <GpuMonitor find={route.find} />}
+          {route.page === 'templates' && <Templates kind={route.kind} />}
           {route.page === 'notify' && <NotifyPage />}
           {route.page === 'profiles' && <Profiles />}
           {route.page === 'mcp' && <McpPage />}

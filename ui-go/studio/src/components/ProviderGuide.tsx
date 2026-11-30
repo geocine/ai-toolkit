@@ -39,15 +39,19 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 export function ProviderGuide({
   owner,
   initial = 'runpod',
+  page,
   onClose,
   onAddServer,
 }: {
   owner: Server | null;
   initial?: ProviderKind;
+  /** the Templates page instead of a dialog */
+  page?: boolean;
   onClose: () => void;
   onAddServer: (token: string) => void;
 }) {
   const [kind, setKind] = useState<ProviderKind>(initial);
+  useEffect(() => setKind(initial), [initial]);
   const [token, setToken] = useState(newToken);
   const [origin, setOrigin] = useState(() => window.location.origin);
   const [served, setServed] = useState<Partial<Record<ProviderKind, SetupGuide | 'none'>>>({});
@@ -74,8 +78,13 @@ export function ProviderGuide({
   return (
     <Dialog
       wide
-      title="Set up a template yourself"
-      description="Start the aitk image at a provider by hand, then add it here as a server."
+      inline={page}
+      title={page ? 'Templates' : 'Set up a template yourself'}
+      description={
+        page
+          ? 'GPU servers the studio creates on RunPod and Vast.ai need no template: each launch carries the image and its settings. QuickPod needs one template on your account, made once by hand below; the studio adds each server\'s own token and settings on top. Or start a server by hand and add it here.'
+          : 'Start the aitk image at a provider by hand, then add it here as a server.'
+      }
       onClose={onClose}
       footer={
         <>

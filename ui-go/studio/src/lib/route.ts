@@ -8,7 +8,8 @@ export type Route =
   | { page: 'presets'; tab?: 'data' }
   | { page: 'lifecycle' }
   | { page: 'storage' }
-  | { page: 'monitor' }
+  | { page: 'monitor'; find?: boolean }
+  | { page: 'templates'; kind?: 'runpod' | 'vast' | 'quickpod' }
   | { page: 'notify' }
   | { page: 'profiles' }
   | { page: 'mcp' }
@@ -30,7 +31,10 @@ export function parse(hash: string): Route {
     case 'storage':
       return { page: 'storage' };
     case 'monitor':
-      return { page: 'monitor' };
+      // ?find=1 opens "Find on your account" once (after a template guide)
+      return new URLSearchParams(query).get('find') === '1' ? { page: 'monitor', find: true } : { page: 'monitor' };
+    case 'templates':
+      return parts[1] === 'runpod' || parts[1] === 'vast' || parts[1] === 'quickpod' ? { page: 'templates', kind: parts[1] } : { page: 'templates' };
     case 'notify':
       return { page: 'notify' };
     case 'profiles':
@@ -50,6 +54,8 @@ export function href(r: Route): string {
   if (r.page === 'run') return `#/runs/${encodeURIComponent(r.id)}`;
   if (r.page === 'presets' && r.tab) return `#/presets/${r.tab}`;
   if (r.page === 'servers' && r.create) return '#/servers?create=1';
+  if (r.page === 'monitor' && r.find) return '#/monitor?find=1';
+  if (r.page === 'templates' && r.kind) return `#/templates/${r.kind}`;
   return `#/${r.page}`;
 }
 
