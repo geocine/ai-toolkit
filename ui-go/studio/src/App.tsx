@@ -179,13 +179,20 @@ function Shell() {
               <label htmlFor="server-pick">{hosted ? 'Train on' : 'Server'}</label>
               {servers.length ? (
                 <>
-                  <Select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
-                    {servers.map(s => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </Select>
+                  {hosted && servers.length === 1 ? (
+                    // hosted, nothing else to train on yet: a name, not a choice
+                    <span id="server-pick" className="server-pick-name">
+                      {servers[0].name}
+                    </span>
+                  ) : (
+                    <Select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
+                      {servers.map(s => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   {active && <ServerStatus health={health ?? { data: null, error: null }} />}
                 </>
               ) : (

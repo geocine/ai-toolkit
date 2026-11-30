@@ -4492,21 +4492,22 @@ a.runs-row:hover {
 .offer-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 360px;
+  gap: 6px;
+  max-height: 420px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable; /* the same columns whether the list scrolls or not */
 }
 
 .offer {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 176px;
   flex-shrink: 0; /* a scrolling list, never squeezed rows */
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
   width: 100%;
-  min-height: 60px;
-  padding: 10px 14px;
+  min-height: 48px;
+  padding: 7px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface);
@@ -4552,6 +4553,9 @@ a.runs-row:hover {
   font-size: 12px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .offer-price {
@@ -4562,9 +4566,9 @@ a.runs-row:hover {
 }
 
 .offer-rate {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 24px;
+  line-height: 22px;
 }
 
 .offer-stopped {
@@ -5100,13 +5104,28 @@ a.runs-row:hover {
 
 .offer-fit {
   display: flex;
-  justify-content: flex-start;
-  flex-shrink: 0;
+  justify-content: flex-end;
   min-width: 0;
 }
 
-.offer-fit:empty {
-  display: none;
+.offer-fit .fit-dot,
+.offer-fit .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .offer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .offer-fit {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .offer-fit:empty {
+    display: none;
+  }
 }
 
 .fit-dot {
@@ -5706,4 +5725,13 @@ a.runs-row:hover {
   margin-top: 8px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
+}
+
+.server-pick-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -1436,9 +1436,9 @@ function OfferList({
               </span>
               <span className="offer-price">
                 <span className="offer-rate">{perHour(o.price_per_hour)}</span>
-                {o.stopped_price_per_hour != null && <span className="offer-stopped">{perHour(o.stopped_price_per_hour)} stopped</span>}
+                {!!o.stopped_price_per_hour && <span className="offer-stopped">{perHour(o.stopped_price_per_hour)} stopped</span>}
               </span>
-              <span className="offer-fit">
+              <span className="offer-fit" title={fit?.summary}>
                 <FitBadge fit={fit} />
               </span>
             </button>
