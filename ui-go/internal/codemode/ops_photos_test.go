@@ -39,7 +39,7 @@ func TestPhotoDeclaration(t *testing.T) {
 	for _, s := range []string{"type PhotoReview = ", "type UploadResult = ", "  photos: {\n",
 		"assess(params: { /** at most 2000 */ items: PhotoMetrics[];", "checkPhotos(name: string, params?: {", "fixPhotos(name: string, params: {",
 		"photoSettings(name: string, params?: {", "forgetPhotos(name: string): Promise<null>;",
-		"Promise<UploadResult>;", "caption_job: Job | null; photo_job: Job | null };"} {
+		"Promise<UploadResult>;", "caption_job: Job | null; photo_job: Job | null; remote_task: RemoteTask | null };"} {
 		if !strings.Contains(decl, s) {
 			t.Errorf("declaration lacks %q", s)
 		}

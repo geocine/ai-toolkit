@@ -169,7 +169,12 @@ var Ops = []Op{
 			opt("model", "string", "body", "caption.model_name_or_path, e.g. one of the captioner's model_options"), opt("prompt", "string", "body", "caption.caption_prompt"),
 			opt("recaption", "boolean", "body", "replace existing captions (default false)"),
 			opt("overrides", "Record<string, unknown>", "body", `dotted paths relative to config.process[0], e.g. {"caption.max_res": 768, "caption.quantize": false}`),
-			opt("gpu_ids", "string", "body", "default 0")}},
+			opt("gpu_ids", "string", "body", "default 0"),
+			opt("machine_id", "string", "body", "caption on this ready GPU server (machines.list) instead: the dataset is copied there, captioned, and the captions come back here as they are written (a caption edited here meanwhile is kept). Required on the studio API. Answers 202 with the task; follow datasets.get(name).remote_task")}},
+	{Group: "datasets", Name: "send", Method: "POST", Path: "/v1/datasets/{name}/send", Result: "RemoteTask",
+		Doc: "Copy the dataset (photos and captions) onto a ready GPU server, to train on it there. Runs in the background (202); follow datasets.get(name).remote_task until state done or failed.",
+		Params: []Param{p("name", "string", "path", ""), p("machine_id", "string", "body", "the GPU server (machines.list)"),
+			opt("as", "string", "body", "the dataset's name there (default the same)"), opt("replace", "boolean", "body", "replace a dataset of that name there (default: refuse)")}},
 
 	// files
 	{Group: "files", Name: "list", Method: "GET", Path: "/v1/files", Result: "FileListing", Doc: "List a folder inside an allowed root.",
@@ -542,7 +547,8 @@ type LossSeries = { keys: string[]; key: string; points: { step: number; value: 
 type Queue = { gpu_ids: string; running: boolean; current_job_id: string | null; queued: number };
 type Dataset = { name: string; path: string; images: number; captions: number; size: number; modified: string };
 type DatasetItem = { file: string; caption: string | null; size: number; width?: number; height?: number };
-type DatasetDetail = Dataset & { items: DatasetItem[]; next_cursor: string | null; caption_job: Job | null; photo_job: Job | null };
+type DatasetDetail = Dataset & { items: DatasetItem[]; next_cursor: string | null; caption_job: Job | null; photo_job: Job | null; remote_task: RemoteTask | null };
+type RemoteTask = { kind: "send" | "caption"; machine_id: string; machine: string; remote: string; state: "copying" | "captioning" | "done" | "failed"; done: number; total: number; captioned: number; kept: number; detail: string; error: string; started_at: string; updated_at: string; captioner?: string };
 type CaptionOption = { value: unknown; label: string };
 type Preflight = { ok: boolean; checks: { level: "block" | "warn" | "info"; message: string; fix?: string }[] };
 type Preset = { id: string; name: string; description?: string; builtIn?: boolean; edited?: boolean; base: JobConfig; defaults?: Record<string, unknown>; promptSets?: Record<string, string[]>; captionTemplates?: Record<string, string>; notes?: { title: string; body: string }[]; updated_at: number; deleted?: boolean };

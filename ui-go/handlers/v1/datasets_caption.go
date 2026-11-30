@@ -12,6 +12,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/jobview"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
+	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/supervisor"
 	"github.com/geocine/aitoolkit/internal/templates"
 	"github.com/geocine/aitoolkit/internal/v1api"
@@ -44,9 +45,18 @@ func captionDataset(w http.ResponseWriter, r *http.Request) {
 	}
 	var b struct {
 		templates.CaptionRequest
-		GpuIDs *string `json:"gpu_ids"`
+		GpuIDs    *string `json:"gpu_ids"`
+		MachineID string  `json:"machine_id"`
 	}
 	if !v1api.Decode(w, r, &b) {
+		return
+	}
+	if b.MachineID != "" {
+		remoteCaption(w, r, name, dir, b.MachineID, b.CaptionRequest, b.GpuIDs)
+		return
+	}
+	if studioapi.Enabled() {
+		v1api.Fail(w, v1api.CodeConflict, "Captioning needs a GPU: pass machine_id, a ready GPU server, to caption there.")
 		return
 	}
 	jobs, err := captionJobs(ctx, dir)

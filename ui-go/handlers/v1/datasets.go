@@ -339,7 +339,8 @@ func getDataset(w http.ResponseWriter, r *http.Request) {
 		NextCursor any           `json:"next_cursor"`
 		CaptionJob *jobview.Job  `json:"caption_job"`
 		PhotoJob   *jobview.Job  `json:"photo_job"`
-	}{v, items, next, cj, pj})
+		RemoteTask *RemoteTask   `json:"remote_task"`
+	}{v, items, next, cj, pj, remoteTaskView(r.Context(), name)})
 }
 
 // latestFaceJob is the dataset's newest photo_faces job, or nil.

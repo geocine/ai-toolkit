@@ -22,7 +22,15 @@ func TestAllowed(t *testing.T) {
 		{"POST", "/v1/jobs/j1/start", false},
 		{"POST", "/v1/jobsx", true}, // not under /v1/jobs: the mux answers it
 		{"PUT", "/v1/queues/0", false},
-		{"POST", "/v1/datasets", false},
+		// datasets live on the studio API too; only the face check needs Python
+		{"POST", "/v1/datasets", true},
+		{"POST", "/v1/datasets/faces/files", true},
+		{"POST", "/v1/datasets/faces/photos/fix", true},
+		{"POST", "/v1/datasets/faces/caption", true},
+		{"POST", "/v1/datasets/faces/send", true},
+		{"POST", "/v1/datasets/faces/photos/faces", false},
+		{"GET", "/api/img/faces/a.jpg", true},
+		{"POST", "/api/img/upload", false},
 		{"GET", "/v1/datasets", true},
 		{"POST", "/v1/bundles", false},
 		{"POST", "/v1/uploads", false},
