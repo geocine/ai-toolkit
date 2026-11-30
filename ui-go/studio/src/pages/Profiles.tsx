@@ -11,7 +11,7 @@ import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../comp
 import { get, type Items, type Remote, type Server } from '../lib/api';
 import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
-import { createProfile, deleteProfile, launchProfiles, revealProfile, setDefaultProfile, updateProfile, type ProfileInput } from '../lib/provision';
+import { createProfile, deleteProfile, launchProfiles, providers, revealProfile, setDefaultProfile, templates, updateProfile, type ProfileInput } from '../lib/provision';
 import type { LaunchProfile, WhenDone } from '../lib/provisionTypes';
 
 type EnvRow = { name: string; value: string; secret: boolean; stored: boolean };
@@ -25,11 +25,12 @@ type Form = {
   hf: '' | 'yes' | 'no';
   notify: '' | 'yes' | 'no';
   cloud: '' | 'secure' | 'community';
+  template: string; // QuickPod template id ('' = pick when creating)
   triggers: TriggerValue;
   env: EnvRow[];
 };
 
-const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', triggers: noTriggers, env: [] };
+const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', template: '', triggers: noTriggers, env: [] };
 const whenLabel: Record<WhenDone, string> = { keep: 'Keep running', stop: 'Stop it', destroy: 'Delete it' };
 const tri = (v: boolean | undefined): '' | 'yes' | 'no' => (v === undefined ? '' : v ? 'yes' : 'no');
 
@@ -44,6 +45,7 @@ function toForm(p: LaunchProfile): Form {
     hf: tri(p.copy_hf_token),
     notify: tri(p.copy_notify),
     cloud: p.cloud ?? '',
+    template: p.template_id ?? '',
     triggers: triggersFrom(p),
     env: p.env.map(e => ({ name: e.name, value: e.value ?? '', secret: e.secret, stored: e.secret })),
   };
@@ -60,6 +62,7 @@ function toInput(f: Form): ProfileInput {
     copy_hf_token: b(f.hf),
     copy_notify: b(f.notify),
     cloud: f.cloud || undefined,
+    template_id: f.template || undefined,
     // a trigger left off is not part of the profile
     limit_h: f.triggers.limitH || undefined,
     limit_action: f.triggers.limitH ? f.triggers.limitAction : undefined,
@@ -99,6 +102,12 @@ export function Profiles() {
 function ProfilesFor({ server }: { server: Server }) {
   const list = useLoad(server, launchProfiles, []);
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes').then(r => r.items.filter(x => x.kind !== 'fs')), []);
+  // QuickPod templates that run the AI Toolkit worker, when a QuickPod key is set
+  const qpTemplates = useLoad(
+    server,
+    async s => ((await providers(s)).some(p => p.kind === 'quickpod' && p.configured) ? (await templates(s, 'quickpod')).filter(t => t.ours) : null),
+    [],
+  );
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -210,12 +219,28 @@ function ProfilesFor({ server }: { server: Server }) {
                 <option value="no">Don't</option>
               </Select>
             </label>
+            <div className="field field-wide profile-group">
+              <span>Provider-specific</span>
+              <small>Everything above applies on RunPod, Vast.ai and QuickPod. These only matter on one of them.</small>
+            </div>
             <label className="field">
               <span>RunPod cloud</span>
               <Select value={form.cloud} onChange={e => set({ cloud: e.target.value as Form['cloud'] })}>
                 <option value="">Decide when creating</option>
-                <option value="secure">Secure</option>
-                <option value="community">Community</option>
+                <option value="secure">Secure (data centers)</option>
+                <option value="community">Community (cheaper, individual hosts)</option>
+              </Select>
+            </label>
+            <label className="field">
+              <span>QuickPod template</span>
+              <Select value={form.template} onChange={e => set({ template: e.target.value })} disabled={!qpTemplates.data?.length && !form.template}>
+                <option value="">{qpTemplates.data === null ? 'No QuickPod key on this server' : 'Decide when creating'}</option>
+                {form.template && !qpTemplates.data?.some(t => t.id === form.template) && <option value={form.template}>{form.template}</option>}
+                {(qpTemplates.data ?? []).map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
               </Select>
             </label>
 
