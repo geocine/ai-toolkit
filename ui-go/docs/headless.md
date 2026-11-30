@@ -633,7 +633,7 @@ Kinds (the filter): `started`, `resumed` (by hand or auto-resumed),
 `sample_every_s` per job, default 15 min), `checkpoint` (synced to the sync
 remote or uploaded), `completed` (with the result file, where it is kept and
 the samples grid), `failed` (with the last log lines), `interrupted`,
-`lease_lost`, `sync_failed` (at most every 30 min per job), `lifecycle`
+`lease_lost`, `sync_failed` (at most every 30 min per job), `lifecycle`, `stalled`
 (countdown, held, cancelled, acting, done, failed).
 
 Sinks (URLs hold their secret: write-only, shown redacted):
@@ -728,13 +728,43 @@ destroys the server through the provider, detected from the environment
 
 With `dry_run` it only logs and emits events.
 
+Three more triggers act even when no run has finished (`internal/lifecycle/triggers.go`,
+each off at 0, each with its own action, `stop` by default):
+
+- **Time limit** (`limit_h`, `AITK_WHEN_DONE_LIMIT`, hours, or a duration
+  such as `90m`): a fixed deadline (`limit_at`) from boot, or from the
+  `PATCH` that set it. It is kept across restarts. Ten minutes before it,
+  the countdown starts (`cause: limit`). It acts whatever runs. A `destroy`
+  becomes a `stop` while a run is still going or when results are only on
+  the server, so nothing is lost. Cancel turns the limit off; extend moves it.
+- **Idle** (`idle_min`, `AITK_WHEN_DONE_IDLE`, minutes): no run queued or
+  running, no transfer in flight, and every GPU under `idle_gpu_pct`
+  (`AITK_WHEN_DONE_IDLE_GPU`, default 5; read with nvidia-smi every 30 s)
+  for that long. `idle_since` says since when. Then the usual countdown
+  (`delay_s`, `cause: idle`) and results check: unsaved results hold the
+  server up. A cancel lasts until the server is used and idle again.
+- **Stalled run** (`stall_min`, `AITK_WHEN_DONE_STALL`, minutes): a running
+  job whose step has not moved for that long is reported once (a
+  `lifecycle.stalled` event, `{job_id, job_name, step, minutes, stopping}`,
+  which notify sends as `stalled`). With `stall_stop`
+  (`AITK_WHEN_DONE_STALL_STOP=1`) it is also stopped, like `POST
+  /v1/jobs/{id}/stop`.
+
+The actions are `limit_action` and `idle_action` (`AITK_WHEN_DONE_LIMIT_ACTION`,
+`AITK_WHEN_DONE_IDLE_ACTION`). A launch sets all of them on the new machine with
+`limit_h`, `limit_action`, `idle_min`, `idle_action`, `stall_min`, `stall_stop`,
+and so can a launch profile. QuickPod needs `self_destroy_key` for the time
+limit or idle.
+
 `Lifecycle = {mode: keep|stop|destroy, on: completed|any, delay_s, dry_run,
 state, deadline, reason, provider: runpod|vast|quickpod|command|exit, job_id,
-job_name, results: [{job_id, job_name, safe, via, detail}], updated_at}`;
+job_name, results: [{job_id, job_name, safe, via, detail}], updated_at,
+cause: ""|done|limit|idle|now, action: ""|stop|destroy, limit_h, limit_action,
+limit_at, idle_min, idle_action, idle_gpu_pct, idle_since, stall_min, stall_stop}`;
 `state` is `off` (keep) | `waiting` | `countdown` | `verifying` | `acting` |
 `held` | `cancelled` | `done` | `failed`.
 - `GET /v1/lifecycle` → Lifecycle
-- `PATCH /v1/lifecycle {mode?, on?, delay_s?, dry_run?}` → Lifecycle (persisted, though `AITK_WHEN_DONE*` set in the env win again at boot; a change decides afresh: a countdown restarts with the new delay)
+- `PATCH /v1/lifecycle {mode?, on?, delay_s?, dry_run?, limit_h?, limit_action?, idle_min?, idle_action?, idle_gpu_pct?, stall_min?, stall_stop?}` → Lifecycle (persisted, though `AITK_WHEN_DONE*` set in the env win again at boot; a change decides afresh: a countdown restarts with the new delay)
 - `POST /v1/lifecycle/cancel` → Lifecycle (`cancelled` until another job runs and ends, also across restarts; 409 when nothing is pending)
 - `POST /v1/lifecycle/extend {minutes}` → Lifecycle (409 without a countdown)
 - `POST /v1/lifecycle/now` → Lifecycle (skip the countdown; 409 while a job is queued or running, or with mode keep)

@@ -10,14 +10,14 @@ export function LifeBanner() {
   const counting = life.state === 'countdown' && life.deadline;
   const warn = life.state === 'held' || life.state === 'failed';
   const text = counting
-    ? `${modeVerb(life.mode)} this server in ${clock((new Date(life.deadline!).getTime() - now) / 1000)}`
+    ? `${modeVerb(life.action || life.mode)} this server in ${clock((new Date(life.deadline!).getTime() - now) / 1000)}`
     : life.state === 'held'
       ? 'Held: results only on this server'
       : life.state === 'failed'
         ? 'When done failed'
         : life.state === 'verifying'
           ? 'Checking results before acting'
-          : `${modeVerb(life.mode)} this server now`;
+          : `${modeVerb(life.action || life.mode)} this server now`;
   return (
     <a className={warn ? 'life-banner tone-warn' : 'life-banner tone-accent'} href={href({ page: 'lifecycle' })}>
       {warn ? <TriangleAlert aria-hidden /> : <Clock aria-hidden />}

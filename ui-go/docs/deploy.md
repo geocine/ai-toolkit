@@ -236,7 +236,7 @@ contacted.
 | Variable | Meaning |
 |---|---|
 | `AITK_NOTIFY` | Comma list of notification sinks: `https://ntfy.sh/<topic>` (self-hosted: `ntfy+https://<host>/<topic>`), a Discord webhook URL, `telegram://<bot token>@<chat id>`, `pushover://<api token>@<user key>`, any other `https://` URL (JSON webhook). |
-| `AITK_NOTIFY_EVENTS` (all) | Kinds to send: `started,resumed,sample,checkpoint,completed,failed,interrupted,lease_lost,sync_failed,lifecycle`. |
+| `AITK_NOTIFY_EVENTS` (all) | Kinds to send: `started,resumed,sample,checkpoint,completed,failed,interrupted,lease_lost,sync_failed,lifecycle,stalled`. |
 | `AITK_NOTIFY_SAMPLE_EVERY` (`15m`) | At most one sample grid per job this often. |
 | `AITK_PUBLIC_URL` | This server's public URL, for tap-through links (default: RunPod's proxy URL or Vast.ai's mapped port when detected) and for signed download links (`POST /v1/links`; default: the URL the client called). |
 | `AITK_GITHUB_CLIENT_ID`, `AITK_GITHUB_CLIENT_SECRET`, `AITK_GITHUB_USERS` | GitHub sign-in for the studio (studio and studio-api modes): an OAuth App with callback `<origin>/v1/auth/github/callback`, and the GitHub names allowed to sign in. Without them the studio signs in with the token. See `docs/studio-api.md`, "Signing in". |
@@ -248,6 +248,9 @@ contacted.
 | `AITK_WHEN_DONE_DELAY` (`10m`) | Countdown before acting; cancel, extend or skip it from the studio, the API or MCP. A job queued meanwhile cancels it; only training runs arm it (not caption jobs or inference engines), and it waits for bundle transfers and uploads in flight. |
 | `AITK_WHEN_DONE_ON` (`completed`) | `any` also triggers when the last job failed. |
 | `AITK_WHEN_DONE_BUNDLE` | A remote to keep each finished run in as a resumable bundle (`bundles/<name>_step<step>.zip`, docs/bundle-format.md) before acting. Pushed when missing, verified by size, and preferred over the sync and upload checks. It holds the newest checkpoint, or every one when the job keeps older checkpoints (`keep_checkpoints`); `AITK_WHEN_DONE_BUNDLE_CHECKPOINTS=all|latest` forces either. |
+| `AITK_WHEN_DONE_LIMIT` (off) | Time limit in hours (`10`) or a duration (`90m`): act at that time whatever runs, warned 10 min ahead. A destroy becomes a stop while a run is going or results are only on the server. `AITK_WHEN_DONE_LIMIT_ACTION`: `stop` (default) or `destroy`. |
+| `AITK_WHEN_DONE_IDLE` (off) | Minutes with no run, no transfer and every GPU under `AITK_WHEN_DONE_IDLE_GPU` percent (default 5), then the countdown and results check. `AITK_WHEN_DONE_IDLE_ACTION`: `stop` (default) or `destroy`. |
+| `AITK_WHEN_DONE_STALL` (off) | Minutes a run may stay on one step before it is reported (`stalled`); `AITK_WHEN_DONE_STALL_STOP=1` also stops it. |
 | `AITK_WHEN_DONE_DRY_RUN` (`0`) | Log and emit events instead of calling the provider. |
 | `AITK_WHEN_DONE_PROVIDER` (auto) | `runpod`, `vast`, `quickpod`, `command` or `exit`. Auto: `AITK_WHEN_DONE_CMD`, else RunPod (`RUNPOD_POD_ID`), else Vast.ai (`CONTAINER_ID` + `CONTAINER_API_KEY`), else QuickPod (`CONTAINER_LABEL` + `QUICKPOD_PORT_8675` + `AITK_QUICKPOD_API_KEY`), else the process exits. |
 | `AITK_RUNPOD_API_KEY` | A full RunPod key (the pod's own `RUNPOD_API_KEY` may only be allowed to stop, not terminate; then the pod is stopped and its disk still billed). |

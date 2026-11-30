@@ -19,6 +19,19 @@ export interface Lifecycle {
   job_name: string | null;
   results: JobResult[] | null;
   updated_at: string;
+  /** what armed the countdown, and what it will do ('' when nothing is armed) */
+  cause?: '' | 'done' | 'limit' | 'idle' | 'now';
+  action?: '' | 'stop' | 'destroy';
+  /** the other triggers (internal/lifecycle/triggers.go); 0 is off */
+  limit_h?: number;
+  limit_action?: 'stop' | 'destroy';
+  limit_at?: string | null;
+  idle_min?: number;
+  idle_action?: 'stop' | 'destroy';
+  idle_gpu_pct?: number;
+  idle_since?: string | null;
+  stall_min?: number;
+  stall_stop?: boolean;
 }
 
 /** How it acts, finishing "Acts ...". */
@@ -47,7 +60,7 @@ interface Ctx {
   set: (l: Lifecycle) => void;
   reload: () => void;
   act: (path: 'cancel' | 'now' | 'extend', body?: unknown) => Promise<Lifecycle>;
-  patch: (p: Partial<Pick<Lifecycle, 'mode' | 'on' | 'delay_s' | 'dry_run'>>) => Promise<Lifecycle>;
+  patch: (p: Partial<Lifecycle>) => Promise<Lifecycle>;
 }
 
 const LifeCtx = createContext<Ctx | null>(null);
@@ -99,7 +112,7 @@ export function LifecycleProvider({ server, children }: { server: Server | null;
     [server],
   );
   const patch = useCallback(
-    async (p: Partial<Pick<Lifecycle, 'mode' | 'on' | 'delay_s' | 'dry_run'>>) => {
+    async (p: Partial<Lifecycle>) => {
       const l = await call<Lifecycle>(server!, 'PATCH', '/v1/lifecycle', p);
       setLife(l);
       return l;
@@ -137,7 +150,7 @@ export function clock(sec: number): string {
 
 // ---- notifications ----
 
-export type NotifyKind = 'started' | 'resumed' | 'sample' | 'checkpoint' | 'completed' | 'failed' | 'interrupted' | 'lease_lost' | 'sync_failed' | 'lifecycle';
+export type NotifyKind = 'started' | 'resumed' | 'sample' | 'checkpoint' | 'completed' | 'failed' | 'interrupted' | 'lease_lost' | 'sync_failed' | 'lifecycle' | 'stalled';
 export interface NotifySink { id: string; kind: 'ntfy' | 'discord' | 'telegram' | 'pushover' | 'webhook'; target: string; source: 'env' | 'api'; created_at: string }
 export interface NotifyConfig { sinks: NotifySink[]; events: NotifyKind[] | null; kinds: NotifyKind[]; public_url: string; studio_url: string; sample_every_s: number }
 export interface TestResult { sink: string; kind: string; target: string; ok: boolean; detail: string }
@@ -153,6 +166,7 @@ export const kindLabel: Record<string, string> = {
   lease_lost: 'Another server took the run',
   sync_failed: 'Sync failed',
   lifecycle: 'When done (countdown, held, destroyed)',
+  stalled: 'Run stuck on one step',
 };
 
 export const sinkLabel: Record<NotifySink['kind'], string> = {

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { Select } from '../components/Select';
+import { noTriggers, triggersFrom, Triggers, type TriggerValue } from '../components/Triggers';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { get, type Items, type Remote, type Server } from '../lib/api';
 import { isHome } from '../lib/auth';
@@ -24,10 +25,11 @@ type Form = {
   hf: '' | 'yes' | 'no';
   notify: '' | 'yes' | 'no';
   cloud: '' | 'secure' | 'community';
+  triggers: TriggerValue;
   env: EnvRow[];
 };
 
-const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', env: [] };
+const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', triggers: noTriggers, env: [] };
 const whenLabel: Record<WhenDone, string> = { keep: 'Keep running', stop: 'Stop it', destroy: 'Delete it' };
 const tri = (v: boolean | undefined): '' | 'yes' | 'no' => (v === undefined ? '' : v ? 'yes' : 'no');
 
@@ -42,6 +44,7 @@ function toForm(p: LaunchProfile): Form {
     hf: tri(p.copy_hf_token),
     notify: tri(p.copy_notify),
     cloud: p.cloud ?? '',
+    triggers: triggersFrom(p),
     env: p.env.map(e => ({ name: e.name, value: e.value ?? '', secret: e.secret, stored: e.secret })),
   };
 }
@@ -57,6 +60,13 @@ function toInput(f: Form): ProfileInput {
     copy_hf_token: b(f.hf),
     copy_notify: b(f.notify),
     cloud: f.cloud || undefined,
+    // a trigger left off is not part of the profile
+    limit_h: f.triggers.limitH || undefined,
+    limit_action: f.triggers.limitH ? f.triggers.limitAction : undefined,
+    idle_min: f.triggers.idleMin || undefined,
+    idle_action: f.triggers.idleMin ? f.triggers.idleAction : undefined,
+    stall_min: f.triggers.stallMin || undefined,
+    stall_stop: f.triggers.stallMin ? f.triggers.stallStop : undefined,
     // a stored secret left blank keeps its value (no value sent)
     env: f.env
       .filter(e => e.name.trim())
@@ -70,6 +80,9 @@ function summary(p: LaunchProfile): string {
     p.image ? p.image.replace(/^ghcr\.io\//, '') : 'default image',
     p.disk_gb ? `${p.disk_gb} GB disk` : '',
     p.when_done ? `when done: ${whenLabel[p.when_done].toLowerCase()}` : '',
+    p.limit_h ? `${p.limit_action === 'destroy' ? 'delete' : 'stop'} after ${p.limit_h} h` : '',
+    p.idle_min ? `${p.idle_action === 'destroy' ? 'delete' : 'stop'} when idle ${p.idle_min} min` : '',
+    p.stall_min ? `stalled run: ${p.stall_min} min` : '',
     p.copy_remote === '' ? 'no storage' : p.copy_remote ? `storage ${p.copy_remote}` : '',
     p.env.length ? `${p.env.length} variable${p.env.length === 1 ? '' : 's'}` : '',
   ];
@@ -177,6 +190,10 @@ function ProfilesFor({ server }: { server: Server }) {
                 <option value="destroy">Delete it</option>
               </Select>
             </label>
+            <div className="field field-wide">
+              <span>Also end it</span>
+              <Triggers value={form.triggers} onChange={t => set({ triggers: t })} />
+            </div>
             <label className="field">
               <span>Hugging Face token</span>
               <Select value={form.hf} onChange={e => set({ hf: e.target.value as Form['hf'] })}>

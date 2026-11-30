@@ -15,6 +15,7 @@ import { ImageDialog } from './ImageDialog';
 import { CopySecret } from './CopySecret';
 import { CheckList, diskBreakdown, diskParts, ImageRow, imageName } from './ImageRow';
 import { Callout, Empty, ErrorNote, useLoad } from './ui';
+import { noTriggers, triggerEnvCount, triggerFields, triggersFrom, Triggers, type TriggerValue } from './Triggers';
 import { Select } from './Select';
 
 const vramSteps = [0, 16, 24, 48, 80];
@@ -587,6 +588,7 @@ function CreateForm({
       setChosen(pr.when_done);
       setTouched(true);
     }
+    setTriggers(triggersFrom(pr));
   };
   // the default profile, once, when the list arrives
   const profileApplied = useRef(false);
@@ -596,6 +598,7 @@ function CreateForm({
     if (profiles.data.default_id) applyProfile(profiles.data.default_id);
   }, [profiles.data, extras.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [selfKey, setSelfKey] = useState(false);
+  const [triggers, setTriggers] = useState<TriggerValue>(noTriggers);
   const [chosen, setChosen] = useState<WhenDone>('keep');
   const [touched, setTouched] = useState(false);
   const [envText, setEnvText] = useState('');
@@ -624,6 +627,7 @@ function CreateForm({
     (copyHf ? 1 : 0) +
     (copyNotify ? 2 : 0) +
     (whenDone !== 'keep' ? 2 : 0) +
+    triggerEnvCount(triggers) +
     (keyDestroy && selfKey ? 1 : 0);
   const serverChars = 200 + 2 * window.location.origin.length + window.location.pathname.length + (remote ? 600 : 0) + (copyNotify ? 300 : 0);
   const envParsed = useMemo(() => parseEnv(envText, p, { count: serverCount, chars: serverChars }), [envText, p, serverCount, serverChars]);
@@ -708,6 +712,8 @@ function CreateForm({
         self_destroy_key: profile ? keyDestroy && selfKey : undefined,
         profile_id: profile?.id,
         when_done: whenDone,
+        // with a profile, the zeros go too: they must win over the profile's triggers
+        ...(profile || triggerEnvCount(triggers) > 0 ? triggerFields(kind === 'quickpod' && !selfKey ? { ...triggers, limitH: 0, idleMin: 0 } : triggers) : {}),
         ...(profile ? {} : { self_destroy_key: keyDestroy && selfKey ? true : undefined }),
         env: Object.keys(envParsed.env).length ? envParsed.env : undefined,
       });
@@ -1137,6 +1143,15 @@ function CreateForm({
                   ))}
                 </div>
                 <small>{whenHint || 'What the server does after its last run finishes.'}</small>
+              </div>
+              <div className="field field-wide">
+                <span>Also end it</span>
+                <Triggers
+                  value={triggers}
+                  onChange={setTriggers}
+                  actionsOff={kind === 'quickpod' && !selfKey}
+                  why="QuickPod can stop the pod only with your key: tick the box below to use a time limit or idle."
+                />
               </div>
               {keyDestroy && (
                 <div className="field field-wide">

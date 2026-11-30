@@ -5661,3 +5661,43 @@ a.runs-row:hover {
   flex-direction: column;
   gap: 6px;
 }
+
+/* ---- when done triggers (components/Triggers.tsx) ---- */
+
+.triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trigger > small {
+  color: var(--text-3);
+}
+
+.trigger-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+  padding-left: 26px;
+}
+
+.trigger-row .check {
+  margin-left: 6px;
+}
+
+.trigger-num {
+  width: 84px;
+}
+
+.trigger-action {
+  min-width: 110px;
+}

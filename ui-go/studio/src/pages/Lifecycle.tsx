@@ -2,6 +2,7 @@ import { BellRing, CircleCheck, CircleX, Clock, Plus, Send, Trash2 } from 'lucid
 import { useEffect, useState, type ReactNode } from 'react';
 import { Confirm } from '../components/Dialog';
 import { Callout, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
+import { triggerFields, triggersFrom, Triggers, type TriggerValue } from '../components/Triggers';
 import { ApiError, call, del, get, post, type Server } from '../lib/api';
 import { useServer } from '../lib/context';
 import {
@@ -85,6 +86,7 @@ function LifecyclePage({ server }: { server: Server }) {
           <ErrorNote error={actError} />
           {!!life.results?.length && <Results life={life} />}
           <Settings life={life} patch={patch} />
+          <MoreTriggers life={life} patch={patch} />
         </>
       )}
       <Notifications server={server} />
@@ -120,7 +122,7 @@ function Countdown({ life, busy, onKeep, onExtend, onNow }: { life: Life; busy: 
         </span>
         <div className="countdown-text">
           <p className="countdown-label">
-            {modeVerb(life.mode)} this server in
+            {modeVerb(life.action || life.mode)} this server in
             {life.dry_run && <span className="badge tone-quiet">Dry run</span>}
           </p>
           <p className="countdown-time num">{clock(left)}</p>
@@ -279,6 +281,59 @@ function Settings({ life, patch }: { life: Life; patch: (p: Partial<Life>) => Pr
         <p className="quiet-note">
           Acts {providerHow[life.provider]}. Settings from the server's environment (AITK_WHEN_DONE) apply again at its next start.
         </p>
+        <ErrorNote error={error} />
+      </div>
+    </Section>
+  );
+}
+
+/** The time limit, idle and stalled-run triggers, saved together. */
+function MoreTriggers({ life, patch }: { life: Life; patch: (p: Partial<Life>) => Promise<Life> }) {
+  const stored = triggersFrom(life);
+  const [draft, setDraft] = useState<TriggerValue>(stored);
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  const key = JSON.stringify(stored);
+  useEffect(() => setDraft(stored), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(draft) !== key;
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await patch(triggerFields(draft));
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const at = life.limit_at ? new Date(life.limit_at) : null;
+  const idle = life.idle_since ? new Date(life.idle_since) : null;
+  return (
+    <Section title="Also end it" description="These act even when no run has finished: a hard stop for cost, a server left idle, a run that hangs.">
+      <div className="card life-settings">
+        <Triggers value={draft} onChange={setDraft} />
+        {(at || idle) && (
+          <p className="quiet-note">
+            {at && (
+              <>
+                Time limit: {life.limit_action === 'destroy' ? 'deletes' : 'stops'} at {at.toLocaleString()}.{' '}
+              </>
+            )}
+            {idle && <>Idle since {idle.toLocaleTimeString()}.</>}
+          </p>
+        )}
+        <p className="quiet-note">A new time limit counts from when you save it.</p>
+        <div className="row">
+          <button className="btn btn-primary" disabled={!dirty || saving} onClick={save}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+          {dirty && (
+            <button className="btn btn-ghost" onClick={() => setDraft(stored)}>
+              Undo
+            </button>
+          )}
+        </div>
         <ErrorNote error={error} />
       </div>
     </Section>
