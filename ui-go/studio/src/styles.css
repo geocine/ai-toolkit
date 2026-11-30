@@ -5655,3 +5655,9 @@ a.runs-row:hover {
   width: 14px;
   height: 14px;
 }
+
+.monitor-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

@@ -30,6 +30,26 @@ const labels: Record<MachineStatus, string> = {
 };
 export const stateLabel = (s: MachineStatus) => labels[s] ?? s;
 
+/** What a machine in a changing state is waiting for, for the card's progress line. */
+export function pendingNote(m: Machine, provider: string): string {
+  switch (m.status) {
+    case 'creating':
+      return `Renting at ${provider}…`;
+    case 'starting':
+      return `Starting at ${provider}…`;
+    case 'running':
+      return 'Starting the server: pulling the image the first time can take a few minutes…';
+    case 'stopping':
+      return `Stopping at ${provider}…`;
+    case 'terminating':
+      return m.provider === 'quickpod'
+        ? 'Deleting at QuickPod… its host acts on it within a minute, then this card goes away.'
+        : `Deleting at ${provider}… this card goes away once ${provider} no longer lists it.`;
+    default:
+      return '';
+  }
+}
+
 /** The job state whose StatePill colour fits a machine status. */
 export function pillState(s: MachineStatus): string {
   switch (s) {

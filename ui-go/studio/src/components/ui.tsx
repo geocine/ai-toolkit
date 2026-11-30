@@ -26,9 +26,9 @@ export function tone(state: string): string {
 
 const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-export function StatePill({ state, label }: { state: JobState | string; label?: string }) {
+export function StatePill({ state, label, busy }: { state: JobState | string; label?: string; busy?: boolean }) {
   return (
-    <span className={`badge tone-${tone(state)}${state === 'running' ? ' is-running' : ''}`}>
+    <span className={`badge tone-${tone(state)}${state === 'running' || busy ? ' is-running' : ''}`}>
       <span className="dot" aria-hidden />
       {label ?? sentence(state)}
     </span>

@@ -13,7 +13,7 @@ import { LogsDialog } from '../components/MachineRow';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
-import { autoLink, canAutoLink, clearLinked, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
+import { autoLink, canAutoLink, clearLinked, isTransitional, pendingNote, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
 import { providers, start, stop, terminate } from '../lib/provision';
 import type { Machine } from '../lib/provisionTypes';
 import { go } from '../lib/route';
@@ -203,7 +203,7 @@ function MonitorCard({
           {server && server.id === active?.id && <span className="badge tone-accent">In use</span>}
         </p>
         {m ? (
-          <StatePill state={pillState(m.status)} label={stateLabel(m.status)} />
+          <StatePill state={pillState(m.status)} label={stateLabel(m.status)} busy={isTransitional(m)} />
         ) : live ? (
           <span className={reachable ? 'conn conn-up' : 'conn conn-down'}>
             <span className="dot" aria-hidden />
@@ -224,6 +224,12 @@ function MonitorCard({
         </p>
       )}
 
+      {m && isTransitional(m) && (
+        <div className="monitor-pending">
+          <Progress value={0} max={null} indeterminate />
+          <p className="quiet-note">{pendingNote(m, provider ?? m.provider)}</p>
+        </div>
+      )}
       {m && m.status !== 'ready' && m.detail && <p className="quiet-note">{m.detail}</p>}
       {m && m.status === 'ready' && !server && m.problem !== 'open_server' && (
         <p className="quiet-note">
@@ -312,7 +318,7 @@ function MonitorCard({
         )}
         {m && t && can('terminate') && (
           <button className="btn btn-sm btn-ghost btn-danger" disabled={busy} onClick={() => setAsk(true)}>
-            Terminate
+            {m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
           </button>
         )}
       </div>
