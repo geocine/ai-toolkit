@@ -718,6 +718,7 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
 
   return (
     <WizardStep title="Images">
+      <FromStudio server={server} onUse={onDone} />
       <div className="form-grid">
         <label className="field">
           <span>Dataset name</span>
@@ -880,6 +881,91 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
  * convert or a turn upright kept are listed apart: they are backups, which
  * Restore all leaves, and putting one back replaces the photo made from it.
  */
+/**
+ * Training on a GPU server the studio created: the datasets kept on the
+ * studio's own server (pages/Datasets.tsx) can be copied here and used, so
+ * photos cropped and captioned there need no upload again.
+ */
+function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) => void }) {
+  const { servers } = useStudio();
+  const home = server.machine ? servers.find(s => s.id === server.machine!.control) ?? null : null;
+  const list = useLoad(home, s => get<Items<Dataset>>(s, '/v1/datasets').then(r => r.items.filter(d => d.images > 0)), []);
+  const [sending, setSending] = useState<{ name: string; done: number; total: number } | null>(null);
+  const [clash, setClash] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  if (!home || !server.machine || !list.data?.length) return null;
+  const machineId = server.machine.id;
+
+  const send = async (name: string, replace: boolean) => {
+    setError(null);
+    setClash(null);
+    setSending({ name, done: 0, total: 0 });
+    try {
+      await post(home, `/v1/datasets/${encodeURIComponent(name)}/send`, { machine_id: machineId, replace });
+      for (;;) {
+        await new Promise(r => setTimeout(r, 1500));
+        const d = await get<DatasetDetail & { remote_task?: { kind: string; state: string; done: number; total: number; error: string } | null }>(
+          home,
+          `/v1/datasets/${encodeURIComponent(name)}?limit=1`,
+        );
+        const t = d.remote_task;
+        if (!t || t.kind !== 'send') continue;
+        if (t.state === 'copying') {
+          setSending({ name, done: t.done, total: t.total });
+          continue;
+        }
+        if (t.state === 'failed') {
+          if (t.error.includes('already has a dataset')) setClash(name);
+          else setError(new Error(t.error));
+          return;
+        }
+        onUse(name);
+        return;
+      }
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSending(null);
+    }
+  };
+
+  return (
+    <div className="card from-studio">
+      <p className="from-studio-head">
+        <strong>Your datasets on {home.name}</strong>
+        <span className="muted"> · copied here with their captions, the original stays there</span>
+      </p>
+      <ul className="from-studio-list">
+        {list.data.map(d => (
+          <li key={d.name}>
+            <span className="ellipsis">{d.name}</span>
+            <span className="muted num">
+              {d.images} photos · {d.captions} captioned
+            </span>
+            <button className="btn btn-sm" disabled={!!sending} onClick={() => send(d.name, false)}>
+              {sending?.name === d.name ? (sending.total ? `Copying ${sending.done} / ${sending.total}` : 'Copying…') : 'Use it'}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {clash && (
+        <Callout kind="warn">
+          <p>This GPU server already has a dataset named {clash}.</p>
+          <div className="row">
+            <button className="btn btn-sm" onClick={() => onUse(clash)}>
+              Use the copy here
+            </button>
+            <button className="btn btn-sm btn-primary" onClick={() => send(clash, true)}>
+              Replace it with the one on {home.name}
+            </button>
+          </div>
+        </Callout>
+      )}
+      <ErrorNote error={error} />
+    </div>
+  );
+}
+
 function StoredPhotos({ name, k }: { name: string; k: Knobs }) {
   const server = useServer()!;
   const resKey = k.resolution.join(',');

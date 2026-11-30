@@ -15,7 +15,8 @@ export function StudioApiNote({ title }: { title?: string }) {
           </button>
         }
       >
-        This is the studio API. It creates GPU servers but doesn't train.
+        This is the studio API. It creates GPU servers but doesn't train. To start a run, pick a GPU server under Train on: datasets you prepared under Datasets can be
+        copied there in the Images step.
       </Empty>
     </>
   );

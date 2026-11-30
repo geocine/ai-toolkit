@@ -5899,3 +5899,25 @@ a.runs-row:hover {
   width: 100%;
   resize: vertical;
 }
+
+.from-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.from-studio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.from-studio-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
