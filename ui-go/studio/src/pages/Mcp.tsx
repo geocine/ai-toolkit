@@ -16,6 +16,10 @@ interface McpInfo {
   open: boolean;
   token_set: boolean;
   keys: number;
+  /** AITK_ALLOWED_IPS (empty: any address) */
+  allowed_ips?: string[];
+  /** this browser's address as the server sees it */
+  your_ip?: string;
 }
 interface ApiKey {
   id: string;
@@ -129,6 +133,28 @@ function McpFor({ server }: { server: Server }) {
                 <span className="mono">{i.url}</span> <CopySecret value={i.url} />
               </p>
               <p className="quiet-note">Streamable HTTP. Two tools: aitk_api (the client's TypeScript declaration) and aitk_run (runs code against it).</p>
+              {(i.allowed_ips ?? []).length > 0 ? (
+                <p className="quiet-note">
+                  Only answers <span className="mono">{i.allowed_ips!.join(', ')}</span> (AITK_ALLOWED_IPS), for the whole studio, MCP included.
+                  {i.your_ip && (
+                    <>
+                      {' '}
+                      This browser comes from <span className="mono">{i.your_ip}</span>.
+                    </>
+                  )}
+                </p>
+              ) : (
+                <p className="quiet-note">
+                  Any address can connect with a token.
+                  {i.your_ip && (
+                    <>
+                      {' '}
+                      This browser comes from <span className="mono">{i.your_ip}</span>.
+                    </>
+                  )}{' '}
+                  To accept only yours, set AITK_ALLOWED_IPS on the server (addresses or ranges, comma separated) and redeploy.
+                </p>
+              )}
             </div>
           </Section>
 

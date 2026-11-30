@@ -251,7 +251,7 @@ func resolveStudioDir(root string) string {
 // studio API is gated too.
 func newHandler(mux http.Handler) (inner, handler http.Handler) {
 	inner = studioapi.Gate(media.Intercept(mux))
-	return inner, httpx.CORS(httpx.Auth(inner))
+	return inner, httpx.AllowIPs(httpx.CORS(httpx.Auth(inner)))
 }
 
 // openStudioAPI opens the studio API's databases in its data dir: it moves

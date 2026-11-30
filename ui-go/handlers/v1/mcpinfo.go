@@ -21,6 +21,10 @@ func mcpInfo(w http.ResponseWriter, r *http.Request) {
 		v1api.Internal(w, r, err)
 		return
 	}
+	ip := ""
+	if v := httpx.ClientIP(r); v != nil {
+		ip = v.String()
+	}
 	v1api.OK(w, map[string]any{
 		"url":       origin + "/mcp",
 		"transport": "streamable-http",
@@ -28,6 +32,9 @@ func mcpInfo(w http.ResponseWriter, r *http.Request) {
 		"open":      httpx.IsOpen(),
 		"token_set": os.Getenv("AI_TOOLKIT_AUTH") != "",
 		"keys":      len(keys),
+		// AITK_ALLOWED_IPS, and the address this request came from
+		"allowed_ips": httpx.AllowedIPs(),
+		"your_ip":     ip,
 	})
 }
 
