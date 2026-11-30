@@ -648,3 +648,42 @@ func TestFixRestoreOriginalNewStem(t *testing.T) {
 		t.Fatal("x_2.bmp should replace x_2.png and keep its caption")
 	}
 }
+
+func TestFixCrop(t *testing.T) {
+	s := setupService(t)
+	// stored sideways (orientation 6): the upright photo is 600x800
+	rot := testutil.WithExif(testutil.JPEG(testutil.Scene(91, 800, 600), 92), 6, "2026:05:01 14:03:22", "Apple", "iPhone 15")
+	s.write(t, map[string][]byte{"r.jpg": rot, "r.txt": []byte("cap"), "w.png": testutil.PNG(testutil.Scene(7, 400, 200))})
+	s.settled(t, Options{})
+	crops := []Crop{{File: "r.jpg", X: 0, Y: 0.25, W: 1, H: 0.75, Width: 512, Height: 512}, {File: "w.png", X: 0.5, Y: 0, W: 0.5, H: 1}}
+	// a preview writes nothing and says the size
+	fx := s.fix(t, false, FixOp{Op: "crop", Crops: crops})
+	if got := changesOf(fx); got != "crop r.jpg>, crop w.png>" {
+		t.Fatalf("preview: %s", got)
+	}
+	if !bytes.Equal(s.read(t, "r.jpg"), rot) {
+		t.Fatal("the preview wrote")
+	}
+	fx = s.fix(t, true, FixOp{Op: "crop", Crops: crops})
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(s.read(t, "r.jpg")))
+	if err != nil || cfg.Width != 512 || cfg.Height != 512 {
+		t.Fatalf("cropped %dx%d, %v", cfg.Width, cfg.Height, err)
+	}
+	pcfg, err := png.DecodeConfig(bytes.NewReader(s.read(t, "w.png")))
+	if err != nil || pcfg.Width != 200 || pcfg.Height != 200 {
+		t.Fatalf("w.png %dx%d, %v", pcfg.Width, pcfg.Height, err)
+	}
+	if !bytes.Equal(s.read(t, ".set_aside/r.jpg"), rot) || string(s.read(t, "r.txt")) != "cap" {
+		t.Fatal("crop: the original should be in .set_aside/ and the caption in place")
+	}
+	// restore puts the original back
+	s.fix(t, true, FixOp{Op: "restore", Files: []string{"r.jpg"}})
+	if !bytes.Equal(s.read(t, "r.jpg"), rot) {
+		t.Fatal("restore did not bring the original back")
+	}
+	for _, bad := range []Crop{{File: "r.jpg", X: 0.5, W: 0.6, H: 1}, {File: "nope.jpg", W: 1, H: 1}, {File: "r.jpg", W: 1, H: 1, Width: 99999}} {
+		if _, err := ApplyFix(s.ctx, s.dir, FixRequest{Ops: []FixOp{{Op: "crop", Crops: []Crop{bad}}}}); err == nil {
+			t.Errorf("%+v: want an error", bad)
+		}
+	}
+}

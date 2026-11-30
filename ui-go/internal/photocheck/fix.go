@@ -191,6 +191,8 @@ func (f *fixer) run(op FixOp) error {
 		return f.faceCrops(op.Max)
 	case "remove_face_crops":
 		return f.removeFaceCrops()
+	case "crop":
+		return f.crop(op.Crops)
 	}
 	return badRequest("unknown op %q; valid ops: %s", op.Op, strings.Join(FixOps, ", "))
 }

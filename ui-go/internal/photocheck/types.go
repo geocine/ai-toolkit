@@ -333,11 +333,25 @@ type FixOp struct {
 	All   bool     `json:"all,omitempty"`
 	N     int      `json:"n,omitempty"`
 	Max   int      `json:"max,omitempty"`
+	Crops []Crop   `json:"crops,omitempty"`
+}
+
+// Crop is one photo's crop window for the crop op: a rectangle in fractions
+// (0..1) of the upright photo, and the size to scale it to (0 keeps the
+// cropped size; one side 0 keeps the aspect).
+type Crop struct {
+	File   string  `json:"file"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	W      float64 `json:"w"`
+	H      float64 `json:"h"`
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
 }
 
 // FixOps are the valid op names, in the order the 400 lists them.
 var FixOps = []string{"set_aside", "restore", "set_aside_flagged", "keep_best", "bake_orientation",
-	"convert", "rename_same_stem", "face_crops", "remove_face_crops"}
+	"convert", "rename_same_stem", "face_crops", "remove_face_crops", "crop"}
 
 // DefaultSetAsideFlags is set_aside_flagged without flags.
 var DefaultSetAsideFlags = []Flag{FlagDuplicate, FlagTiny, FlagUnreadable}

@@ -40,7 +40,8 @@ export type PhotoFixOp =
   | { op: 'convert'; files?: string[] }
   | { op: 'rename_same_stem' }
   | { op: 'face_crops'; max?: number }
-  | { op: 'remove_face_crops' };
+  | { op: 'remove_face_crops' }
+  | { op: 'crop'; crops: { file: string; x: number; y: number; w: number; h: number; width?: number; height?: number }[] };
 export type PhotoFinding = { id: string; level: PhotoLevel; message: string; fix?: string; files?: string[]; op?: PhotoFixOp };
 export type PhotoGroup = { id: string; kind: 'duplicate' | 'similar' | 'burst'; files: string[]; keep: string; distance: number; confirmed?: boolean };
 export type PhotoCoverage = { basis: ('pixels' | 'exif' | 'captions' | 'faces')[]; shot?: Record<string, number>; yaw?: Record<string, number>;
