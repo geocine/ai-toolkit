@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Rocket, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Rocket, SlidersHorizontal, Sparkles, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import YAML from 'yaml';
 import { CompareDialog } from '../components/CompareDialog';
@@ -44,7 +44,12 @@ import {
   type SystemInfo,
 } from '../lib/api';
 import { useServer, useStudio } from '../lib/context';
-import { buildConfig, knobsFor, validate, withSubject, type Knobs, type Preset, type Subject } from '../lib/presets';
+import { applyKnobs, finalConfig, knobsFor, readKnobs, runConfig, validate, withSubject, type Knobs, type Preset, type Subject } from '../lib/presets';
+import { JobEditor } from '../components/editor/JobEditor';
+import { optimizerOptions } from '../components/editor/sections';
+import { archOf, changedPaths, disabledFor, P as PROC } from '../components/editor/state';
+import { serverArchs } from '../lib/archs';
+import type { JobConfig } from '../lib/api';
 import { go } from '../lib/route';
 import { save, useStored } from '../lib/store';
 import { bytes } from '../lib/format';
@@ -79,9 +84,21 @@ const datasetSafe = (s: string) => s.trim().replace(/[^A-Za-z0-9._-]+/g, '_').re
 interface Draft {
   step: number;
   presetId: string;
-  k: Knobs;
+  /** the run's whole job config: the knobs read and write it, the full editor edits it */
+  config?: JobConfig;
+  subject?: Subject;
+  /** drafts from before the full editor: knobs only, turned into a config on load */
+  k?: Knobs;
   dataset: string;
 }
+
+/** The knobs a run's config holds (prompts kept even while one is empty, so a row being typed in stays). */
+function knobsOf(config: JobConfig, subject: Subject): Knobs {
+  const samples: { prompt?: string }[] = config.config.process[0]?.sample?.samples ?? [];
+  return { ...readKnobs(config), subject, prompts: samples.map(s => s.prompt ?? '') };
+}
+
+const freshDraft = (p: Preset): Draft => ({ step: 0, presetId: p.id, config: runConfig(p, knobsFor(p)), subject: p.defaults.subject, dataset: '' });
 
 const DRAFT_KEY = 'aitk.studio.draft';
 
@@ -89,17 +106,25 @@ export function NewRun() {
   const server = useServer();
   const { presets } = useStudio();
   // the draft survives reloads (a long caption pass should not be lost)
-  const [draft, setDraft] = useStored<Draft>(DRAFT_KEY, { step: 0, presetId: presets[0].id, k: knobsFor(presets[0]), dataset: '' });
+  const [draft, setDraft] = useStored<Draft>(DRAFT_KEY, freshDraft(presets[0]));
   const preset = presets.find(p => p.id === draft.presetId) ?? presets[0];
-  const { step, k, dataset } = draft;
+  const { step, dataset } = draft;
+  // a draft from before the full editor carries knobs only
+  const configOf = (d: Draft) => d.config ?? runConfig(preset, d.k ?? knobsFor(preset));
+  const config = configOf(draft);
+  const subject: Subject = draft.subject ?? draft.k?.subject ?? preset.defaults.subject;
+  const k = knobsOf(config, subject);
   const setStep = (s: number) => setDraft(d => ({ ...d, step: s }));
-  const setK = (fn: (prev: Knobs) => Knobs) => setDraft(d => ({ ...d, k: fn(d.k) }));
-  const setPreset = (p: Preset) => setDraft(d => ({ ...d, presetId: p.id }));
   const setDataset = (name: string) => setDraft(d => ({ ...d, dataset: name }));
+  const setConfig = (c: JobConfig) => setDraft(d => ({ ...d, config: c, k: undefined }));
 
   if (!server) return <NeedServer title="New run" />;
 
-  const set = (patch: Partial<Knobs>) => setK(prev => ({ ...prev, ...patch }));
+  const set = (patch: Partial<Knobs>) =>
+    setDraft(d => {
+      const { subject: s, ...rest } = patch;
+      return { ...d, config: applyKnobs(configOf(d), rest), subject: s ?? d.subject ?? subject, k: undefined };
+    });
 
   return (
     <div className="wizard">
@@ -120,13 +145,10 @@ export function NewRun() {
           presets={presets}
           preset={preset}
           k={k}
-          onPreset={p => {
-            setPreset(p);
-            setK(prev => ({ ...knobsFor(p, prev.name, prev.trigger) }));
-          }}
-          onReset={() => setDraft({ step: 0, presetId: presets[0].id, k: knobsFor(presets[0]), dataset: '' })}
+          onPreset={p => setDraft(d => ({ ...d, presetId: p.id, config: runConfig(p, knobsFor(p, k.name, k.trigger)), subject: p.defaults.subject, k: undefined }))}
+          onReset={() => setDraft(freshDraft(presets[0]))}
           set={set}
-          onSubject={s => setK(prev => withSubject(preset, prev, s))}
+          onSubject={s => set({ subject: s, prompts: withSubject(preset, k, s).prompts })}
           next={() => setStep(1)}
         />
       )}
@@ -142,8 +164,8 @@ export function NewRun() {
         />
       )}
       {step === 2 && dataset && <StepCaptions preset={preset} k={k} dataset={dataset} next={() => setStep(3)} back={() => setStep(1)} />}
-      {step === 3 && <StepSettings preset={preset} k={k} set={set} next={() => setStep(4)} back={() => setStep(2)} />}
-      {step === 4 && dataset && <StepLaunch preset={preset} k={k} dataset={dataset} back={() => setStep(3)} />}
+      {step === 3 && <StepSettings preset={preset} k={k} set={set} config={config} setConfig={setConfig} dataset={dataset} next={() => setStep(4)} back={() => setStep(2)} />}
+      {step === 4 && dataset && <StepLaunch k={k} config={config} dataset={dataset} back={() => setStep(3)} />}
     </div>
   );
 }
@@ -1808,16 +1830,46 @@ function Num({ label, value, onChange, hint, step = 1 }: { label: string; value:
   );
 }
 
-function StepSettings({ preset, k, set, next, back }: { preset: Preset; k: Knobs; set: (p: Partial<Knobs>) => void; next: () => void; back: () => void }) {
+function StepSettings({
+  preset,
+  k,
+  set,
+  config,
+  setConfig,
+  dataset,
+  next,
+  back,
+}: {
+  preset: Preset;
+  k: Knobs;
+  set: (p: Partial<Knobs>) => void;
+  config: JobConfig;
+  setConfig: (c: JobConfig) => void;
+  dataset: string;
+  next: () => void;
+  back: () => void;
+}) {
+  const [full, setFull] = useState(false);
+  // "changed" in the full editor is against the preset as this run started it
+  const baseline = useMemo(() => runConfig(preset, knobsFor(preset, k.name, k.trigger)), [preset, k.name, k.trigger]);
+  const changes = changedPaths(baseline, config).filter(p => p !== 'datasets[0].folder_path' && p !== 'training_folder').length;
+  if (full) return <AllSettings preset={preset} config={config} baseline={baseline} setConfig={setConfig} dataset={dataset} done={() => setFull(false)} />;
   const saves = Math.floor(k.steps / Math.max(1, k.saveEvery));
   // a preset's own resolution is offered even when it is not a standard choice
   const own = preset.defaults.resolution;
   const choices = resolutionChoices.some(r => r.value.join() === own.join())
     ? resolutionChoices
     : [{ label: own.join(' + '), value: own }, ...resolutionChoices];
-  const lokr = String(preset.base.config.process[0]?.network?.type ?? '').toLowerCase() === 'lokr';
+  const lokr = String(config.config.process[0]?.network?.type ?? '').toLowerCase() === 'lokr';
   return (
-    <WizardStep title="Settings" description={`Starting from ${preset.name}. Only the knobs you usually change per run are here.`}>
+    <WizardStep title="Settings" description={`Starting from ${preset.name}. The knobs you usually change per run are here; every other ai-toolkit setting is in All settings.`}>
+      <div className="all-settings-bar">
+        <button type="button" className="btn" onClick={() => setFull(true)}>
+          <SlidersHorizontal />
+          All settings
+        </button>
+        <span className="muted">{changes ? `${changes} changed from ${preset.name}` : `Same as ${preset.name}`}</span>
+      </div>
       <div className="form-section">
         <h3>Training</h3>
         <div className="form-grid">
@@ -1826,8 +1878,11 @@ function StepSettings({ preset, k, set, next, back }: { preset: Preset; k: Knobs
           <label className="field">
             <span>Optimizer</span>
             <Select value={k.optimizer} onChange={e => set({ optimizer: e.target.value })}>
-              {Array.from(new Set(['automagic2', 'automagic3', 'adamw8bit', 'adafactor', k.optimizer])).map(o => (
-                <option key={o}>{o}</option>
+              {!optimizerOptions.some(o => o.value === k.optimizer) && <option value={k.optimizer}>{k.optimizer}</option>}
+              {optimizerOptions.map(o => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
               ))}
             </Select>
           </label>
@@ -1907,7 +1962,7 @@ function StepSettings({ preset, k, set, next, back }: { preset: Preset; k: Knobs
 
 // ---- 5. launch ----
 
-function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; dataset: string; back: () => void }) {
+function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: JobConfig; dataset: string; back: () => void }) {
   const server = useServer()!;
   const info = useLoad(
     server,
@@ -1931,9 +1986,9 @@ function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; da
   const [showConfig, setShowConfig] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const problems = validate(k);
+  const problems = validate(k, disabledFor(archOf(runCfg), runCfg).includes('trigger_word'));
 
-  const config = info.data ? buildConfig(preset, k, { datasetPath: info.data.ds.path, trainingFolder: info.data.settings.training_folder }) : null;
+  const config = info.data ? finalConfig(runCfg, { datasetPath: info.data.ds.path, trainingFolder: info.data.settings.training_folder }) : null;
   // the server's own look at this config before a GPU is paid for
   const configKey = config ? JSON.stringify(config) : '';
   const intended: Record<string, unknown> = { auto_resume: autoResume };
@@ -1977,6 +2032,12 @@ function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; da
       {info.data && (
         <>
           <dl className="summary">
+            <div>
+              <dt>Model</dt>
+              <dd>
+                {archOf(runCfg)?.label ?? runCfg.config.process[0]?.model?.arch} <span className="muted">·</span> {runCfg.config.process[0]?.network?.type ?? 'lora'}
+              </dd>
+            </div>
             <div>
               <dt>Run</dt>
               <dd>
@@ -2101,5 +2162,59 @@ function StepLaunch({ preset, k, dataset, back }: { preset: Preset; k: Knobs; da
         </button>
       </div>
     </WizardStep>
+  );
+}
+
+/**
+ * Every ai-toolkit setting for this run (the full job editor), on the run's
+ * own config: the knobs read the same config, so nothing is applied twice.
+ * Dataset 1 comes from the Images step and is filled in at launch.
+ */
+function AllSettings({
+  preset,
+  config,
+  baseline,
+  setConfig,
+  dataset,
+  done,
+}: {
+  preset: Preset;
+  config: JobConfig;
+  baseline: JobConfig;
+  setConfig: (c: JobConfig) => void;
+  dataset: string;
+  done: () => void;
+}) {
+  const server = useServer()!;
+  const datasets = useLoad(server, s => get<Items<Dataset>>(s, '/v1/datasets').then(r => r.items.map(d => ({ value: d.path, label: d.name }))), []);
+  const extra = useLoad(server, s => serverArchs(s).catch(() => []), []);
+  const first = PROC + 'datasets[0].folder_path';
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+  return (
+    <section className="wizard-full">
+      <header className="wizard-head">
+        <h2>All settings</h2>
+        <p className="section-desc">This run&apos;s full ai-toolkit job config, starting from {preset.name}. A dot marks what differs from the preset.</p>
+      </header>
+      <JobEditor
+        initial={config}
+        onChange={setConfig}
+        baseline={baseline}
+        baselineLabel={preset.name}
+        server={server}
+        datasets={datasets.data ?? []}
+        serverArchs={extra.data ?? []}
+        locked={p => (p === first ? 'From the Images step: ' + dataset + ', filled in at launch.' : null)}
+        firstDatasetLocked={dataset + ', from the Images step'}
+        footer={
+          <button className="btn btn-primary" onClick={done}>
+            <Check />
+            Done
+          </button>
+        }
+      />
+    </section>
   );
 }

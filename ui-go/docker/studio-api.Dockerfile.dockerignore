@@ -1,7 +1,21 @@
 # Used by BuildKit for ui-go/docker/studio-api.Dockerfile only. Only ui-go/ is
-# copied, without dependencies, builds or databases.
+# copied, without dependencies, builds or databases, plus the upstream UI
+# sources the studio compiles in: ui/src and each extension package's ui.tsx
+# (ui-go/studio/upstream/entry.ts).
 *
 !ui-go
+!ui/src
+!extensions_built_in/*/ui.tsx
+!extensions_built_in/*/ui.ts
+!extensions_built_in/*/ui.jsx
+!extensions_built_in/*/ui.js
+!ui/public/imgs
+!extensions/*/ui.tsx
+!extensions/*/ui.ts
+!extensions/*/ui.jsx
+!extensions/*/ui.js
+# always there (tracked), so COPY extensions has something when the user has no packages
+!extensions/example/__init__.py
 ui-go/**/node_modules
 ui-go/**/dist
 ui-go/**/*.db*

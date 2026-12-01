@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -398,6 +399,85 @@ func Render(_ context.Context, req RenderRequest, opt Options) (RenderResult, er
 			fmt.Sprintf("upstream did not apply arch %q (the default config's arch %q is not in the arch list)", req.Arch, res.ArchApplied))
 	}
 	// keys the overrides put where the trainer does not read them
+	for _, p := range Check(res.Config).Problems {
+		warnings = append(warnings, p.Text())
+	}
+	return RenderResult{Config: res.Config, Warnings: warnings}, nil
+}
+
+// SwitchRequest is POST /v1/templates/switch: an existing config moved to
+// another arch and/or job type the way upstream's new-job form does it.
+type SwitchRequest struct {
+	Config  any    `json:"config"`
+	Arch    string `json:"arch"`
+	JobType string `json:"job_type"`
+}
+
+// Switch applies upstream's arch select (handleModelArchChange: the arch's
+// defaults, sections and dataset controls) and job type select (slider
+// config in or out) to an existing config, keeping every other setting.
+func Switch(_ context.Context, req SwitchRequest) (RenderResult, error) {
+	e, err := load()
+	if err != nil {
+		return RenderResult{}, err
+	}
+	top, _ := req.Config.(map[string]any)
+	conf, _ := top["config"].(map[string]any)
+	procs, _ := conf["process"].([]any)
+	if len(procs) == 0 {
+		return RenderResult{}, v1api.Errorf(v1api.CodeInvalidRequest, "config: expected {job, config: {name, process: [...]}}")
+	}
+	if p, _ := procs[0].(map[string]any); p == nil || p["model"] == nil {
+		return RenderResult{}, v1api.Errorf(v1api.CodeInvalidRequest, "config.process[0].model is missing")
+	}
+	if req.Arch == "" && req.JobType == "" {
+		return RenderResult{}, v1api.Errorf(v1api.CodeInvalidRequest, "give arch, job_type or both")
+	}
+	warnings := []string{}
+	if req.Arch != "" {
+		var arch *Arch
+		for i := range e.catalog.Archs {
+			if e.catalog.Archs[i].Name == req.Arch {
+				arch = &e.catalog.Archs[i]
+			}
+		}
+		if arch == nil {
+			return RenderResult{}, v1api.Errorf(v1api.CodeInvalidRequest, fmt.Sprintf("unknown arch %q (templates.list)", req.Arch))
+		}
+		if !arch.PythonAccepted {
+			warnings = append(warnings, pythonWarning(arch, e.python))
+		}
+	}
+	payload, _ := json.Marshal(req)
+	e.mu.Lock()
+	if req.JobType != "" {
+		types, _ := goja.AssertFunction(e.vm.Get("__aitkJobTypes"))
+		out, err := types(goja.Undefined())
+		var known []string
+		if err == nil {
+			_ = json.Unmarshal([]byte(out.String()), &known)
+		}
+		if !slices.Contains(known, req.JobType) {
+			e.mu.Unlock()
+			return RenderResult{}, v1api.Errorf(v1api.CodeInvalidRequest, fmt.Sprintf("unknown job_type %q; one of: %s", req.JobType, strings.Join(known, ", ")))
+		}
+	}
+	fn, _ := goja.AssertFunction(e.vm.Get("__aitkSwitch"))
+	out, err := fn(goja.Undefined(), e.vm.ToValue(string(payload)))
+	e.mu.Unlock()
+	if err != nil {
+		return RenderResult{}, v1api.Errorf(v1api.CodeInvalidConfig, "switch failed: "+err.Error())
+	}
+	var res struct {
+		Config      any    `json:"config"`
+		ArchApplied string `json:"arch_applied"`
+	}
+	if err := json.Unmarshal([]byte(out.String()), &res); err != nil {
+		return RenderResult{}, err
+	}
+	if req.Arch != "" && res.ArchApplied != req.Arch {
+		return RenderResult{}, v1api.Errorf(v1api.CodeInvalidConfig, fmt.Sprintf("upstream did not apply arch %q", req.Arch))
+	}
 	for _, p := range Check(res.Config).Problems {
 		warnings = append(warnings, p.Text())
 	}

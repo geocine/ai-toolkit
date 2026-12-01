@@ -148,6 +148,41 @@
     return JSON.stringify({ config: cfg, arch_applied: applied });
   };
 
+  // An existing config switched to another arch and/or job type, keeping
+  // everything else: SimpleJob.tsx's arch select (handleModelArchChange) and
+  // page.tsx's job type select (jobTypeOptions onDeactivate / onActivate).
+  // The studio's job editor runs the same functions in the browser.
+  globalThis.__aitkSwitch = function (reqJSON) {
+    var req = JSON.parse(reqJSON);
+    var archs = globalThis.__aitkArchs || [];
+    var cfg = U.objectCopy(req.config);
+    var set = function (value, path) {
+      cfg = U.setNestedValue(cfg, value, path);
+    };
+    if (req.arch) {
+      var current = cfg.config.process[0].model && cfg.config.process[0].model.arch;
+      // upstream does nothing from an arch it does not know: start from its default arch
+      if (!archs.some(function (a) { return a.name === current; })) {
+        current = U.defaultJobConfig.config.process[0].model.arch;
+        set(current, 'config.process[0].model.arch');
+      }
+      if (current !== req.arch) U.handleModelArchChange(archs, current, req.arch, cfg, set);
+    }
+    if (req.job_type && req.job_type !== cfg.config.process[0].type) {
+      var types = U.options.jobTypeOptions;
+      var from = types.find(function (o) { return o.value === cfg.config.process[0].type; });
+      if (from && from.onDeactivate) cfg = from.onDeactivate(U.objectCopy(cfg));
+      var to = types.find(function (o) { return o.value === req.job_type; });
+      if (to && to.onActivate) cfg = to.onActivate(U.objectCopy(cfg));
+      cfg.config.process[0].type = req.job_type;
+    }
+    return JSON.stringify({ config: cfg, arch_applied: cfg.config.process[0].model.arch });
+  };
+
+  globalThis.__aitkJobTypes = function () {
+    return JSON.stringify(U.options.jobTypeOptions.map(function (o) { return o.value; }));
+  };
+
   // ---- captioners: ui/src/helpers/captionOptions.ts and the dataset page's
   // CaptionDatasetModal (default caption job, captioner select via
   // handleCaptionerTypeChange, path_to_caption from the dataset)

@@ -17,6 +17,7 @@ import (
 func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/templates", list)
 	httpx.Handle(mux, "POST /v1/templates/render", render)
+	httpx.Handle(mux, "POST /v1/templates/switch", switchConfig)
 	httpx.Handle(mux, "GET /v1/templates/fields", fields)
 	httpx.Handle(mux, "POST /v1/templates/check", check)
 	httpx.Handle(mux, "GET /v1/templates/examples", examples)
@@ -59,6 +60,20 @@ func render(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := templates.Render(ctx, req, templates.Options{DatasetsRoot: datasets, TrainingFolder: training})
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, res)
+}
+
+// switchConfig moves an existing config to another arch and/or job type.
+func switchConfig(w http.ResponseWriter, r *http.Request) {
+	var req templates.SwitchRequest
+	if !v1api.Decode(w, r, &req) {
+		return
+	}
+	res, err := templates.Switch(r.Context(), req)
 	if err != nil {
 		v1api.Respond(w, r, err)
 		return

@@ -356,6 +356,12 @@ they follow upstream after a rebase).
 - `POST /v1/templates/render {arch, name, datasets: [names], overrides: {"config.process[0].train.steps": 500, ...}}` → `{config, warnings}`
   (applies the arch's defaults like the UI does, then the dotted-path overrides;
   `warnings` include the check below on the result)
+- `POST /v1/templates/switch {config, arch?, job_type?}` → `{config, warnings}`:
+  an existing config moved to another arch (upstream's `handleModelArchChange`:
+  the arch's defaults, sections and dataset controls) and/or job type
+  (`concept_slider` adds the `slider` block, `diffusion_trainer` drops it),
+  every other setting kept. The studio's job editor runs the same upstream
+  functions in the browser (compiled in at build time, `ui-go/studio/upstream`).
 
 The keys the trainer reads are read from the toolkit's Python at runtime too
 (`toolkit/config_modules.py`, whose classes read their section with
@@ -377,6 +383,37 @@ class reads which section (`internal/templates/fields.go`).
   upstream's captioners (`ui/src/helpers/captionOptions.ts`, `captionJobConfig.ts`), read
   the same way as the archs; `defaults` are the dotted paths selecting one sets,
   `additional_sections` the settings its dialog shows (`caption.caption_prompt`, `caption.max_res`, ...)
+
+### Inference and moving models between servers
+The resident inference engine (upstream's `extensions_built_in/inference_engine`)
+runs as a job of type `inference`: `POST /v1/jobs {name: "inference_engine_gpu0",
+gpu_ids: "0", type: "inference", config: {job: "extension", config: {name,
+process: [{type: "InferenceEngine", device: "cuda", engine: {dtype: "bf16"}}]}}}`
+then `POST /v1/jobs/{id}/start` (the worker fills in the engine's folder).
+The same engine is reachable under `/api/inference/*` (upstream's UI) and:
+- `GET /v1/inference/status | health | models | queue` (`?job=` picks an engine when several run)
+- `POST /v1/inference/generate {model, sample, wait?}`: a binary frame stream
+  (upstream's `ui/src/utils/engineStream.ts` reads it), or JSON when done with
+  `wait: true`. `model.loras: [{path, strength}]` takes paths on this server
+  (`GET /v1/loras`, `abs_path`).
+- `POST /v1/inference/cancel/{request_id}`, `POST /v1/inference/unload`, `POST /v1/inference/outputs/delete {paths}`
+
+LoRA files and copies, server to server (nothing passes through the browser):
+- `GET /v1/loras` (`?hash=true` adds each sha256) → the training runs' saves (`root: training`) and
+  `models/loras` (`root: models`), each with `abs_path`.
+- `GET /v1/files/hash?root=&path=` → `{sha256, size, abs_path}` (cached).
+- `POST /v1/files/fetch {url, path, sha256, size?}` → 202 `{id, state, ...}`;
+  `GET /v1/files/fetches/{id}`. This server pulls the file into its models folder:
+  only public addresses (netguard), http(s), no redirects; the sha256 is checked
+  before the file is put in place; a part file resumes with Range; an existing
+  file is never overwritten (the same bytes are reused, a different file of that
+  name becomes `<name>-<sha8>`); a second request for a file being fetched gets
+  that task; the stored source drops the URL's query (a signed link is a secret).
+  To copy from server A: `files.hash` and `POST /v1/links {path:
+  "/v1/files/content?root=...&path=...", ttl_s: 900}` on A, then this on B with
+  A's address plus the link's `path` (or the link's `url`, through the relay,
+  for a server behind a tunnel). The studio's Generate page does exactly this
+  when a LoRA from another server is picked.
 
 ### Training presets
 The studio's presets (a full job config tuned for a kind of run, the knobs the

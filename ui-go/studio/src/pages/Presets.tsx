@@ -1,9 +1,14 @@
-import { ChevronDown, Copy, Download, FileUp, Lightbulb, Pencil, RotateCcw, X } from 'lucide-react';
-import { lazy, Suspense, useId, useRef, useState } from 'react';
+import { ArrowLeft, ChevronDown, Copy, Download, FileUp, Lightbulb, Pencil, RotateCcw, X } from 'lucide-react';
+import { lazy, Suspense, useId, useMemo, useRef, useState } from 'react';
+import { JobEditor } from '../components/editor/JobEditor';
+import { upstreamDefaults } from '../components/editor/state';
+import { Callout, useLoad } from '../components/ui';
+import { get, type Dataset, type Items, type JobConfig, type Server } from '../lib/api';
+import { serverArchs } from '../lib/archs';
 import { ErrorNote, NeedServer, PageHeader } from '../components/ui';
 import { useStudio } from '../lib/context';
-import { duplicatePreset, editPreset, presetConfigYAML, presetFromText, presetToYAML, type Preset } from '../lib/presets';
-import { href } from '../lib/route';
+import { duplicatePreset, editPreset, editPresetConfig, presetConfigYAML, presetFromText, presetToYAML, type Preset } from '../lib/presets';
+import { go, href } from '../lib/route';
 import { DataPresets } from './DataPresets';
 
 const ConfigEditor = lazy(() => import('../components/ConfigEditor'));
@@ -83,8 +88,8 @@ function PresetEditor({ preset, onSave, onCancel }: { preset: Preset; onSave: (p
           <small className="field-error">{error}</small>
         ) : (
           <small>
-            The full ai-toolkit job config. Steps, rank, prompts and the other run settings become New run's defaults; New run fills in the name, trigger and dataset. Everything else
-            trains as written. Tab indents, Ctrl+S saves, Ctrl+F searches.
+            The full ai-toolkit job config. Steps, rank, prompts and the other run settings become New run's defaults; New run fills in the name, trigger and dataset. Everything else trains as
+            written. Tab indents, Ctrl+S saves, Ctrl+F searches.
           </small>
         )}
       </div>
@@ -170,15 +175,7 @@ function SettingsPresets() {
         description="A preset is a full ai-toolkit job config plus the handful of knobs you change per run. Import any ai-toolkit YAML or JSON, or edit one here. Every import and save fixes two settings the trainer would ignore: loss settings outside train, and EMA outside train.ema_config."
         actions={
           <>
-            <input
-              ref={file}
-              type="file"
-              accept=".yml,.yaml,.json"
-              multiple
-              className="visually-hidden"
-              aria-label="Import ai-toolkit config files"
-              onChange={e => onFiles(e.target.files)}
-            />
+            <input ref={file} type="file" accept=".yml,.yaml,.json" multiple className="visually-hidden" aria-label="Import ai-toolkit config files" onChange={e => onFiles(e.target.files)} />
             <button className="btn btn-primary" onClick={() => file.current?.click()}>
               <FileUp />
               Import config
@@ -249,9 +246,12 @@ function SettingsPresets() {
                   </dl>
                   <PresetNotes preset={p} />
                   <div className="row">
-                    <button className="btn" onClick={() => setEditing(p.id)}>
+                    <a className="btn btn-primary" href={href({ page: 'presets', edit: p.id })}>
                       <Pencil />
-                      Edit config
+                      Edit settings
+                    </a>
+                    <button className="btn" onClick={() => setEditing(p.id)}>
+                      Edit YAML
                     </button>
                     <button className="btn" onClick={() => copy(p)}>
                       <Copy />
@@ -290,5 +290,95 @@ function SettingsPresets() {
         })}
       </div>
     </>
+  );
+}
+
+/**
+ * A preset in the full job editor (every ai-toolkit setting). "Changed" is
+ * against the preset as saved, or against ai-toolkit's own defaults for the
+ * model, to see what the preset tunes. Uploads and the dataset list need a
+ * GPU server; on the studio API the paths can still be typed.
+ */
+export function PresetEdit({ id, server }: { id: string; server: Server | null }) {
+  const { presets, savePreset } = useStudio();
+  const preset = presets.find(p => p.id === id);
+  const [name, setName] = useState(preset?.name ?? '');
+  const [cfg, setCfg] = useState<JobConfig | null>(preset?.base ?? null);
+  const [against, setAgainst] = useState<'saved' | 'upstream'>('saved');
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(0);
+  const datasets = useLoad(server, s => get<Items<Dataset>>(s, '/v1/datasets').then(r => r.items.map(d => ({ value: d.path, label: d.name }))), []);
+  const extra = useLoad(server, s => serverArchs(s).catch(() => []), []);
+  const arch = cfg?.config.process[0]?.model?.arch as string | undefined;
+  const upstream = useMemo(() => upstreamDefaults(arch), [arch]);
+  if (!preset || !cfg) {
+    return (
+      <>
+        <PageHeader title="Preset" />
+        <Callout kind="warn">This preset is gone: it was deleted, or lives in another browser.</Callout>
+      </>
+    );
+  }
+  const save = () => {
+    try {
+      savePreset(editPresetConfig(preset, name, cfg));
+      go({ page: 'presets' });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="preset-edit">
+      <PageHeader
+        title={
+          <span className="row">
+            <a className="btn btn-ghost btn-icon" href={href({ page: 'presets' })} aria-label="Back to presets" title="Back to presets">
+              <ArrowLeft />
+            </a>
+            {preset.name}
+          </span>
+        }
+        description="Every ai-toolkit setting of this preset. New run starts from it and fills in the name, trigger and dataset."
+      />
+      <div className="preset-edit-head">
+        <label className="field">
+          <span>Preset name</span>
+          <input value={name} onChange={e => setName(e.target.value)} />
+        </label>
+        <div className="field">
+          <span>Mark changes from</span>
+          <div className="seg">
+            <button type="button" className={against === 'saved' ? 'is-on' : ''} onClick={() => setAgainst('saved')}>
+              The saved preset
+            </button>
+            <button type="button" className={against === 'upstream' ? 'is-on' : ''} onClick={() => setAgainst('upstream')}>
+              ai-toolkit defaults
+            </button>
+          </div>
+        </div>
+      </div>
+      {!server && <p className="muted">No GPU server is active: control images can't be uploaded and datasets are typed as paths.</p>}
+      <JobEditor
+        initial={preset.base}
+        onChange={setCfg}
+        baseline={against === 'saved' ? preset.base : upstream}
+        baselineLabel={against === 'saved' ? 'the saved preset' : "ai-toolkit's defaults"}
+        server={server}
+        datasets={datasets.data ?? []}
+        serverArchs={extra.data ?? []}
+        problems={error ? <Callout kind="danger">{error}</Callout> : undefined}
+        onMissing={setMissing}
+        footer={
+          <>
+            <a className="btn" href={href({ page: 'presets' })}>
+              Cancel
+            </a>
+            <button className="btn btn-primary" disabled={missing > 0} onClick={save}>
+              Save preset
+            </button>
+          </>
+        }
+      />
+    </div>
   );
 }

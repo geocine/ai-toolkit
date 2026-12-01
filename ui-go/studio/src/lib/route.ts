@@ -5,7 +5,8 @@ export type Route =
   | { page: 'runs' }
   | { page: 'run'; id: string }
   | { page: 'new' }
-  | { page: 'presets'; tab?: 'data' }
+  | { page: 'generate' }
+  | { page: 'presets'; tab?: 'data'; edit?: string }
   | { page: 'lifecycle' }
   | { page: 'storage' }
   | { page: 'monitor'; find?: boolean }
@@ -23,9 +24,12 @@ export function parse(hash: string): Route {
   switch (parts[0]) {
     case 'runs':
       return parts[1] ? { page: 'run', id: parts[1] } : { page: 'runs' };
+    case 'generate':
+      return { page: 'generate' };
     case 'new':
       return { page: 'new' };
     case 'presets':
+      if (parts[1] === 'edit' && parts[2]) return { page: 'presets', edit: parts[2] };
       return parts[1] === 'data' ? { page: 'presets', tab: 'data' } : { page: 'presets' };
     case 'lifecycle':
       return { page: 'lifecycle' };
@@ -55,6 +59,7 @@ export function parse(hash: string): Route {
 
 export function href(r: Route): string {
   if (r.page === 'run') return `#/runs/${encodeURIComponent(r.id)}`;
+  if (r.page === 'presets' && r.edit) return `#/presets/edit/${encodeURIComponent(r.edit)}`;
   if (r.page === 'presets' && r.tab) return `#/presets/${r.tab}`;
   if (r.page === 'servers' && r.create) return '#/servers?create=1';
   if (r.page === 'monitor' && r.find) return '#/monitor?find=1';

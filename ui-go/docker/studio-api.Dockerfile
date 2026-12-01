@@ -10,16 +10,23 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/geocine/aitoo
     mkdir -p /out/data
 
 FROM node:22-alpine AS studio-build
-WORKDIR /studio
+# the studio compiles upstream's job-editor definitions in (ui-go/studio/upstream):
+# ui/src, its help images, and each extension package's ui.tsx (built-in and
+# the user's own under extensions/), at their repo paths
+WORKDIR /repo/ui-go/studio
 COPY ui-go/studio/package.json ui-go/studio/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY ui/src /repo/ui/src
+COPY ui/public/imgs /repo/ui/public/imgs
+COPY extensions_built_in /repo/extensions_built_in
+COPY extensions /repo/extensions
 COPY ui-go/studio/ ./
 RUN npm run build
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=go-build /out/aitk-server /aitk-server
 COPY --from=go-build --chown=65532:65532 /out/data /data
-COPY --from=studio-build /studio/dist /studio
+COPY --from=studio-build /repo/ui-go/studio/dist /studio
 ENV AITK_MODE=studio-api AITK_STUDIO_API_DIR=/data AITK_STUDIO_DIR=/studio
 VOLUME /data
 EXPOSE 8675

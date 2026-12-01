@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, Download, FileArchive, OctagonX, Play, Save, Square, Upload as UploadIcon, X } from 'lucide-react';
+import { ArrowLeft, Camera, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Upload as UploadIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ExportDialog } from '../components/ExportDialog';
@@ -16,6 +16,7 @@ import {
   type DatasetSnapshot,
   type Items,
   type Job,
+  type JobConfig,
   type JobState,
   type LossSeries,
   type Remote,
@@ -24,9 +25,12 @@ import {
   type SyncStatus,
   type Upload,
 } from '../lib/api';
-import { useServer } from '../lib/context';
+import { useServer, useStudio } from '../lib/context';
+import { JobEditor } from '../components/editor/JobEditor';
+import { serverArchs } from '../lib/archs';
+import { save as saveStored } from '../lib/store';
 import { ago, bytes, duration, stepsPerSecond } from '../lib/format';
-import { href } from '../lib/route';
+import { go, href } from '../lib/route';
 import { totalSteps } from './Runs';
 import { Select } from '../components/Select';
 import { Rating } from '../components/Rating';
@@ -115,7 +119,10 @@ export function RunView({ id }: { id: string }) {
   // seed the log tail once
   useEffect(() => {
     if (!server) return;
-    get<{ text: string }>(server, `/v1/jobs/${id}/log?offset=-8000`).then(r => setLog(r.text), () => undefined);
+    get<{ text: string }>(server, `/v1/jobs/${id}/log?offset=-8000`).then(
+      r => setLog(r.text),
+      () => undefined,
+    );
   }, [server, id]);
 
   const act = useCallback(
@@ -207,6 +214,8 @@ export function RunView({ id }: { id: string }) {
               <FileArchive />
               Export
             </button>
+            <UseAsNewRun config={j.config} name={j.name} />
+            {j.latest_checkpoint && <TryIt server={server} checkpoint={j.latest_checkpoint} arch={j.config?.config?.process?.[0]?.model?.arch} />}
             {ACTIVE.includes(j.state) ? (
               <>
                 {j.state === 'running' && (
@@ -277,6 +286,8 @@ export function RunView({ id }: { id: string }) {
         </dl>
       </header>
 
+      <RunSettings job={j} server={server} onSaved={job.setData} />
+
       <Section title="Samples" description={byStep.length ? 'Grouped by step, newest first.' : undefined}>
         {!byStep.length && <p className="quiet-note">Samples appear here as the trainer writes them.</p>}
         {byStep.map(([step, list]) => (
@@ -284,13 +295,7 @@ export function RunView({ id }: { id: string }) {
             <p className="sample-step">{step >= 0 ? `Step ${step.toLocaleString()}` : 'Other'}</p>
             <div className="sample-grid">
               {list.map(s => (
-                <button
-                  key={s.name}
-                  className="sample"
-                  onClick={() => setView(s)}
-                  title={s.index !== null ? `Prompt ${s.index + 1}` : s.name}
-                  aria-label={`Open ${s.name}`}
-                >
+                <button key={s.name} className="sample" onClick={() => setView(s)} title={s.index !== null ? `Prompt ${s.index + 1}` : s.name} aria-label={`Open ${s.name}`}>
                   <img src={mediaUrl(server, s.path, true)} alt={s.name} loading="lazy" />
                 </button>
               ))}
@@ -359,11 +364,7 @@ function TrainedOn({ server, jobId }: { server: Server; jobId: string }) {
     <ul className="trained-on">
       {d.datasets.map(x => {
         const n = x.added.length + x.removed.length + x.changed.length;
-        const parts = [
-          x.changed.length ? `${x.changed.length} changed` : '',
-          x.added.length ? `${x.added.length} added` : '',
-          x.removed.length ? `${x.removed.length} removed` : '',
-        ].filter(Boolean);
+        const parts = [x.changed.length ? `${x.changed.length} changed` : '', x.added.length ? `${x.added.length} added` : '', x.removed.length ? `${x.removed.length} removed` : ''].filter(Boolean);
         return (
           <li key={x.name} className="quiet-note" title={[...x.changed, ...x.added, ...x.removed].slice(0, 20).join('\n') || undefined}>
             Trained on <strong>{x.name}</strong>: {x.images} images, {x.files} files with captions.{' '}
@@ -464,7 +465,11 @@ function Checkpoints({ job, items, remotes, uploads, onUpload, onJob }: { job: J
                           label={(u.state === 'running' && u.bytes ? `${Math.round((u.bytes_done / u.bytes) * 100)}%` : u.state[0].toUpperCase() + u.state.slice(1)) + (u.error ? ` · ${u.error}` : '')}
                         />
                       )}
-                      <button className="btn btn-sm" onClick={() => choose(job.chosen?.file === c.name ? null : c)} title={job.chosen?.file === c.name ? 'Clear the choice' : "Mark this checkpoint as the run's result"}>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => choose(job.chosen?.file === c.name ? null : c)}
+                        title={job.chosen?.file === c.name ? 'Clear the choice' : "Mark this checkpoint as the run's result"}
+                      >
                         {job.chosen?.file === c.name ? 'Unchoose' : 'Choose'}
                       </button>
                       <button className="btn btn-sm" disabled={busy === c.name} onClick={() => dl(c)}>
@@ -523,4 +528,138 @@ function collapseCR(text: string): string {
       return parts.length ? parts[parts.length - 1] : '';
     })
     .join('\n');
+}
+
+/** Starts New run from this run's whole config (a fresh draft; the dataset is picked again). */
+function UseAsNewRun({ config, name }: { config: JobConfig | null; name: string }) {
+  const { presets } = useStudio();
+  if (!config) return null;
+  return (
+    <button
+      className="btn"
+      title="Start a new run with every setting of this one"
+      onClick={() => {
+        const next: JobConfig = JSON.parse(JSON.stringify(config));
+        next.config.name = `${name}_2`;
+        saveStored('aitk.studio.draft', { step: 0, presetId: presets[0].id, config: next, subject: presets[0].defaults.subject, dataset: '' });
+        go({ page: 'new' });
+      }}
+    >
+      <CopyPlus />
+      Use as new run
+    </button>
+  );
+}
+
+/** States in which the trainer is not reading the config, so it can still change. */
+const EDITABLE = ['draft', 'queued', 'stopped', 'failed', 'interrupted'];
+
+/**
+ * The run's job config in the full editor: read-only, or editable while the
+ * run is not training (PATCH /v1/jobs/{id}); a resume reads the new config.
+ */
+function RunSettings({ job, server, onSaved }: { job: Job; server: Server; onSaved: (j: Job) => void }) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<JobConfig | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [missing, setMissing] = useState(0);
+  const extra = useLoad(open ? server : null, s => serverArchs(s).catch(() => []), []);
+  if (!job.config) return null;
+  const canEdit = EDITABLE.includes(job.state);
+  const saveConfig = async () => {
+    if (!draft) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await call<Job>(server, 'PATCH', `/v1/jobs/${job.id}`, { config: draft }));
+      setEditing(false);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section
+      title="Settings"
+      description="This run's whole ai-toolkit job config."
+      actions={
+        <>
+          {open && canEdit && !editing && (
+            <button className="btn btn-sm" onClick={() => setEditing(true)}>
+              <Pencil />
+              Edit
+            </button>
+          )}
+          <button className="btn btn-sm" onClick={() => (setOpen(o => !o), setEditing(false))}>
+            {open ? 'Hide' : 'Show'}
+          </button>
+        </>
+      }
+    >
+      {open && (
+        <JobEditor
+          key={editing ? 'edit' : 'view'}
+          initial={job.config}
+          onChange={setDraft}
+          baseline={editing ? job.config : null}
+          baselineLabel="the run's saved config"
+          server={server}
+          readOnly={!editing}
+          serverArchs={extra.data ?? []}
+          problems={<ErrorNote error={error} />}
+          onMissing={setMissing}
+          footer={
+            editing ? (
+              <>
+                <button className="btn" onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+                <button className="btn btn-primary" disabled={busy || !draft || missing > 0} onClick={saveConfig}>
+                  {busy ? 'Saving…' : 'Save settings'}
+                </button>
+              </>
+            ) : !canEdit ? (
+              <span className="muted">Stop the run to change its settings; a resume trains with the new ones.</span>
+            ) : undefined
+          }
+        />
+      )}
+    </Section>
+  );
+}
+
+/**
+ * Opens Generate on this run's server with its newest checkpoint as a LoRA
+ * (and the run's model arch): try the LoRA without copying anything.
+ */
+function TryIt({ server, checkpoint, arch }: { server: Server; checkpoint: Checkpoint; arch?: string }) {
+  const { setActiveId } = useStudio();
+  return (
+    <button
+      className="btn"
+      title="Generate with this run's newest checkpoint"
+      onClick={() => {
+        const key = `aitk.studio.generate.${server.id}`;
+        let st: { arch?: string; model?: Record<string, any> } = {};
+        try {
+          st = JSON.parse(localStorage.getItem(key) ?? '{}');
+        } catch {
+          /* start fresh */
+        }
+        const loras: { path: string; name: string; strength: number }[] = (st.model?.loras ?? []).filter((l: { path: string }) => l.path !== checkpoint.path);
+        // the run's own arch, unless the page is already on it
+        const next = arch && st.arch !== arch ? { arch, model: { loras } } : { ...st, model: { ...(st.model ?? {}), loras } };
+        next.model!.loras = [...loras, { path: checkpoint.path, name: checkpoint.name, strength: 1 }];
+        localStorage.setItem(key, JSON.stringify(next));
+        setActiveId(server.id);
+        go({ page: 'generate' });
+      }}
+    >
+      <Sparkles />
+      Try it
+    </button>
+  );
 }

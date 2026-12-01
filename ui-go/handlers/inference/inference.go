@@ -29,6 +29,28 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /api/inference/{path...}", proxy)
 	httpx.Handle(mux, "POST /api/inference/{path...}", proxy)
 	httpx.Handle(mux, "DELETE /api/inference/{path...}", proxy)
+
+	// the same engine under /v1, one route per operation, for headless clients
+	// and MCP agents (codemode ops inference.*). `?job=` picks an engine as above.
+	httpx.Handle(mux, "GET /v1/inference/status", fixed("status"))
+	httpx.Handle(mux, "GET /v1/inference/health", fixed("health"))
+	httpx.Handle(mux, "GET /v1/inference/models", fixed("models"))
+	httpx.Handle(mux, "GET /v1/inference/queue", fixed("queue"))
+	httpx.Handle(mux, "POST /v1/inference/generate", fixed("generate"))
+	httpx.Handle(mux, "POST /v1/inference/unload", fixed("unload"))
+	httpx.Handle(mux, "POST /v1/inference/outputs/delete", fixed("outputs/delete"))
+	httpx.Handle(mux, "POST /v1/inference/cancel/{request_id}", func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("path", "cancel/"+r.PathValue("request_id"))
+		proxy(w, r)
+	})
+}
+
+// fixed serves one engine route through proxy.
+func fixed(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("path", path)
+		proxy(w, r)
+	}
 }
 
 var hopByHop = map[string]bool{

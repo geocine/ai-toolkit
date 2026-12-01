@@ -39,7 +39,7 @@ export interface Preset {
   updatedAt?: number;
 }
 
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 // ---- the user's Krea 2 character LoKr ----
 
@@ -62,8 +62,7 @@ const malePrompts = [
 ];
 
 const captionIntro =
-  'Caption this image as a detailed image-generation prompt. Describe all visible details clearly and confidently. ' +
-  'Do not use uncertain phrases like “appears to be,” “possibly,” or “seems.”\n\n';
+  'Caption this image as a detailed image-generation prompt. Describe all visible details clearly and confidently. ' + 'Do not use uncertain phrases like “appears to be,” “possibly,” or “seems.”\n\n';
 const captionOutro = ' Keep `[trigger]` exactly as written. No preamble. Output only the caption.';
 
 const captionTemplates: Record<Subject, string> = {
@@ -217,11 +216,7 @@ export function readKnobs(c: JobConfig): Omit<Knobs, 'name' | 'trigger'> & { nam
   const net = p.network ?? {};
   const sample = p.sample ?? {};
   const ds = (p.datasets ?? [])[0] ?? {};
-  const samples: { prompt?: string }[] = Array.isArray(sample.samples)
-    ? sample.samples
-    : Array.isArray(sample.prompts)
-      ? sample.prompts.map((prompt: string) => ({ prompt }))
-      : [];
+  const samples: { prompt?: string }[] = Array.isArray(sample.samples) ? sample.samples : Array.isArray(sample.prompts) ? sample.prompts.map((prompt: string) => ({ prompt })) : [];
   return {
     name: c.config.name ?? '',
     trigger: p.trigger_word ?? '',
@@ -265,11 +260,65 @@ export function buildConfig(preset: Preset, k: Knobs, ctx: BuildContext): JobCon
   return c;
 }
 
-/** Problems worth stopping for before a run is created. */
-export function validate(k: Knobs): string[] {
+/**
+ * Writes knobs into a run's config as path edits: only what the knob names
+ * changes, so settings made in the full editor stay. Rank moves alpha only
+ * while the two are equal (upstream ties them); prompts replace the prompt
+ * text of each sample and keep its own size, seed, scale and control images.
+ */
+export function applyKnobs(c: JobConfig, patch: Partial<Knobs>): JobConfig {
+  const cfg = clone(c);
+  const p = proc(cfg);
+  if (patch.name !== undefined) cfg.config.name = patch.name;
+  if (patch.trigger !== undefined) p.trigger_word = patch.trigger.trim() ? patch.trigger : null;
+  p.train = p.train ?? {};
+  if (patch.steps !== undefined) p.train.steps = patch.steps;
+  if (patch.optimizer !== undefined) p.train.optimizer = patch.optimizer;
+  if (patch.cacheTextEmbeddings !== undefined) {
+    p.train.cache_text_embeddings = patch.cacheTextEmbeddings;
+    if (patch.cacheTextEmbeddings) p.train.unload_text_encoder = false;
+  }
+  if (patch.sampling !== undefined) p.train.disable_sampling = !patch.sampling;
+  if (patch.saveEvery !== undefined) p.save = { ...(p.save ?? {}), save_every: patch.saveEvery };
+  if (patch.rank !== undefined) {
+    const n = (p.network = { ...(p.network ?? {}) });
+    if (n.linear_alpha == null || n.linear_alpha === n.linear) n.linear_alpha = patch.rank;
+    n.linear = patch.rank;
+  }
+  if (patch.lokrFactor !== undefined) p.network = { ...(p.network ?? {}), lokr_factor: patch.lokrFactor };
+  if (patch.lowVram !== undefined) p.model = { ...(p.model ?? {}), low_vram: patch.lowVram };
+  if (patch.resolution !== undefined) {
+    p.datasets = p.datasets?.length ? p.datasets : [{ caption_ext: 'txt' }];
+    p.datasets[0].resolution = [...patch.resolution];
+  }
+  if (patch.sampleEvery !== undefined) p.sample = { ...(p.sample ?? {}), sample_every: patch.sampleEvery };
+  if (patch.prompts !== undefined) {
+    const had: Record<string, any>[] = Array.isArray(p.sample?.samples) ? p.sample.samples : [];
+    p.sample = { ...(p.sample ?? {}), samples: patch.prompts.map((prompt, i) => ({ ...(had[i] ?? {}), prompt })) };
+    delete p.sample.prompts;
+  }
+  return cfg;
+}
+
+/** A run's starting config: the preset with its knobs, before any edit. */
+export const runConfig = (preset: Preset, k: Knobs) => buildConfig(preset, k, { datasetPath: '' });
+
+/** What a run's config sends: the dataset, the training folder, no empty sample prompts. */
+export function finalConfig(c: JobConfig, ctx: BuildContext): JobConfig {
+  const cfg = clone(c);
+  const p = proc(cfg);
+  if (ctx.trainingFolder) p.training_folder = ctx.trainingFolder;
+  p.datasets = p.datasets?.length ? p.datasets : [{ caption_ext: 'txt' }];
+  p.datasets[0].folder_path = ctx.datasetPath;
+  if (Array.isArray(p.sample?.samples)) p.sample.samples = p.sample.samples.filter((s: { prompt?: string }) => (s.prompt ?? '').trim());
+  return cfg;
+}
+
+/** Problems worth stopping for before a run is created. `noTrigger`: the job type or arch has no trigger word (concept slider). */
+export function validate(k: Knobs, noTrigger = false): string[] {
   const out: string[] = [];
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(k.name)) out.push('Name: letters, digits, dot, dash or underscore, starting with a letter or digit.');
-  if (!k.trigger.trim()) out.push('Trigger word is empty: captions and prompts use [trigger].');
+  if (!noTrigger && !k.trigger.trim()) out.push('Trigger word is empty: captions and prompts use [trigger].');
   if (k.steps < 1) out.push('Steps must be positive.');
   if (k.saveEvery < 1 || k.saveEvery > k.steps) out.push('Save every must be between 1 and the step count.');
   if (!k.resolution.length) out.push('Pick at least one resolution.');
@@ -367,6 +416,9 @@ export function editPreset(p: Preset, name: string, text: string): Preset {
     notes,
   };
 }
+
+/** The preset with a config from the full editor (the same fixes as a YAML save). */
+export const editPresetConfig = (p: Preset, name: string, cfg: JobConfig): Preset => editPreset(p, name, YAML.stringify(cfg, { lineWidth: 0 }));
 
 /** The preset's own config, as edited (no run knobs applied). */
 export function presetConfigYAML(p: Preset): string {

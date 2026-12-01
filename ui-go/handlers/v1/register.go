@@ -74,6 +74,11 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/files/content", getFile)
 	httpx.Handle(mux, "PUT /v1/files/content", putFile)
 	httpx.Handle(mux, "DELETE /v1/files/content", deleteFile)
+	httpx.Handle(mux, "GET /v1/files/hash", fileHash)
+	httpx.Handle(mux, "POST /v1/files/fetch", fetchFile)
+	httpx.Handle(mux, "GET /v1/files/fetches", listFetches)
+	httpx.Handle(mux, "GET /v1/files/fetches/{id}", getFetch)
+	httpx.Handle(mux, "GET /v1/loras", listLoras)
 
 	httpx.Handle(mux, "GET /v1/bundles", listLibrary)
 	httpx.Handle(mux, "GET /v1/bundles/content", libraryContent)

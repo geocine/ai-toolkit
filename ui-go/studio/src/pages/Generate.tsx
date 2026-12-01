@@ -1,0 +1,969 @@
+// Generate: inference on a GPU server with upstream's resident inference
+// engine (extensions_built_in/inference_engine), at parity with upstream's
+// Generate page (ui/src/app/generate/page.tsx): start/stop the engine, any
+// model arch with its generate defaults, LoRAs, live latent previews,
+// reattach after a reload, cancel, results history. The stream reader and
+// the per-arch defaults are upstream's own code, compiled in.
+import { ChevronDown, ChevronRight, Loader2, OctagonX, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  defaultInferenceJobConfig,
+  getGenerateDefaults,
+  latentToImage,
+  modelArchs,
+  objToTags,
+  payloadToFloat32,
+  readEngineFrames,
+  tagsToObj,
+  type GenerateDefaults,
+  type PreviewInfo,
+} from 'virtual:aitk-upstream';
+import { Select } from '../components/Select';
+import { ErrorNote, PageHeader, useLoad } from '../components/ui';
+import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
+import { bytes } from '../lib/format';
+import { LoraLibrary, type LoraPick } from '../components/LoraLibrary';
+
+interface EngineRow {
+  jobId: string;
+  jobName: string;
+  gpuIds: string;
+  status: string;
+  ready: boolean;
+}
+interface EngineStatus {
+  running: boolean;
+  engine: EngineRow | null;
+  engines: EngineRow[];
+}
+interface Health {
+  current?: { request_id: string; arch: string; step?: number; total_steps?: number } | null;
+  active?: { arch: string; model?: { name_or_path?: string } } | null;
+  vram?: { used: number; total: number } | null;
+}
+interface ResultItem {
+  request_id: string;
+  path: string;
+  seconds?: number;
+  steps?: number;
+  kind: string;
+  ext: string;
+  seed: number;
+  width: number;
+  height: number;
+  prompt: string;
+  arch: string;
+}
+type LoraItem = { path: string; name: string; strength: number; disabled?: boolean };
+
+// upstream's inference qtype choices (the engine defaults to convrot8)
+const qtypeOptions = [
+  { value: 'convrot8', label: 'ConvRot 8-bit' },
+  { value: 'float8', label: 'Float8' },
+  { value: 'qfloat8', label: 'Quanto float8' },
+  { value: 'nvfp4', label: 'NVFP4' },
+];
+
+interface Persisted {
+  arch?: string;
+  model?: Record<string, any>;
+  sample?: Record<string, any>;
+  gpuId?: string;
+  results?: ResultItem[];
+  cards?: Record<string, boolean>;
+}
+const storeKey = (s: Server) => `aitk.studio.generate.${s.id}`;
+const activeKey = (s: Server) => `aitk.studio.generate.active.${s.id}`;
+const load = (s: Server): Persisted => {
+  try {
+    return JSON.parse(localStorage.getItem(storeKey(s)) ?? '{}');
+  } catch {
+    return {};
+  }
+};
+
+/** Where a produced file is served: images through /api/img (thumbnails), video and audio through /api/files. */
+function fileUrl(s: Server, r: ResultItem): string {
+  if (r.kind === 'image') return mediaUrl(s, r.path);
+  const idx = Math.max(r.path.lastIndexOf('/'), r.path.lastIndexOf('\\'));
+  const folder = idx === 0 ? r.path[0] : r.path.slice(0, idx);
+  return url(s, `/api/files/${encodeURIComponent(folder)}/${encodeURIComponent(r.path.slice(idx + 1))}`);
+}
+
+const authHeaders = (s: Server): Record<string, string> => (s.token ? { Authorization: `Bearer ${s.token}` } : {});
+
+export function Generate({ server, gpuServers, onServer }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void }) {
+  return <GenerateOn key={server.id} server={server} gpuServers={gpuServers} onServer={onServer} />;
+}
+
+function Card({
+  id,
+  title,
+  subtitle,
+  cards,
+  setCards,
+  children,
+}: {
+  id: string;
+  title: string;
+  subtitle?: ReactNode;
+  cards: Record<string, boolean>;
+  setCards: (f: (c: Record<string, boolean>) => Record<string, boolean>) => void;
+  children: ReactNode;
+}) {
+  const open = cards[id] ?? true;
+  return (
+    <section className="gen-card">
+      <button type="button" className="gen-card-head" aria-expanded={open} onClick={() => setCards(c => ({ ...c, [id]: !open }))}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="gen-card-title">{title}</span>
+        {subtitle && <span className="muted ellipsis">{subtitle}</span>}
+      </button>
+      {open && <div className="gen-card-body">{children}</div>}
+    </section>
+  );
+}
+
+function Num({ label, value, onChange, min, max, step }: { label: string; value: number | string | undefined; onChange: (n: number) => void; min?: number; max?: number; step?: number }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input type="number" value={value ?? ''} min={min} max={max} step={step} onChange={e => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void }) {
+  const persisted = useMemo(() => load(server), [server]);
+
+  // ---- engine lifecycle (upstream: start/stop engine, status poll) ----
+  const [status, setStatus] = useState<EngineStatus | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [statusError, setStatusError] = useState<unknown>(null);
+  const [gpuId, setGpuId] = useState(persisted.gpuId ?? '0');
+  const [starting, setStarting] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<{ id: string; since: number } | null>(null);
+  const [engineError, setEngineError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const system = useLoad(server, s => get<SystemInfo>(s, '/v1/system'), []);
+  const gpus = system.data?.gpus?.length ? system.data.gpus : [{ index: 0, name: 'GPU 0' }];
+
+  const engineJob = status?.engine?.jobId ?? null;
+  const proxy = useCallback((p: string) => `/api/inference/${p}${engineJob ? `${p.includes('?') ? '&' : '?'}job=${engineJob}` : ''}`, [engineJob]);
+
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try {
+        const st = await get<EngineStatus>(server, '/api/inference/status', AbortSignal.timeout(8000));
+        if (!alive) return;
+        setStatus(st);
+        setStatusError(null);
+        if (starting) {
+          const mine = st.engines.find(e => e.jobId === starting);
+          if (mine?.ready) setStarting(null);
+          else if (!mine) {
+            const job = await get<Job>(server, `/v1/jobs/${starting}`).catch(() => null);
+            if (!job || ['failed', 'stopped', 'completed'].includes(job.state)) {
+              setStarting(null);
+              setEngineError(new Error(`The engine did not start${job?.info ? `: ${job.info}` : ''}. Its log is on the run's page.`));
+            }
+          }
+        }
+        if (stopping && !st.engines.some(e => e.jobId === stopping.id)) setStopping(null);
+        if (st.running) {
+          const h = await get<Health>(server, `/api/inference/health${st.engine ? `?job=${st.engine.jobId}` : ''}`, AbortSignal.timeout(8000)).catch(() => null);
+          if (alive) setHealth(h);
+        } else setHealth(null);
+      } catch (e) {
+        if (alive) setStatusError(e);
+      }
+    };
+    tick();
+    const t = setInterval(() => {
+      tick();
+      setNow(Date.now());
+    }, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [server, starting, stopping]);
+
+  const startEngine = async () => {
+    setBusy(true);
+    setEngineError(null);
+    try {
+      const name = `inference_engine_gpu${gpuId}`;
+      const existing = await get<Items<Job>>(server, '/v1/jobs?type=inference').then(r => r.items);
+      const match = existing.find(j => j.name === name);
+      const config = { ...defaultInferenceJobConfig, config: { ...defaultInferenceJobConfig.config, name } };
+      const job = match
+        ? await call<Job>(server, 'PATCH', `/v1/jobs/${match.id}`, { gpu_ids: gpuId, config })
+        : await post<Job>(server, '/v1/jobs', { name, gpu_ids: gpuId, config, type: 'inference' });
+      await post<Job>(server, `/v1/jobs/${job.id}/start`);
+      setStarting(job.id);
+    } catch (e) {
+      setEngineError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // graceful stop, then a kill if the process is still there a few seconds later
+  const stopEngine = async () => {
+    const id = status?.engine?.jobId;
+    if (!id) return;
+    setBusy(true);
+    setStopping({ id, since: Date.now() });
+    try {
+      await post(server, `/v1/jobs/${id}/stop`).catch(() => undefined);
+      const deadline = Date.now() + 4000;
+      let alive = true;
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 750));
+        const st = await get<EngineStatus>(server, `/api/inference/status?job=${id}`).catch(() => null);
+        alive = !!st?.engines?.some(e => e.jobId === id && (e.ready || e.status === 'stopping'));
+        if (!alive) break;
+      }
+      if (alive) await post(server, `/v1/jobs/${id}/kill`);
+    } catch (e) {
+      setEngineError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const forceStop = async () => {
+    const id = stopping?.id ?? status?.engine?.jobId;
+    if (id && confirm('Force stop kills the engine process now. Continue?')) await post(server, `/v1/jobs/${id}/kill`).catch(setEngineError);
+  };
+  const cancelStart = async () => {
+    const id = starting ?? status?.engine?.jobId;
+    if (!id) return;
+    await post(server, `/v1/jobs/${id}/stop`).catch(setEngineError);
+    setStarting(null);
+  };
+
+  const isStopping = !!stopping || status?.engine?.status === 'stopping';
+  const isStarting = !isStopping && (busy || !!starting || (!!status?.engine && !status.running));
+  const ready = !!status?.running;
+
+  // ---- model: the archs the training editor uses, with upstream's generate defaults ----
+  const archs: GenerateDefaults[] = useMemo(() => modelArchs.filter(a => a.group !== 'llm').map(getGenerateDefaults), []);
+  const [arch, setArch] = useState<string>(persisted.arch ?? 'zimage');
+  const [model, setModel] = useState<Record<string, any>>(persisted.model ?? {});
+  const [sample, setSample] = useState<Record<string, any>>(persisted.sample ?? { prompt: '', negative_prompt: '', seed: -1 });
+  const entry = archs.find(a => a.arch === arch) ?? null;
+  const applyArch = (name: string) => {
+    setArch(name);
+    const e = archs.find(a => a.arch === name);
+    if (!e) return;
+    setModel(m => ({ ...e.model, loras: m.loras, lora_mode: m.lora_mode }));
+    setSample(s => ({ ...s, ...e.sample, prompt: s.prompt, negative_prompt: s.negative_prompt, seed: s.seed ?? -1, ctrl_img: undefined }));
+  };
+  useEffect(() => {
+    if (archs.length && !Object.keys(model).filter(k => k !== 'loras' && k !== 'lora_mode').length) applyArch(archs.some(a => a.arch === arch) ? arch : archs[0].arch);
+    // once, with the stored arch
+  }, []);
+  const archOptions = useMemo(() => {
+    const groups: Record<string, GenerateDefaults[]> = {};
+    for (const a of archs) (groups[a.group] ||= []).push(a);
+    return Object.entries(groups);
+  }, [archs]);
+  const loras: LoraItem[] = model.loras ?? [];
+  const setLoras = (next: LoraItem[]) => setModel(m => ({ ...m, loras: next }));
+  const activeLoras = loras.filter(l => !l.disabled);
+  const [pickLora, setPickLora] = useState(false);
+  const addLora = (p: LoraPick) => {
+    if (!loras.some(l => l.path === p.path)) setLoras([...loras, { path: p.path, name: p.name, strength: 1.0 }]);
+  };
+
+  // ---- generation ----
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ step: number; total: number | null; elapsed: number } | null>(null);
+  const [statusLine, setStatusLine] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<ResultItem[]>(persisted.results ?? []);
+  const [selected, setSelected] = useState<ResultItem | null>(persisted.results?.[0] ?? null);
+  const [showPreview, setShowPreview] = useState(!persisted.results?.length);
+  const [cards, setCards] = useState<Record<string, boolean>>(persisted.cards ?? {});
+  const [frameIdx, setFrameIdx] = useState(0);
+  const [frameCount, setFrameCount] = useState(1);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const thumbRef = useRef<HTMLCanvasElement | null>(null);
+  const scratchRef = useRef<HTMLCanvasElement | null>(null);
+  const framesRef = useRef<ImageData[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef<string | null>(null);
+  const sizeRef = useRef<{ width: number; height: number } | null>(null);
+  const clipRef = useRef<{ num_frames: number; fps: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(storeKey(server), JSON.stringify({ arch, model, sample, gpuId, results: results.slice(0, 60), cards } satisfies Persisted));
+    } catch {
+      /* storage full */
+    }
+  }, [server, arch, model, sample, gpuId, results, cards]);
+
+  const drawFrame = (idx: number) => {
+    const canvas = canvasRef.current;
+    const frames = framesRef.current;
+    if (!canvas || !frames.length) return;
+    const img = frames[Math.min(idx, frames.length - 1)];
+    const w = sizeRef.current?.width || img.width;
+    const h = sizeRef.current?.height || img.height;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const scratch = (scratchRef.current ??= document.createElement('canvas'));
+    if (scratch.width !== img.width || scratch.height !== img.height) {
+      scratch.width = img.width;
+      scratch.height = img.height;
+    }
+    scratch.getContext('2d')?.putImageData(img, 0, 0);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(scratch, 0, 0, w, h);
+    const thumb = thumbRef.current;
+    if (thumb) {
+      const k = Math.min(64 / w, 64 / h);
+      thumb.width = Math.max(1, Math.round(w * k));
+      thumb.height = Math.max(1, Math.round(h * k));
+      thumb.getContext('2d')?.drawImage(scratch, 0, 0, thumb.width, thumb.height);
+    }
+  };
+  useEffect(() => drawFrame(frameIdx), [frameIdx]);
+  // video latents loop over the clip's length
+  useEffect(() => {
+    if (frameCount <= 1 || !showPreview) return;
+    const clip = clipRef.current;
+    const seconds = clip && clip.num_frames > 1 && clip.fps > 0 ? clip.num_frames / clip.fps : frameCount / 4;
+    const t = setInterval(() => setFrameIdx(i => (i + 1) % frameCount), Math.max(30, (seconds * 1000) / frameCount));
+    return () => clearInterval(t);
+  }, [frameCount, showPreview]);
+
+  const consume = async (res: Response, abort: AbortController) => {
+    let preview: PreviewInfo | null = null;
+    let info = { arch, prompt: String(sample.prompt ?? '') };
+    let shown = false;
+    await readEngineFrames(
+      res,
+      ({ header, payload }) => {
+        requestIdRef.current = header.request_id;
+        switch (header.type) {
+          case 'start':
+            preview = header.preview;
+            info = { arch: header.model?.arch || arch, prompt: header.sample?.prompt ?? '' };
+            if (header.sample?.width && header.sample?.height) sizeRef.current = { width: header.sample.width, height: header.sample.height };
+            clipRef.current = { num_frames: header.sample?.num_frames ?? 1, fps: header.sample?.fps ?? 16 };
+            setStatusLine(`Generating with ${info.arch}`);
+            break;
+          case 'status':
+            setStatusLine(header.message);
+            break;
+          case 'progress':
+            setProgress({ step: header.step, total: header.total, elapsed: header.elapsed });
+            break;
+          case 'latent':
+            try {
+              if (header.preview) preview = header.preview;
+              const img = latentToImage(header, payloadToFloat32(header, payload), preview);
+              if (img) {
+                framesRef.current = img.frameData.map(px => new ImageData(new Uint8ClampedArray(px), img.width, img.height));
+                setFrameCount(img.frames);
+                drawFrame(0);
+                if (!shown) {
+                  shown = true;
+                  setShowPreview(true);
+                }
+              }
+            } catch {
+              /* a preview that cannot be drawn is skipped */
+            }
+            break;
+          case 'result': {
+            const item: ResultItem = {
+              request_id: header.request_id,
+              path: header.path,
+              kind: header.kind,
+              ext: header.ext,
+              seed: header.seed,
+              width: header.width,
+              height: header.height,
+              seconds: header.seconds,
+              steps: header.steps,
+              prompt: info.prompt,
+              arch: info.arch,
+            };
+            setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
+            setSelected(item);
+            setShowPreview(false);
+            break;
+          }
+          case 'error':
+            setError(header.cancelled ? 'Cancelled' : header.message);
+            break;
+          case 'end':
+            setStatusLine(header.status === 'done' ? 'Done' : header.status);
+            break;
+        }
+      },
+      abort.signal,
+    );
+  };
+
+  const begin = () => {
+    setRunning(true);
+    setError(null);
+    setProgress(null);
+    framesRef.current = [];
+    setFrameCount(1);
+    setFrameIdx(0);
+    const cv = canvasRef.current;
+    cv?.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+    const abort = new AbortController();
+    abortRef.current = abort;
+    return abort;
+  };
+  const end = () => {
+    setRunning(false);
+    abortRef.current = null;
+    requestIdRef.current = null;
+    try {
+      localStorage.removeItem(activeKey(server));
+    } catch {
+      /* unavailable */
+    }
+  };
+
+  const generate = async () => {
+    if (!ready || running || !model.name_or_path) return;
+    const abort = begin();
+    setStatusLine('Submitting');
+    sizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
+    try {
+      const res = await fetch(url(server, proxy('generate')), {
+        method: 'POST',
+        headers: { ...authHeaders(server), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: { ...model, arch, loras: activeLoras },
+          sample: { ...sample, seed: sample.seed === '' ? -1 : sample.seed },
+          stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 },
+        }),
+        signal: abort.signal,
+      });
+      if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+      const id = res.headers.get('x-request-id');
+      if (id) localStorage.setItem(activeKey(server), id);
+      await consume(res, abort);
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      end();
+    }
+  };
+
+  // reattach to a run already going on the engine (a reload, another tab)
+  const attached = useRef(new Set<string>());
+  const attach = async (id: string) => {
+    if (running || attached.current.has(id)) return;
+    attached.current.add(id);
+    const abort = begin();
+    requestIdRef.current = id;
+    setStatusLine('Reattaching…');
+    try {
+      const res = await fetch(url(server, proxy(`stream/${id}`)), { headers: authHeaders(server), signal: abort.signal });
+      if (!res.ok) throw new Error(res.status === 404 ? 'That generation is gone.' : `HTTP ${res.status}`);
+      await consume(res, abort);
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      end();
+    }
+  };
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  useEffect(() => {
+    if (!ready || running) return;
+    const id = localStorage.getItem(activeKey(server));
+    if (id) attachRef.current(id);
+  }, [ready]);
+  const busyRequest = health?.current?.request_id ?? null;
+  useEffect(() => {
+    if (ready && !running && busyRequest) attachRef.current(busyRequest);
+  }, [ready, running, busyRequest]);
+
+  const cancel = async () => {
+    const id = requestIdRef.current;
+    if (id) await post(server, proxy(`cancel/${id}`)).catch(() => undefined);
+    abortRef.current?.abort();
+  };
+  const cancelBusy = async () => {
+    if (busyRequest) await post(server, proxy(`cancel/${busyRequest}`)).catch(e => setError(String(e)));
+  };
+
+  // Ctrl/Cmd+Enter generates from anywhere on the page
+  const generateRef = useRef(generate);
+  generateRef.current = generate;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.repeat) {
+        e.preventDefault();
+        generateRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const deleteResults = async (items: ResultItem[]) => {
+    const paths = items.map(i => i.path);
+    try {
+      await post(server, '/api/inference/outputs/delete', { paths });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setResults(prev => {
+      const next = prev.filter(r => !paths.includes(r.path));
+      if (selected && paths.includes(selected.path)) {
+        setSelected(next[0] ?? null);
+        if (!next.length) setShowPreview(true);
+      }
+      return next;
+    });
+  };
+
+  const modality = entry?.modality ?? 'image';
+  const vram = health?.vram ? `${bytes(health.vram.used)} / ${bytes(health.vram.total)}` : null;
+  const engineLine = ready
+    ? health?.current
+      ? `Generating ${health.current.arch}`
+      : health?.active?.arch
+        ? `Idle · ${health.active.arch} loaded`
+        : 'Idle · no model loaded'
+    : status?.engine
+      ? `Engine ${status.engine.status}`
+      : 'Engine off';
+
+  return (
+    <div className="gen">
+      <PageHeader
+        title="Generate"
+        description="Images, video and audio with any model, and the LoRAs you trained, on a GPU server."
+        actions={
+          <div className="gen-head-actions">
+            {gpuServers.length > 1 && (
+              <label className="field-inline">
+                <span>On</span>
+                <Select value={server.id} onChange={e => onServer(e.target.value)} aria-label="GPU server">
+                  {gpuServers.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+            {isStopping ? (
+              <>
+                <button className="btn" disabled>
+                  <Loader2 className="spin" /> Stopping…
+                </button>
+                {stopping && now - stopping.since > 8000 && (
+                  <button className="btn btn-danger" onClick={forceStop}>
+                    <OctagonX /> Force stop
+                  </button>
+                )}
+              </>
+            ) : ready ? (
+              <button className="btn" onClick={stopEngine} disabled={busy}>
+                <Square /> Stop engine
+              </button>
+            ) : null}
+          </div>
+        }
+      />
+      <ErrorNote error={engineError ?? statusError} />
+
+      {!ready && (
+        <div className="card gen-start">
+          <Sparkles className="gen-start-icon" />
+          <h2>Inference engine</h2>
+          <p className="muted">
+            {isStarting
+              ? status?.engine?.status === 'queued'
+                ? 'Waiting for the GPU to be free (a run may be training on it).'
+                : 'Starting. The first model load downloads its weights, which can take a while.'
+              : "Start the engine on one of this server's GPUs. It keeps models loaded between generations and runs until you stop it."}
+          </p>
+          {isStarting ? (
+            <div className="row">
+              <button className="btn btn-primary" disabled>
+                <Loader2 className="spin" /> {status?.engine ? `Engine ${status.engine.status}…` : 'Starting…'}
+              </button>
+              <button className="btn" onClick={cancelStart}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <div className="row">
+              <Select value={gpuId} onChange={e => setGpuId(e.target.value)} aria-label="GPU">
+                {gpus.map(g => (
+                  <option key={g.index} value={String(g.index)}>
+                    GPU {g.index} · {g.name}
+                  </option>
+                ))}
+              </Select>
+              <button className="btn btn-primary" onClick={startEngine} disabled={busy}>
+                <Play /> Start engine
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className={`gen-body${ready ? '' : ' is-off'}`}>
+        <div className="gen-stage-col">
+          <div className="gen-stage">
+            <div className="gen-stage-bar">
+              {running && <Loader2 size={14} className="spin" />}
+              <span className="ellipsis">
+                {running
+                  ? statusLine
+                  : selected
+                    ? `${selected.arch} · seed ${selected.seed}${selected.seconds ? ` · ${selected.seconds.toFixed(1)}s${selected.steps ? ` / ${selected.steps} steps` : ''}` : ''}`
+                    : engineLine}
+              </span>
+              {progress && (
+                <span className="muted num">
+                  step {progress.step}
+                  {progress.total ? `/${progress.total}` : ''} · {progress.elapsed.toFixed(1)}s
+                </span>
+              )}
+              <span className="gen-spacer" />
+              {vram && <span className="muted num">VRAM {vram}</span>}
+              {running && (
+                <button className="btn btn-sm" onClick={cancel}>
+                  Cancel
+                </button>
+              )}
+              {!running && busyRequest && (
+                <>
+                  <span className="tone-warn">Engine busy: {health?.current?.arch}</span>
+                  <button className="btn btn-sm" onClick={cancelBusy}>
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+            {progress?.total ? (
+              <div className="gen-progress">
+                <span style={{ width: `${Math.min(100, (progress.step / progress.total) * 100)}%` }} />
+              </div>
+            ) : null}
+            <div className={`gen-canvas${showPreview ? '' : ' is-hidden'}`}>
+              <canvas ref={canvasRef} />
+              {!running && framesRef.current.length === 0 && <span className="muted">Your generation appears here.</span>}
+            </div>
+            {!showPreview && selected && (
+              <div className="gen-result">
+                {selected.kind === 'video' ? (
+                  <video key={selected.path} src={fileUrl(server, selected)} controls autoPlay loop />
+                ) : selected.kind === 'audio' ? (
+                  <div className="gen-audio">
+                    <p className="ellipsis" title={selected.prompt}>
+                      {selected.prompt}
+                    </p>
+                    <audio key={selected.path} src={fileUrl(server, selected)} controls autoPlay />
+                  </div>
+                ) : (
+                  <a href={fileUrl(server, selected)} target="_blank" rel="noreferrer">
+                    <img key={selected.path} src={fileUrl(server, selected)} alt={selected.prompt} />
+                  </a>
+                )}
+              </div>
+            )}
+            {error && <div className="gen-error">{error}</div>}
+          </div>
+          <div className="gen-history">
+            {running && (
+              <button type="button" className={`gen-thumb${showPreview ? ' is-on' : ''}`} onClick={() => setShowPreview(true)} title="Back to the live preview">
+                <canvas ref={thumbRef} />
+                <Loader2 size={12} className="spin gen-thumb-badge" />
+              </button>
+            )}
+            {!results.length && !running && <span className="muted">History</span>}
+            {results.map(r => (
+              <span key={`${r.request_id}-${r.path}`} className="gen-thumb-wrap">
+                <button
+                  type="button"
+                  className={`gen-thumb${selected?.path === r.path && !showPreview ? ' is-on' : ''}`}
+                  title={`${r.arch} · seed ${r.seed} · ${r.prompt}`}
+                  onClick={() => {
+                    setSelected(r);
+                    setShowPreview(false);
+                  }}
+                >
+                  {r.kind === 'video' ? <video src={fileUrl(server, r)} muted /> : r.kind === 'audio' ? <span className="muted">audio</span> : <img src={mediaUrl(server, r.path, true)} alt="" />}
+                </button>
+                <button type="button" className="gen-thumb-x" aria-label="Delete" title="Delete" onClick={() => deleteResults([r])}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            {results.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost gen-clear"
+                title="Delete all results"
+                aria-label="Delete all results"
+                onClick={() => confirm(`Delete all ${results.length} generated files from the server? This cannot be undone.`) && deleteResults(results)}
+              >
+                <Trash2 />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <aside className="gen-side">
+          <div className="gen-side-scroll">
+            <Card id="model" title="Model" subtitle={entry?.label ?? arch} cards={cards} setCards={setCards}>
+              <label className="field">
+                <span>Architecture</span>
+                <Select value={arch} onChange={e => applyArch(e.target.value)}>
+                  {archOptions.map(([group, list]) => (
+                    <optgroup key={group} label={group.charAt(0).toUpperCase() + group.slice(1)}>
+                      {list.map(a => (
+                        <option key={a.arch} value={a.arch}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </Select>
+              </label>
+              <label className="field">
+                <span>Name or path</span>
+                <input list="gen-nop" value={model.name_or_path ?? ''} placeholder="hub repo, local folder, or .safetensors" onChange={e => setModel(m => ({ ...m, name_or_path: e.target.value }))} />
+                <datalist id="gen-nop">{entry?.model?.name_or_path && <option value={entry.model.name_or_path} />}</datalist>
+              </label>
+              {'extras_name_or_path' in (entry?.model ?? {}) && (
+                <label className="field">
+                  <span>Extras name or path</span>
+                  <input value={model.extras_name_or_path ?? ''} onChange={e => setModel(m => ({ ...m, extras_name_or_path: e.target.value }))} />
+                </label>
+              )}
+              <div className="gen-two">
+                <label className="field">
+                  <span>Quantize transformer</span>
+                  <Select value={model.quantize ? model.qtype || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize: !!e.target.value, qtype: e.target.value || undefined }))}>
+                    <option value="">None (bf16)</option>
+                    {qtypeOptions.map(o => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label className="field">
+                  <span>Quantize text encoder</span>
+                  <Select value={model.quantize_te ? model.qtype_te || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize_te: !!e.target.value, qtype_te: e.target.value || undefined }))}>
+                    <option value="">None (bf16)</option>
+                    {qtypeOptions.map(o => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
+              <div className="checks">
+                <label className="check">
+                  <input type="checkbox" checked={!!model.low_vram} onChange={e => setModel(m => ({ ...m, low_vram: e.target.checked }))} />
+                  <span>Low VRAM</span>
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={!!model.layer_offloading} onChange={e => setModel(m => ({ ...m, layer_offloading: e.target.checked }))} />
+                  <span>Layer offloading</span>
+                </label>
+              </div>
+              {model.layer_offloading && (
+                <>
+                  <label className="field">
+                    <span>Transformer offload {Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}
+                      onChange={e => setModel(m => ({ ...m, layer_offloading_transformer_percent: Number(e.target.value) * 0.01 }))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Text encoder offload {Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}
+                      onChange={e => setModel(m => ({ ...m, layer_offloading_text_encoder_percent: Number(e.target.value) * 0.01 }))}
+                    />
+                  </label>
+                </>
+              )}
+            </Card>
+
+            <Card id="loras" title="LoRAs" subtitle={loras.length ? `${activeLoras.length}/${loras.length} active` : 'none'} cards={cards} setCards={setCards}>
+              {loras.map((l, i) => (
+                <div key={l.path} className={`gen-lora${l.disabled ? ' is-off' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={!l.disabled}
+                    aria-label={l.disabled ? 'Use this LoRA' : 'Bypass this LoRA'}
+                    onChange={() => setLoras(loras.map((x, j) => (j === i ? { ...x, disabled: !x.disabled } : x)))}
+                  />
+                  <span className="ellipsis" title={l.path}>
+                    {l.name}
+                  </span>
+                  <input
+                    type="number"
+                    step={0.05}
+                    min={-2}
+                    max={3}
+                    value={l.strength}
+                    aria-label="Strength"
+                    onChange={e => setLoras(loras.map((x, j) => (j === i ? { ...x, strength: Number.isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value) } : x)))}
+                  />
+                  <button type="button" className="btn btn-icon btn-ghost" aria-label="Remove" onClick={() => setLoras(loras.filter(x => x.path !== l.path))}>
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="btn btn-sm" onClick={() => setPickLora(true)}>
+                <Plus size={14} /> Add LoRA
+              </button>
+              <label
+                className="check"
+                title="Off: each LoRA is applied as an extra term, so strength changes and adding or removing a LoRA never reload the model. On: the deltas are merged into the weights (slightly faster per step; changing the set reloads)."
+              >
+                <input type="checkbox" checked={model.lora_mode === 'merge'} onChange={e => setModel(m => ({ ...m, lora_mode: e.target.checked ? 'merge' : 'hook' }))} />
+                <span>Merge into weights</span>
+              </label>
+            </Card>
+
+            <Card id="prompt" title="Prompt" cards={cards} setCards={setCards}>
+              {entry?.sampleTags ? (
+                Object.entries(entry.sampleTags).map(([k, tag]) => {
+                  const tags = tagsToObj(sample.prompt || '');
+                  const setTag = (v: unknown) => setSample(s => ({ ...s, prompt: objToTags({ ...tagsToObj(s.prompt || ''), [k]: v }) }));
+                  return (
+                    <label key={k} className="field">
+                      <span>{tag.title}</span>
+                      {tag.type === 'multiline' ? (
+                        <textarea rows={3} value={tags[k] ?? ''} onChange={e => setTag(e.target.value)} />
+                      ) : (
+                        <input type={tag.type === 'number' ? 'number' : 'text'} value={tags[k] ?? ''} onChange={e => setTag(tag.type === 'number' ? Number(e.target.value) : e.target.value)} />
+                      )}
+                    </label>
+                  );
+                })
+              ) : (
+                <label className="field">
+                  <span>Prompt</span>
+                  <textarea
+                    rows={5}
+                    value={sample.prompt ?? ''}
+                    placeholder={modality === 'audio' ? 'song description, lyrics, bpm…' : 'describe what to generate'}
+                    onChange={e => setSample(s => ({ ...s, prompt: e.target.value }))}
+                  />
+                </label>
+              )}
+              {(sample.guidance_scale ?? 4) > 1 && modality !== 'audio' && (
+                <label className="field">
+                  <span>Negative prompt</span>
+                  <textarea rows={2} value={sample.negative_prompt ?? ''} onChange={e => setSample(s => ({ ...s, negative_prompt: e.target.value }))} />
+                </label>
+              )}
+              <div className="gen-three">
+                {modality !== 'audio' && (
+                  <>
+                    <Num label="Width" value={sample.width ?? 1024} min={64} max={4096} onChange={v => setSample(s => ({ ...s, width: v }))} />
+                    <Num label="Height" value={sample.height ?? 1024} min={64} max={4096} onChange={v => setSample(s => ({ ...s, height: v }))} />
+                  </>
+                )}
+                <Num label="Steps" value={sample.num_inference_steps ?? 25} min={1} max={200} onChange={v => setSample(s => ({ ...s, num_inference_steps: v }))} />
+                <Num label="Guidance" value={sample.guidance_scale ?? 4} min={1} max={30} step={0.5} onChange={v => setSample(s => ({ ...s, guidance_scale: v }))} />
+                <Num label="Seed (-1 random)" value={sample.seed ?? -1} min={-1} onChange={v => setSample(s => ({ ...s, seed: v }))} />
+                {modality === 'audio' && sample.duration !== undefined && (
+                  <Num label="Duration (s)" value={sample.duration} min={1} max={600} onChange={v => setSample(s => ({ ...s, duration: v }))} />
+                )}
+                {modality === 'video' && (
+                  <>
+                    <Num label="Frames" value={sample.num_frames ?? 33} min={1} max={1000} onChange={v => setSample(s => ({ ...s, num_frames: v }))} />
+                    <Num label="FPS" value={sample.fps ?? 16} min={1} max={60} onChange={v => setSample(s => ({ ...s, fps: v }))} />
+                  </>
+                )}
+              </div>
+            </Card>
+          </div>
+          <div className="gen-action">
+            <button className="btn btn-primary" onClick={generate} disabled={!ready || running || !model.name_or_path} title="Ctrl/Cmd + Enter">
+              {running ? <Loader2 className="spin" /> : <Sparkles />} Generate
+            </button>
+            {running && (
+              <button className="btn" onClick={cancel}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </aside>
+      </div>
+      <EngineLog server={server} jobId={engineJob ?? starting} line={running ? statusLine || 'Generating' : error || engineLine} />
+      {pickLora && <LoraLibrary server={server} onClose={() => setPickLora(false)} onPick={addLora} />}
+    </div>
+  );
+}
+
+/** Upstream's GenerateFooter: the engine's state, and its job log on demand. */
+function EngineLog({ server, jobId, line }: { server: Server; jobId: string | null; line: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const pre = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (!open || !jobId) return;
+    let alive = true;
+    const load = () =>
+      get<{ text: string }>(server, `/v1/jobs/${jobId}/log?offset=-12000`)
+        .then(r => alive && setText(r.text))
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 3000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [open, jobId, server]);
+  useEffect(() => {
+    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
+  }, [text]);
+  return (
+    <div className="gen-log">
+      <button type="button" className="gen-log-head" aria-expanded={open} onClick={() => setOpen(o => !o)} disabled={!jobId}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="ellipsis">{line}</span>
+        <span className="muted">{jobId ? 'Engine log' : ''}</span>
+      </button>
+      {open && jobId && (
+        <pre ref={pre} className="code-block gen-log-body">
+          {text || 'No output yet.'}
+        </pre>
+      )}
+    </div>
+  );
+}

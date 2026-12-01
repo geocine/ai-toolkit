@@ -1,9 +1,9 @@
-import { Activity, Bell, BookOpen, Database, Images, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sun, Timer, X } from 'lucide-react';
+import { Activity, Bell, BookOpen, Database, Images, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sparkles, Sun, Timer, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { StudioApiNote } from './components/StudioApiNote';
 import { LifeBanner } from './components/LifeBanner';
-import { PageHeader, useLoad } from './components/ui';
+import { Empty, PageHeader, useLoad } from './components/ui';
 import { get, type Health } from './lib/api';
 import { adoptHome, getSession, isHosted, SIGNED_OUT, signOut, takeSignInError, type AuthSession } from './lib/auth';
 import { StudioProvider, useStudio } from './lib/context';
@@ -12,7 +12,7 @@ import { href, useRoute, type Route } from './lib/route';
 import { useTheme, type Theme } from './lib/theme';
 import { Lifecycle } from './pages/Lifecycle';
 import { NewRun } from './pages/NewRun';
-import { Presets } from './pages/Presets';
+import { PresetEdit, Presets } from './pages/Presets';
 import { RunView } from './pages/RunView';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
@@ -20,6 +20,7 @@ import { Monitor as GpuMonitor } from './pages/Monitor';
 import { UpdateNotice } from './components/UpdateNotice';
 import { McpPage } from './pages/Mcp';
 import { DatasetsPage } from './pages/Datasets';
+import { Generate } from './pages/Generate';
 import { Templates } from './pages/Templates';
 import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
@@ -30,6 +31,7 @@ import { Select } from './components/Select';
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
   { label: 'New run', icon: <Plus />, route: { page: 'new' }, match: ['new'] },
+  { label: 'Generate', icon: <Sparkles />, route: { page: 'generate' }, match: ['generate'] },
   { label: 'Datasets', icon: <Images />, route: { page: 'datasets' }, match: ['datasets'] },
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
@@ -142,125 +144,124 @@ function Shell() {
   const pending = !!active && !health;
   return (
     <ActiveMode.Provider value={{ mode: activeMode, pending }}>
-    {/* the studio API has no "when done": wait for health instead of asking it */}
-    <LifecycleProvider server={activeMode && activeMode !== 'studio-api' ? active : null}>
-    <div className="app">
-      <aside className={menu ? 'sidebar is-open' : 'sidebar'}>
-        <div className="sidebar-top">
-          <a className="brand" href={href({ page: 'runs' })}>
-            <Mark />
-            <span className="brand-name">Studio</span>
-            <span className="brand-sub">ai-toolkit</span>
-          </a>
-          <button
-            className="btn btn-ghost btn-icon menu-btn"
-            aria-label={menu ? 'Close menu' : 'Open menu'}
-            aria-expanded={menu}
-            onClick={() => setMenu(m => !m)}
-          >
-            {menu ? <X /> : <Menu />}
-          </button>
-        </div>
-        <div className="sidebar-body">
-          <nav className="nav">
-            {nav
-              // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
-              .filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')))
-              .map(t => {
-              const on = t.match.includes(route.page);
-              return (
-                <a key={t.label} href={href(t.route)} className={on ? 'nav-item is-active' : 'nav-item'} aria-current={on ? 'page' : undefined}>
-                  {t.icon}
-                  {t.label}
-                </a>
-              );
-            })}
-          </nav>
-          <div className="sidebar-foot">
-            <div className="server-pick">
-              <label htmlFor="server-pick">{hosted ? 'Train on' : 'Server'}</label>
-              {servers.length ? (
-                <>
-                  {hosted && servers.length === 1 ? (
-                    // hosted, nothing else to train on yet: a name, not a choice
-                    <span id="server-pick" className="server-pick-name">
-                      {servers[0].name}
-                    </span>
+      {/* the studio API has no "when done": wait for health instead of asking it */}
+      <LifecycleProvider server={activeMode && activeMode !== 'studio-api' ? active : null}>
+        <div className="app">
+          <aside className={menu ? 'sidebar is-open' : 'sidebar'}>
+            <div className="sidebar-top">
+              <a className="brand" href={href({ page: 'runs' })}>
+                <Mark />
+                <span className="brand-name">Studio</span>
+                <span className="brand-sub">ai-toolkit</span>
+              </a>
+              <button className="btn btn-ghost btn-icon menu-btn" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} onClick={() => setMenu(m => !m)}>
+                {menu ? <X /> : <Menu />}
+              </button>
+            </div>
+            <div className="sidebar-body">
+              <nav className="nav">
+                {nav
+                  // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
+                  .filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')))
+                  .map(t => {
+                    // hosted: the servers route shows the GPU servers page (the Servers item is hidden)
+                    const on = t.match.includes(route.page) || (hosted && route.page === 'servers' && t.route.page === 'monitor');
+                    return (
+                      <a key={t.label} href={href(t.route)} className={on ? 'nav-item is-active' : 'nav-item'} aria-current={on ? 'page' : undefined}>
+                        {t.icon}
+                        {t.label}
+                      </a>
+                    );
+                  })}
+              </nav>
+              <div className="sidebar-foot">
+                <div className="server-pick">
+                  <label htmlFor="server-pick">{hosted ? 'Train on' : 'Server'}</label>
+                  {servers.length ? (
+                    <>
+                      {hosted && servers.length === 1 ? (
+                        // hosted, nothing else to train on yet: a name, not a choice
+                        <span id="server-pick" className="server-pick-name">
+                          {servers[0].name}
+                        </span>
+                      ) : (
+                        <Select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
+                          {servers.map(s => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                      {active && <ServerStatus health={health ?? { data: null, error: null }} />}
+                    </>
                   ) : (
-                    <Select id="server-pick" value={active?.id ?? ''} onChange={e => setActiveId(e.target.value)}>
-                      {servers.map(s => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </Select>
+                    <a className="conn conn-none" href={href({ page: 'servers' })}>
+                      <span className="dot" aria-hidden />
+                      None yet, add one
+                    </a>
                   )}
-                  {active && <ServerStatus health={health ?? { data: null, error: null }} />}
-                </>
-              ) : (
-                <a className="conn conn-none" href={href({ page: 'servers' })}>
-                  <span className="dot" aria-hidden />
-                  None yet, add one
-                </a>
-              )}
+                </div>
+                <div className="theme-row">
+                  <span>Theme</span>
+                  <ThemeToggle />
+                </div>
+                <Account />
+              </div>
             </div>
-            <div className="theme-row">
-              <span>Theme</span>
-              <ThemeToggle />
-            </div>
-            <Account />
-          </div>
-        </div>
-      </aside>
-      {menu && <div className="scrim" onClick={() => setMenu(false)} aria-hidden />}
-      <main className="main">
-        <div className="page" key={route.page + (route.page === 'run' ? route.id : '')}>
-          {route.page !== 'lifecycle' && <LifeBanner />}
-          {route.page === 'runs' && (
-            <Trainer title="Runs">
-              <Runs />
-            </Trainer>
-          )}
-          {route.page === 'run' && (
-            <Trainer title="Run">
-              <RunView id={route.id} />
-            </Trainer>
-          )}
-          {route.page === 'new' && (
-            <Trainer title="New run">
-              <NewRun />
-            </Trainer>
-          )}
-          {route.page === 'presets' &&
-            (route.tab === 'data' ? (
-              activeMode === 'studio-api' ? (
-                <Presets tab="data" runsOnly />
-              ) : (
-                <Trainer title="Presets">
-                  <Presets tab="data" />
+          </aside>
+          {menu && <div className="scrim" onClick={() => setMenu(false)} aria-hidden />}
+          <main className="main">
+            <div className="page" key={route.page + (route.page === 'run' ? route.id : '')}>
+              {route.page !== 'lifecycle' && <LifeBanner />}
+              {route.page === 'runs' && (
+                <Trainer title="Runs">
+                  <Runs />
                 </Trainer>
-              )
-            ) : (
-              <Presets tab="settings" />
-            ))}
-          {route.page === 'lifecycle' && (
-            <Trainer title="When done">
-              <Lifecycle />
-            </Trainer>
-          )}
-          {route.page === 'monitor' && <GpuMonitor find={route.find} />}
-          {route.page === 'templates' && <Templates kind={route.kind} />}
-          {route.page === 'datasets' && <DatasetsPage name={route.name} />}
-          {route.page === 'notify' && <NotifyPage />}
-          {route.page === 'profiles' && <Profiles />}
-          {route.page === 'mcp' && <McpPage />}
-          {route.page === 'rent' && <Rent />}
-          {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
-          {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
+              )}
+              {route.page === 'run' && (
+                <Trainer title="Run">
+                  <RunView id={route.id} />
+                </Trainer>
+              )}
+              {route.page === 'generate' && <GenerateRoute hosted={hosted} activeMode={activeMode} />}
+              {route.page === 'new' && (
+                <Trainer title="New run">
+                  <NewRun />
+                </Trainer>
+              )}
+              {route.page === 'presets' &&
+                (route.edit ? (
+                  <PresetEdit id={route.edit} server={activeMode && activeMode !== 'studio-api' ? active : null} />
+                ) : route.tab === 'data' ? (
+                  activeMode === 'studio-api' ? (
+                    <Presets tab="data" runsOnly />
+                  ) : (
+                    <Trainer title="Presets">
+                      <Presets tab="data" />
+                    </Trainer>
+                  )
+                ) : (
+                  <Presets tab="settings" />
+                ))}
+              {route.page === 'lifecycle' && (
+                <Trainer title="When done">
+                  <Lifecycle />
+                </Trainer>
+              )}
+              {route.page === 'monitor' && <GpuMonitor find={route.find} />}
+              {route.page === 'templates' && <Templates kind={route.kind} />}
+              {route.page === 'datasets' && <DatasetsPage name={route.name} />}
+              {route.page === 'notify' && <NotifyPage />}
+              {route.page === 'profiles' && <Profiles />}
+              {route.page === 'mcp' && <McpPage />}
+              {route.page === 'rent' && <Rent />}
+              {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} activeMode={activeMode} />)}
+              {route.page === 'storage' && (active ? <Storage key={active.id} server={active} /> : <PageHeader title="Storage" description="Add a server first: storage is set on a server." />)}
+            </div>
+          </main>
         </div>
-      </main>
-    </div>
-    </LifecycleProvider>
+      </LifecycleProvider>
     </ActiveMode.Provider>
   );
 }
@@ -324,5 +325,44 @@ export function App() {
         <UpdateNotice />
       </StudioProvider>
     </AuthGate>
+  );
+}
+
+/**
+ * Generate runs on a GPU server: the active one, unless it is the studio API
+ * (no GPU), then the first GPU server the studio created. The page offers the
+ * others.
+ */
+function GenerateRoute({ hosted, activeMode }: { hosted: boolean; activeMode: Mode | null }) {
+  const { servers, active, setActiveId } = useStudio();
+  const gpu = hosted ? servers.filter(s => s.machine) : servers.filter(s => !(s.id === active?.id && activeMode === 'studio-api'));
+  const [pick, setPick] = useState<string | null>(null);
+  const server = gpu.find(s => s.id === pick) ?? gpu.find(s => s.id === active?.id) ?? gpu[0] ?? null;
+  if (!server) {
+    return (
+      <>
+        <PageHeader title="Generate" />
+        <Empty
+          icon={<Sparkles />}
+          action={
+            <a className="btn btn-primary" href={href({ page: 'monitor' })}>
+              Rent a GPU server
+            </a>
+          }
+        >
+          Inference runs on a GPU server. Rent one or add one, then come back here.
+        </Empty>
+      </>
+    );
+  }
+  return (
+    <Generate
+      server={server}
+      gpuServers={gpu}
+      onServer={id => {
+        setPick(id);
+        if (!hosted) setActiveId(id);
+      }}
+    />
   );
 }

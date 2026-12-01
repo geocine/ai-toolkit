@@ -253,6 +253,10 @@ var Ops = []Op{
 		Params: []Param{opt("arch", "string", "body", "arch name from templates.list"), opt("name", "string", "body", "job name"),
 			opt("datasets", "string[]", "body", "dataset names"),
 			opt("overrides", "Record<string, unknown>", "body", `e.g. {"config.process[0].train.steps": 1500}`)}},
+	{Group: "templates", Name: "switch", Method: "POST", Path: "/v1/templates/switch", Result: "RenderedTemplate",
+		Doc: "Move an existing job config to another arch and/or job type the way upstream's new-job form does (the arch's defaults, sections and dataset controls; a concept slider's slider block in or out), keeping every other setting. The studio's job editor does the same. Read `warnings`.",
+		Params: []Param{p("config", "JobConfig", "body", "the config to change"), opt("arch", "string", "body", "arch name from templates.list"),
+			opt("job_type", "string", "body", "diffusion_trainer or concept_slider")}},
 	{Group: "templates", Name: "fields", Method: "GET", Path: "/v1/templates/fields", Result: "TemplateFields",
 		Doc:    "Every key the trainer reads from a process config, per section (process, train, train.ema_config, model, network, save, sample, datasets[], ...), with the Python default and the source's comments; read from this server's ai-toolkit code, so it matches the trainer that runs. Use it to find a setting and the section it belongs in.",
 		Params: []Param{opt("section", "string", "query", "only this section and the ones nested in it, e.g. train")}},
@@ -266,6 +270,45 @@ var Ops = []Op{
 	{Group: "templates", Name: "example", Method: "GET", Path: "/v1/templates/examples/{name}", Result: "TemplateExampleConfig",
 		Doc:    "One example config, as written (yaml, with its comments) and parsed (config).",
 		Params: []Param{p("name", "string", "path", "name from templates.examples")}},
+
+	{Group: "files", Name: "hash", Method: "GET", Path: "/v1/files/hash", Result: "{ sha256: string; size: number; abs_path: string }",
+		Doc:    "A file's sha256 (cached by path, size and mtime). files.fetch on another server needs it.",
+		Params: []Param{p("root", "string", "query", "datasets | training | data | models"), p("path", "string", "query", "file path under the root")}},
+	{Group: "files", Name: "fetch", Method: "POST", Path: "/v1/files/fetch", Result: "FetchTask",
+		Doc: "Pull one model file from a URL into this server's models folder, server to server (202, a task: follow it with files.fetchStatus). " +
+			"To copy a LoRA from server A to this one: files.hash and links.create {path: \"/v1/files/content?root=...&path=...\", ttl_s: 900} on A, then this on B with the link's url. " +
+			"sha256 is required and checked before the file is put in place; an existing file is never overwritten (the same bytes are reused, another file of that name gets <name>-<sha8>); asking for a file already being fetched returns that task. " +
+			"Only public addresses are fetched. abs_path in the result is what inference.generate takes as model.loras[].path.",
+		Params: []Param{p("url", "string", "body", "http(s) URL of the file (a signed link)"), p("sha256", "string", "body", "the file's sha256"),
+			p("path", "string", "body", "where it goes under models, e.g. loras/my_lora.safetensors"), opt("root", "string", "body", "models (the only one)"),
+			opt("size", "number", "body", "expected size in bytes, for progress")}},
+	{Group: "files", Name: "fetches", Method: "GET", Path: "/v1/files/fetches", Result: "Items<FetchTask>", Doc: "Recent fetches on this server, newest first."},
+	{Group: "files", Name: "fetchStatus", Method: "GET", Path: "/v1/files/fetches/{id}", Result: "FetchTask", Doc: "One fetch: state running | done | failed, bytes/total, path, abs_path, reused, error.",
+		Params: []Param{p("id", "string", "path", "")}},
+	{Group: "loras", Name: "list", Method: "GET", Path: "/v1/loras", Result: "Items<Lora>",
+		Doc:    "The LoRA files on this server: each training run's saves (root training) and the models folder's loras/ (root models). abs_path goes in inference.generate's model.loras[].path; root+path name the file for files.hash and links.create.",
+		Params: []Param{opt("hash", "boolean", "query", "include each file's sha256 (hashes new files once; slow the first time)")}},
+
+	// inference (upstream's resident inference engine; start it with jobs.create {type: "inference", config: an InferenceEngine job} + jobs.start)
+	{Group: "inference", Name: "status", Method: "GET", Path: "/v1/inference/status", Result: "{ running: boolean; engine: object | null; engines: object[] }",
+		Doc:    "Whether an inference engine runs on this server. Start one with jobs.create {name: \"inference_engine_gpu0\", gpu_ids: \"0\", type: \"inference\", config: {job: \"extension\", config: {name, process: [{type: \"InferenceEngine\", device: \"cuda\", engine: {dtype: \"bf16\"}}]}}} then jobs.start; stop it with jobs.stop.",
+		Params: []Param{opt("job", "string", "query", "an engine's job id when several run")}},
+	{Group: "inference", Name: "health", Method: "GET", Path: "/v1/inference/health", Result: "object", Doc: "The engine's state: busy request, loaded model, VRAM, pooled components.",
+		Params: []Param{opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "models", Method: "GET", Path: "/v1/inference/models", Result: "object", Doc: "Every model arch the engine can run, with modality and defaults.",
+		Params: []Param{opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "queue", Method: "GET", Path: "/v1/inference/queue", Result: "object", Doc: "Queued and recent generation requests.",
+		Params: []Param{opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "generate", Method: "POST", Path: "/v1/inference/generate", Result: "object",
+		Doc: "Generate an image, video or audio clip. Pass wait: true for a JSON answer when done ({results: [{path, kind, seed, ...}]}); the files are under the engine's outputs (files.list root training). " +
+			"model: {arch, name_or_path, quantize, qtype, quantize_te, qtype_te, low_vram, loras: [{path: abs_path from loras.list, strength}], lora_mode: hook | merge}; sample: {prompt, negative_prompt, width, height, num_inference_steps, guidance_scale, seed (-1 random), num_frames, fps}.",
+		Params: []Param{p("model", "object", "body", ""), p("sample", "object", "body", ""), opt("wait", "boolean", "body", "true: answer with JSON when done"), opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "cancel", Method: "POST", Path: "/v1/inference/cancel/{request_id}", Result: "object", Doc: "Cancel a queued or running generation.",
+		Params: []Param{p("request_id", "string", "path", ""), opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "unload", Method: "POST", Path: "/v1/inference/unload", Result: "object", Doc: "Free the loaded model and every pooled component (VRAM).",
+		Params: []Param{opt("job", "string", "query", "")}},
+	{Group: "inference", Name: "deleteOutputs", Method: "POST", Path: "/v1/inference/outputs/delete", Result: "object", Doc: "Delete generated files.",
+		Params: []Param{p("paths", "string[]", "body", "the result paths")}},
 
 	// portable jobs
 	{Group: "portable", Name: "list", Method: "GET", Path: "/v1/portable/jobs", Result: "Items<PortableJob>",
@@ -549,6 +592,8 @@ type Dataset = { name: string; path: string; images: number; captions: number; s
 type DatasetItem = { file: string; caption: string | null; size: number; width?: number; height?: number };
 type DatasetDetail = Dataset & { items: DatasetItem[]; next_cursor: string | null; caption_job: Job | null; photo_job: Job | null; remote_task: RemoteTask | null };
 type RemoteTask = { kind: "send" | "caption"; machine_id: string; machine: string; remote: string; state: "copying" | "captioning" | "done" | "failed"; done: number; total: number; captioned: number; kept: number; detail: string; error: string; started_at: string; updated_at: string; captioner?: string };
+type FetchTask = { id: string; state: "running" | "done" | "failed"; source: string; root: string; path: string; abs_path: string; sha256: string; bytes: number; total: number; reused: boolean; error: string; started_at: string; ended_at: string | null };
+type Lora = { name: string; root: "training" | "models"; path: string; abs_path: string; run: string; size: number; modified: string; sha256?: string };
 type CaptionOption = { value: unknown; label: string };
 type Preflight = { ok: boolean; checks: { level: "block" | "warn" | "info"; message: string; fix?: string }[] };
 type Preset = { id: string; name: string; description?: string; builtIn?: boolean; edited?: boolean; base: JobConfig; defaults?: Record<string, unknown>; promptSets?: Record<string, string[]>; captionTemplates?: Record<string, string>; notes?: { title: string; body: string }[]; updated_at: number; deleted?: boolean };
