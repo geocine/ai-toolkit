@@ -56,6 +56,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "DELETE /v1/datasets/{name}", deleteDataset)
 	httpx.Handle(mux, "POST /v1/datasets/{name}/files", uploadDatasetFiles)
 	httpx.Handle(mux, "POST /v1/datasets/{name}/archive", uploadDatasetArchive)
+	httpx.Handle(mux, "GET /v1/datasets/{name}/archive", downloadDatasetArchive)
 	httpx.Handle(mux, "POST /v1/datasets/{name}/import", importDatasetURL)
 	httpx.Handle(mux, "PUT /v1/datasets/{name}/files/{file...}", putDatasetFile)
 	httpx.Handle(mux, "PUT /v1/datasets/{name}/captions/{file...}", putCaption)

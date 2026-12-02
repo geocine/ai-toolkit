@@ -127,6 +127,7 @@ var ops = []op{
 	{"POST", "/v1/inference/cancel/{request_id}", "inference", "Cancel a generation", []string{"job:string"}, "", 200, "object"},
 	{"POST", "/v1/inference/unload", "inference", "Free the loaded model", []string{"job:string"}, "", 200, "object"},
 	{"POST", "/v1/inference/outputs/delete", "inference", "Delete generated files", nil, "object", 200, "object"},
+	{"GET", "/v1/datasets/{name}/archive", "datasets", "The dataset as a zip (photos, captions, control images; no caches)", nil, "", 200, "binary"},
 	{"GET", "/v1/portable/jobs", "portable", "Portable jobs on a remote", []string{"remote:string"}, "", 200, "items:PortableJob"},
 	{"POST", "/v1/portable/import", "portable", "Import a job from a remote and continue it here", nil, "PortableImport", 201, "Job"},
 	{"GET", "/v1/portable/jobs/{name}/files", "portable", "A run's files on a remote, the finished LoRA first", []string{"remote:string"}, "", 200, "PortableFiles"},

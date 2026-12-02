@@ -3,11 +3,11 @@
 // crop tool, caption them with a model that runs on a GPU server (the photos
 // are copied there and the captions come back here), and send the dataset to
 // a GPU server to train on it.
-import { ArrowLeft, Crop, Images, Send, Sparkles, Upload } from 'lucide-react';
+import { ArrowLeft, Crop, Download, FileArchive, Images, Send, Sparkles, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { Select } from '../components/Select';
 import { Callout, Empty, ErrorNote, PageHeader, Progress, Section, useLoad } from '../components/ui';
-import { ApiError, call, get, mediaUrl, post, upload, type CaptionCatalog, type Dataset, type DatasetDetail, type DatasetItem, type Items, type Server } from '../lib/api';
+import { ApiError, call, get, mediaUrl, post, signedDownload, upload, url, type CaptionCatalog, type Dataset, type DatasetDetail, type DatasetItem, type Items, type Server } from '../lib/api';
 import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
 import { machines } from '../lib/provision';
@@ -52,6 +52,72 @@ export function DatasetsPage({ name }: { name?: string }) {
   return name ? <DatasetView server={owner} name={name} /> : <DatasetList server={owner} />;
 }
 
+interface ArchiveResult {
+  added: number;
+  skipped: string[];
+}
+
+/**
+ * Sends a zip of photos and captions into a dataset (POST
+ * /v1/datasets/{name}/archive, the raw zip as the body) with upload progress.
+ * The server unpacks it safely: captions stay beside their photos, one folder
+ * the zip wraps everything in is dropped, hidden and macOS files are skipped.
+ */
+function uploadZip(s: Server, name: string, file: File, onProgress: (done: number) => void): Promise<ArchiveResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url(s, `/v1/datasets/${enc(name)}/archive`));
+    if (s.token) xhr.setRequestHeader('Authorization', `Bearer ${s.token}`);
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    xhr.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded);
+    xhr.onerror = () => reject(new ApiError(0, 'network', 'upload failed: network error'));
+    xhr.onload = () => {
+      let body: any = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* empty */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as ArchiveResult);
+      else reject(new ApiError(xhr.status, body?.error?.code ?? 'http_' + xhr.status, body?.error?.message ?? xhr.statusText));
+    };
+    xhr.send(file);
+  });
+}
+
+const safeName = (raw: string) =>
+  raw
+    .trim()
+    .replace(/\.zip$/i, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^[._-]+/, '');
+
+/** A zip picker that sends the file into a dataset, with progress. */
+function ZipButton({ label, onFile, busy }: { label: string; onFile: (f: File) => void; busy: string | null }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept=".zip,application/zip"
+        hidden
+        onChange={e => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) onFile(f);
+        }}
+      />
+      <button type="button" className="btn" disabled={!!busy} onClick={() => input.current?.click()}>
+        <FileArchive />
+        {busy ?? label}
+      </button>
+    </>
+  );
+}
+
+const pct = (done: number, total: number) => `Uploading ${Math.round((done / Math.max(1, total)) * 100)}%`;
+
 function DatasetList({ server }: { server: Server }) {
   const list = useLoad(server, s => get<Items<Dataset>>(s, '/v1/datasets'), []);
   const [name, setName] = useState('');
@@ -71,6 +137,25 @@ function DatasetList({ server }: { server: Server }) {
     }
   };
   const items = list.data?.items ?? [];
+  const [zipBusy, setZipBusy] = useState<string | null>(null);
+  // a zip becomes a new dataset named after the file (made unique)
+  const importZip = async (f: File) => {
+    setError(null);
+    const base = safeName(name || f.name) || 'dataset';
+    const taken = new Set(items.map(d => d.name));
+    let n = base;
+    for (let i = 2; taken.has(n); i++) n = `${base}_${i}`;
+    try {
+      setZipBusy('Creating…');
+      await post(server, '/v1/datasets', { name: n });
+      await uploadZip(server, n, f, done => setZipBusy(pct(done, f.size)));
+      go({ page: 'datasets', name: n });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setZipBusy(null);
+    }
+  };
   return (
     <>
       <PageHeader
@@ -86,10 +171,12 @@ function DatasetList({ server }: { server: Server }) {
           }}
         >
           <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. jihan-faces" aria-label="Dataset name" maxLength={128} />
-          <button className="btn btn-primary" type="submit" disabled={!name.trim()}>
+          <button className="btn btn-primary" type="submit" disabled={!name.trim() || !!zipBusy}>
             Create
           </button>
+          <ZipButton label="Import a zip" busy={zipBusy} onFile={importZip} />
         </form>
+        <p className="muted dataset-zip-note">A zip of photos with their captions (a .txt of the same name beside each photo) imports as it is, ready to train.</p>
         <ErrorNote error={error} />
       </Section>
       <Section title="On this server">
@@ -127,6 +214,30 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   }, [task?.state, task?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tab, setTab] = useState<'photos' | 'crop' | 'captions' | 'send'>('photos');
   const ready = useLoad(server, s => machines(s, true).then(list => list.filter(m => m.status === 'ready')), []);
+  const [zipBusy, setZipBusy] = useState<string | null>(null);
+  const [zipNote, setZipNote] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<unknown>(null);
+  const addZip = async (f: File) => {
+    setZipError(null);
+    setZipNote(null);
+    try {
+      const r = await uploadZip(server, name, f, done => setZipBusy(pct(done, f.size)));
+      setZipNote(`${r.added} file${r.added === 1 ? '' : 's'} added from ${f.name}${r.skipped.length ? `; ${r.skipped.length} skipped (hidden or system files)` : ''}.`);
+      ds.reload();
+    } catch (e) {
+      setZipError(e);
+    } finally {
+      setZipBusy(null);
+    }
+  };
+  const exportZip = async () => {
+    setZipError(null);
+    try {
+      await signedDownload(server, `/v1/datasets/${enc(name)}/archive`);
+    } catch (e) {
+      setZipError(e);
+    }
+  };
 
   return (
     <>
@@ -134,13 +245,21 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
         title={name}
         description={d ? `${d.images} photo${d.images === 1 ? '' : 's'} · ${d.captions} captioned` : undefined}
         actions={
-          <a className="btn btn-ghost" href={href({ page: 'datasets' })}>
-            <ArrowLeft />
-            All datasets
-          </a>
+          <>
+            <ZipButton label="Add a zip" busy={zipBusy} onFile={addZip} />
+            <button type="button" className="btn" onClick={exportZip} disabled={!d?.images} title="Photos, captions and control images; caches are left out">
+              <Download />
+              Export as zip
+            </button>
+            <a className="btn btn-ghost" href={href({ page: 'datasets' })}>
+              <ArrowLeft />
+              All datasets
+            </a>
+          </>
         }
       />
-      <ErrorNote error={ds.error} />
+      <ErrorNote error={ds.error ?? zipError} />
+      {zipNote && <Callout kind="ok">{zipNote}</Callout>}
       {task && <TaskLine task={task} />}
       <div className="tabs" role="tablist" aria-label="Dataset">
         {(

@@ -7384,3 +7384,8 @@ a.runs-row:hover {
   overflow: auto;
   font-size: 12px;
 }
+
+.dataset-zip-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+}

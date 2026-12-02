@@ -151,6 +151,7 @@ with step 0 and no trainer progress yet).
   (then `_3`, ...) and skips the same content, and a `.txt` in the same request follows its image's new name; `skip`
   never overwrites
 - `POST /v1/datasets/{name}/archive` body = zip (or multipart `file`) → `{added: n, skipped: [..]}` (safe extraction: no traversal, no symlinks, size and count limits)
+- `GET /v1/datasets/{name}/archive` → the dataset as a zip (`<name>/` + photos, captions, control images; no `_latent_cache`-style caches, no hidden `.set_aside`), streamed; the same shape the POST takes back. Signable with `POST /v1/links` for a browser download, or for another server's `datasets/{name}/import {url}`.
 - `PUT /v1/datasets/{name}/files/{file...}` body = the file's bytes → item (creates or replaces it; may contain `/`; hidden names refused)
 - `POST /v1/datasets/{name}/import {url, file?, caption?}` → `{added, files: [..], skipped: [..]}`: the server downloads an http(s) URL; a zip is unpacked like `/archive`, an image/video is saved as `file` (default: from Content-Disposition or the URL, the extension sniffed from the bytes when missing) with `caption` written beside it
 - `POST /v1/datasets/{name}/caption {captioner?, model?, prompt?, recaption?, overrides?, gpu_ids?}` → 201 Job (type `caption`, ref the dataset folder) plus `warnings`, already queued:

@@ -81,6 +81,7 @@ var (
 	exactTargets  = []string{"/v1/files/content", "/v1/bundles/content"}
 	prefixTargets = []string{"/api/img/", "/api/files/", "/api/audio/art/"}
 	bundleTarget  = regexp.MustCompile(`^/v1/jobs/[^/]+/bundle$`)
+	datasetZip    = regexp.MustCompile(`^/v1/datasets/[^/]+/archive$`)
 )
 
 // Allowed reports whether a link may target the (escaped) path.
@@ -95,7 +96,7 @@ func Allowed(escapedPath string) bool {
 			return true
 		}
 	}
-	return bundleTarget.MatchString(escapedPath)
+	return bundleTarget.MatchString(escapedPath) || datasetZip.MatchString(escapedPath)
 }
 
 // ErrPath: the target is not a server path.
