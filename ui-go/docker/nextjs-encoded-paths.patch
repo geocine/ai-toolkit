@@ -1,0 +1,230 @@
+Upstream's Next.js app, as standalone mode runs it, with one fix: image and
+file URLs whose path a proxy decoded (%2F to /, then // collapsed) resolve
+again (ui/src/server/safePath.ts and its copy for the front file server).
+From the fix-ui-image-path-access branch (75e424a, 9cce095). The GPU image
+applies it over upstream's checkout and rebuilds the UI; ui/ in this repo
+stays upstream's. The build fails when it no longer applies, and skips it
+once upstream has the same change.
+
+diff --git a/ui/cron/fileServer.ts b/ui/cron/fileServer.ts
+index 5a8d964..00dd19e 100644
+--- a/ui/cron/fileServer.ts
++++ b/ui/cron/fileServer.ts
+@@ -35,6 +35,7 @@ import { loadEnvConfig, resetEnv } from '@next/env';
+ import prisma from './prisma';
+ import { defaultDatasetsFolder, defaultTrainFolder, defaultDataRoot, TOOLKIT_ROOT } from './paths';
+ import { isReadAuthorized } from './readKey';
++import { resolveAllowedPath } from './safePath';
+ 
+ const isDev = process.argv.includes('dev');
+ 
+@@ -303,28 +304,23 @@ async function serveFile(req: http.IncomingMessage, res: http.ServerResponse, pr
+       .map(decodeURIComponent)
+       .join('/');
+ 
+-    let resolvedFilePath = path.resolve(decodedFilePath);
+     const checkAllowed = (roots: Roots) => {
+       const dirs = isImg ? [roots.datasets, roots.training, roots.data] : [roots.datasets, roots.training];
+-      return {
+-        dirs,
+-        allowed: dirs.some(
+-          allowedDir => resolvedFilePath === allowedDir || resolvedFilePath.startsWith(allowedDir + path.sep),
+-        ),
+-      };
++      return { dirs, resolved: resolveAllowedPath(decodedFilePath, dirs) };
+     };
+-    let { dirs: allowedDirs, allowed: isAllowed } = checkAllowed(await getRoots());
+-    if (!isAllowed) {
++    let { dirs: allowedDirs, resolved } = checkAllowed(await getRoots());
++    if (!resolved) {
+       // The cached roots may be stale — settings can be changed from the UI at
+       // any moment. Re-fetch before denying so a just-updated path never 403s.
+-      ({ dirs: allowedDirs, allowed: isAllowed } = checkAllowed(await getRoots(true)));
++      ({ dirs: allowedDirs, resolved } = checkAllowed(await getRoots(true)));
+     }
+-    if (!isAllowed) {
+-      console.warn(`Access denied: ${resolvedFilePath} not in ${allowedDirs.join(', ')}`);
++    if (!resolved) {
++      console.warn(`Access denied: ${decodedFilePath} not in ${allowedDirs.join(', ')}`);
+       res.writeHead(403);
+       res.end('Access denied');
+       return true;
+     }
++    let resolvedFilePath = resolved;
+ 
+     // ?thumb=1 serves the 300x300 thumb from the sibling .thumbs folder
+     // (<name>.<ext>.png when the source has alpha, else <name>.<ext>.jpg),
+diff --git a/ui/cron/safePath.ts b/ui/cron/safePath.ts
+new file mode 100644
+index 0000000..18c69e2
+--- /dev/null
++++ b/ui/cron/safePath.ts
+@@ -0,0 +1,40 @@
++import path from 'path';
++
++function isWithinAllowedDirs(resolvedPath: string, allowedDirs: string[]) {
++  return allowedDirs.some(allowedDir => {
++    const resolvedAllowedDir = path.resolve(allowedDir);
++    return resolvedPath === resolvedAllowedDir || resolvedPath.startsWith(resolvedAllowedDir + path.sep);
++  });
++}
++
++/**
++ * Resolve a requested (already decoded) file path to an absolute path that is
++ * still under one of the allowed roots, or null when it is not.
++ *
++ * A path that arrives without its leading root (e.g. a proxy decoded `%2F` and
++ * collapsed the resulting `//`, so `/mnt/out/x.png` shows up as `mnt/out/x.png`)
++ * is retried against each allowed root's filesystem root.
++ *
++ * Mirrors src/server/safePath.ts used by the Next.js catch-all routes.
++ */
++export function resolveAllowedPath(filePath: string, allowedDirs: string[]) {
++  const candidates = [filePath];
++
++  if (!path.isAbsolute(filePath)) {
++    for (const allowedDir of allowedDirs) {
++      const root = path.parse(path.resolve(allowedDir)).root;
++      if (root) {
++        candidates.push(path.join(root, filePath));
++      }
++    }
++  }
++
++  for (const candidate of [...new Set(candidates)]) {
++    const resolved = path.resolve(candidate);
++    if (isWithinAllowedDirs(resolved, allowedDirs)) {
++      return resolved;
++    }
++  }
++
++  return null;
++}
+diff --git a/ui/src/app/api/audio/art/[...audioPath]/route.ts b/ui/src/app/api/audio/art/[...audioPath]/route.ts
+index e19e57c..e400799 100644
+--- a/ui/src/app/api/audio/art/[...audioPath]/route.ts
++++ b/ui/src/app/api/audio/art/[...audioPath]/route.ts
+@@ -4,6 +4,7 @@ import fs from 'fs';
+ import path from 'path';
+ import { getDatasetsRoot, getTrainingFolder, getDataRoot } from '@/server/settings';
+ import { catchAllToFilePath } from '@/server/catchAllPath';
++import { resolveAllowedPath } from '@/server/safePath';
+ 
+ /**
+  * Serves embedded album art from an MP3 file's ID3v2 tag.
+@@ -140,9 +141,8 @@ export async function GET(request: NextRequest, { params }: { params: { audioPat
+     const allowedDirs = [datasetRoot, trainingRoot, dataRoot];
+     // Resolve so `..` segments collapse, then verify still under an allowed root.
+     // Substring `.includes('..')` false-positives on filenames containing `..` as text.
+-    const resolved = path.resolve(filepath);
+-    const isAllowed = allowedDirs.some(d => resolved === d || resolved.startsWith(d + path.sep));
+-    if (!isAllowed) {
++    const resolved = resolveAllowedPath(filepath, allowedDirs);
++    if (!resolved) {
+       return new NextResponse('Access denied', { status: 403 });
+     }
+ 
+diff --git a/ui/src/app/api/files/[...filePath]/route.ts b/ui/src/app/api/files/[...filePath]/route.ts
+index 2508c28..a18f628 100644
+--- a/ui/src/app/api/files/[...filePath]/route.ts
++++ b/ui/src/app/api/files/[...filePath]/route.ts
+@@ -5,6 +5,7 @@ import path from 'path';
+ import { Readable } from 'stream';
+ import { getDatasetsRoot, getTrainingFolder } from '@/server/settings';
+ import { catchAllToFilePath } from '@/server/catchAllPath';
++import { resolveAllowedPath } from '@/server/safePath';
+ 
+ export async function GET(request: NextRequest, { params }: { params: { filePath: string | string[] } }) {
+   const { filePath } = await params;
+@@ -21,13 +22,10 @@ export async function GET(request: NextRequest, { params }: { params: { filePath
+     // Security check: resolve so `..` segments collapse, then verify still under
+     // an allowed root. Substring `.includes('..')` false-positives on filenames
+     // containing `..` as text (e.g. an ellipsis in a filename).
+-    const resolvedFilePath = path.resolve(decodedFilePath);
+-    const isAllowed = allowedDirs.some(
+-      allowedDir => resolvedFilePath === allowedDir || resolvedFilePath.startsWith(allowedDir + path.sep),
+-    );
++    const resolvedFilePath = resolveAllowedPath(decodedFilePath, allowedDirs);
+ 
+-    if (!isAllowed) {
+-      console.warn(`Access denied: ${resolvedFilePath} not in ${allowedDirs.join(', ')}`);
++    if (!resolvedFilePath) {
++      console.warn(`Access denied: ${decodedFilePath} not in ${allowedDirs.join(', ')}`);
+       return new NextResponse('Access denied', { status: 403 });
+     }
+ 
+diff --git a/ui/src/app/api/img/[...imagePath]/route.ts b/ui/src/app/api/img/[...imagePath]/route.ts
+index ec4a9d2..6eb45b0 100644
+--- a/ui/src/app/api/img/[...imagePath]/route.ts
++++ b/ui/src/app/api/img/[...imagePath]/route.ts
+@@ -5,6 +5,7 @@ import path from 'path';
+ import { Readable } from 'stream';
+ import { getDatasetsRoot, getTrainingFolder, getDataRoot } from '@/server/settings';
+ import { catchAllToFilePath } from '@/server/catchAllPath';
++import { resolveAllowedPath } from '@/server/safePath';
+ 
+ const contentTypeMap: { [key: string]: string } = {
+   // Images
+@@ -47,13 +48,10 @@ export async function GET(request: NextRequest, { params }: { params: { imagePat
+     // Security check: resolve the path so any `..` segments are collapsed,
+     // then ensure it's still under an allowed root. (Plain `.includes('..')`
+     // false-positives on filenames that contain `..` as text, e.g. an ellipsis.)
+-    let resolved = path.resolve(filepath);
+-    const isAllowed = allowedDirs.some(
+-      allowedDir => resolved === allowedDir || resolved.startsWith(allowedDir + path.sep),
+-    );
++    let resolved = resolveAllowedPath(filepath, allowedDirs);
+ 
+-    if (!isAllowed) {
+-      console.warn(`Access denied: ${resolved} not in ${allowedDirs.join(', ')}`);
++    if (!resolved) {
++      console.warn(`Access denied: ${filepath} not in ${allowedDirs.join(', ')}`);
+       return new NextResponse('Access denied', { status: 403 });
+     }
+ 
+diff --git a/ui/src/server/safePath.ts b/ui/src/server/safePath.ts
+new file mode 100644
+index 0000000..c0dd76f
+--- /dev/null
++++ b/ui/src/server/safePath.ts
+@@ -0,0 +1,40 @@
++import path from 'path';
++
++function isWithinAllowedDirs(resolvedPath: string, allowedDirs: string[]) {
++  return allowedDirs.some(allowedDir => {
++    const resolvedAllowedDir = path.resolve(allowedDir);
++    return resolvedPath === resolvedAllowedDir || resolvedPath.startsWith(resolvedAllowedDir + path.sep);
++  });
++}
++
++/**
++ * Resolve a requested (already decoded) file path to an absolute path that is
++ * still under one of the allowed roots, or null when it is not.
++ *
++ * A path that arrives without its leading root (e.g. a proxy decoded `%2F` and
++ * collapsed the resulting `//`, so `/mnt/out/x.png` shows up as `mnt/out/x.png`)
++ * is retried against each allowed root's filesystem root.
++ *
++ * Mirrored in cron/safePath.ts for the front file server.
++ */
++export function resolveAllowedPath(filePath: string, allowedDirs: string[]) {
++  const candidates = [filePath];
++
++  if (!path.isAbsolute(filePath)) {
++    for (const allowedDir of allowedDirs) {
++      const root = path.parse(path.resolve(allowedDir)).root;
++      if (root) {
++        candidates.push(path.join(root, filePath));
++      }
++    }
++  }
++
++  for (const candidate of [...new Set(candidates)]) {
++    const resolved = path.resolve(candidate);
++    if (isWithinAllowedDirs(resolved, allowedDirs)) {
++      return resolved;
++    }
++  }
++
++  return null;
++}

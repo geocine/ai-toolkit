@@ -3,8 +3,10 @@
 # The base is upstream's docker/Dockerfile built unchanged (see
 # ui-go/scripts/build_and_push.sh), so Python, CUDA, torch, Node and the
 # Prisma CLI all follow upstream after a rebase with no edits here. This layer
-# only adds the Go binary and swaps the UI launch at the end of upstream's
-# /start.sh for it.
+# adds the Go server and the studio, and makes the end of upstream's
+# /start.sh start one program by AITK_MODE: upstream's own app for
+# standalone (its UI rebuilt with nextjs-encoded-paths.patch), the Go server
+# for every other mode (ui-go/docker/start-go.sh).
 #
 # Build from the repo root:
 #   docker build -f ui-go/docker/Dockerfile --build-arg BASE_IMAGE=<upstream image> .
@@ -19,14 +21,6 @@ COPY ui-go/ ./
 ARG GIT_SHA=
 RUN CGO_ENABLED=0 go test ./internal/... && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/geocine/aitoolkit/handlers/v1.buildVersion=${GIT_SHA} -X github.com/geocine/aitoolkit/internal/mode.image=gpu" -o /out/aitk-server .
-
-# The frontend: whatever ui-go/web builds to dist/ is served at / by the Go server.
-FROM node:22-alpine AS web-build
-WORKDIR /web
-COPY ui-go/web/package.json ui-go/web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY ui-go/web/ ./
-RUN npm run build
 
 # The studio (ui-go/studio), served at /studio/ so one server URL works from a phone.
 FROM node:22-alpine AS studio-build
@@ -46,26 +40,37 @@ RUN npm run build
 FROM ${BASE_IMAGE}
 
 COPY --from=go-build /out/aitk-server /app/ai-toolkit/ui-go/aitk-server
-COPY --from=web-build /web/dist /app/ai-toolkit/ui-go/web/dist
 COPY --from=studio-build /repo/ui-go/studio/dist /app/ai-toolkit/ui-go/studio/dist
-COPY ui-go/docker/start-go.sh /tmp/start-go.sh
+COPY ui-go/docker/start-go.sh ui-go/docker/nextjs-encoded-paths.patch /tmp/ui-go/
 
-# Keep upstream's pod setup (ssh, env export) and replace only its final
-# "Starting AI Toolkit UI" step. Fail the build if upstream changed that step
-# rather than silently starting the Next UI.
-RUN sed -i 's/\r$//' /start.sh /tmp/start-go.sh && \
+# Keep upstream's pod setup (ssh, env export). Its final "Starting AI Toolkit
+# UI" step moves, unchanged, to /start-upstream-ui.sh, which start-go.sh runs
+# only for standalone; every other mode starts the Go server instead. Fail the
+# build if upstream changed that step rather than guess. Then patch upstream's
+# app for standalone and rebuild it: a patch that no longer applies fails the
+# build, one upstream already has is skipped.
+RUN sed -i 's/\r$//' /start.sh /tmp/ui-go/start-go.sh && \
     if ! grep -q '^echo "Starting AI Toolkit UI' /start.sh; then \
         echo 'upstream docker/start.sh no longer has the "Starting AI Toolkit UI" step; update ui-go/docker/Dockerfile' >&2; \
         exit 1; \
     fi && \
+    printf '#!/bin/bash\n' > /start-upstream-ui.sh && \
+    sed -n '/^echo "Starting AI Toolkit UI/,$p' /start.sh >> /start-upstream-ui.sh && \
     sed -i '/^echo "Starting AI Toolkit UI/,$d' /start.sh && \
-    cat /tmp/start-go.sh >> /start.sh && \
-    rm /tmp/start-go.sh && \
-    chmod +x /start.sh
+    cat /tmp/ui-go/start-go.sh >> /start.sh && \
+    chmod +x /start.sh /start-upstream-ui.sh && \
+    cd /app/ai-toolkit && \
+    if git apply --check -R /tmp/ui-go/nextjs-encoded-paths.patch 2>/dev/null; then \
+        echo 'upstream already has nextjs-encoded-paths.patch: skipped (delete the patch)'; \
+    else \
+        git apply --verbose /tmp/ui-go/nextjs-encoded-paths.patch && \
+        cd /app/ai-toolkit/ui && npm run build; \
+    fi && \
+    rm -rf /tmp/ui-go
 
 # A worker by default: reached only through its tunnel to the studio API that
-# launched it (AITK_STUDIO_API_URL). Set AITK_MODE=standalone for a server you
-# open directly, or studio for the studio and trainer on one node. The studio
+# launched it (AITK_STUDIO_API_URL). Set AITK_MODE=studio for the studio and
+# trainer on one node you open directly, or standalone for upstream's own app. The studio
 # API (no trainer) is its own image: this binary refuses AITK_MODE=studio-api.
 ENV AITK_MODE=worker
 EXPOSE 8675
