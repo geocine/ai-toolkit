@@ -209,7 +209,11 @@ full by `aitk_api` and in `studio/src/lib/photoTypes.ts`.
   backup, so `restore {all}` leaves it, and `restore {files: [it]}` puts it back in place of the photo made
   from it, which is removed while it is as the convert or bake left it; one changed since stays, and the
   original comes back beside it),
-  `rename_same_stem`, `face_crops {max?}`, `remove_face_crops`, `crop {crops: [{file, x, y, w, h, width?, height?}]}`
+  `rename_same_stem`, `rename {name, order?}` (every photo in the dataset, not the left-out ones,
+  becomes `<name>_001.<ext>`, `_002`, … by when it was taken (`order: "time"`, the default; undated
+  photos last, by name) or by its current name (`"name"`), caption and thumbnails along; a face crop
+  becomes `<its photo>__face`; decisions, the reference and the face check follow, being kept by
+  content; 400 when two photos share a stem or another file holds a new name), `face_crops {max?}`, `remove_face_crops`, `crop {crops: [{file, x, y, w, h, width?, height?}]}`
   (a window in fractions of the upright photo, scaled to `width` x `height`; the original is kept in `.set_aside/` like a convert). An unknown op is 400 listing the valid
   ops. With `apply`, 409 while a training run (queued, running or stopping) reads the dataset or a
   caption job writes it; a face check never blocks. Every change drops the photo's thumbnails and its

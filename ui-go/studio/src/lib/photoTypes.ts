@@ -39,6 +39,7 @@ export type PhotoFixOp =
   | { op: 'bake_orientation'; files?: string[] }
   | { op: 'convert'; files?: string[] }
   | { op: 'rename_same_stem' }
+  | { op: 'rename'; name: string; order?: 'time' | 'name' }
   | { op: 'face_crops'; max?: number }
   | { op: 'remove_face_crops' }
   | { op: 'crop'; crops: { file: string; x: number; y: number; w: number; h: number; width?: number; height?: number }[] };

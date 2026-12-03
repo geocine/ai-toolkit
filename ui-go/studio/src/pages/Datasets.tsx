@@ -4,7 +4,7 @@
 // captions beside them, and the tools as actions on it: add photos or a zip
 // (drop them anywhere), crop, caption with a model on a GPU server, train on
 // a GPU server, export as a zip.
-import { ArrowLeft, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { BulkCaptions } from '../components/BulkCaptions';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
@@ -383,7 +383,7 @@ function NewDataset({ server, files: first, taken, onClose }: { server: Server; 
 // ---- one dataset ----
 
 type View = 'photos' | 'captions';
-type Tool = 'crop' | 'caption' | 'train' | 'delete' | null;
+type Tool = 'crop' | 'caption' | 'train' | 'rename' | 'delete' | null;
 
 function DatasetView({ server, name }: { server: Server; name: string }) {
   const ds = useLoad(server, s => get<Detail>(s, `/v1/datasets/${enc(name)}?limit=5000`), [name]);
@@ -487,6 +487,10 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
                 <FileArchive />
                 Add a zip or photos
               </button>
+              <button role="menuitem" onClick={() => setTool('rename')} disabled={!images || busy}>
+                <TextCursorInput />
+                Rename photos…
+              </button>
               <button role="menuitem" onClick={exportZip} disabled={!images}>
                 <Download />
                 Export as zip
@@ -576,6 +580,17 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
       {tool === 'crop' && d && <CropDialog server={server} d={d} onClose={() => setTool(null)} onDone={changed} />}
       {tool === 'caption' && d && <CaptionDialog server={server} d={d} gpus={ready.data ?? []} onClose={() => setTool(null)} onStarted={ds.reload} />}
       {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
+      {tool === 'rename' && (
+        <RenamePhotos
+          server={server}
+          name={name}
+          onClose={() => setTool(null)}
+          onDone={n => {
+            setNote(`Renamed ${plural(n, 'photo')}. Captions and your choices moved with them.`);
+            changed();
+          }}
+        />
+      )}
       {tool === 'delete' && <DeleteDataset server={server} name={name} images={images} onClose={() => setTool(null)} onExport={exportZip} />}
     </div>
   );
@@ -604,6 +619,108 @@ function TaskLine({ task }: { task: RemoteTask }) {
       <Progress value={copying ? task.done : 0} max={copying ? task.total : null} indeterminate={!copying} />
       <small className="muted">This server runs it: you can close the page.</small>
     </div>
+  );
+}
+
+/**
+ * Renames every photo in the dataset to <name>_001, _002, … (photos.fix
+ * rename): the server's preview first, then one click. Photos sharing a
+ * name are split first (rename_same_stem), since they share one caption.
+ */
+function RenamePhotos({ server, name, onClose, onDone }: { server: Server; name: string; onClose: () => void; onDone: (n: number) => void }) {
+  const [base, setBase] = useState(
+    () =>
+      name
+        .replace(/[^\p{L}\p{N} _.-]+/gu, '_')
+        .replace(/^[^\p{L}\p{N}]+/u, '')
+        .slice(0, 80) || 'photo',
+  );
+  const [order, setOrder] = useState<'time' | 'name'>('time');
+  const [changes, setChanges] = useState<{ file: string; op: string; to?: string }[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const clean = base.trim();
+  const ops = (): PhotoFixOp[] => [{ op: 'rename_same_stem' }, { op: 'rename', name: clean, order }];
+  // the server's preview, a moment after the last keystroke
+  useEffect(() => {
+    setChanges(null);
+    setError(null);
+    if (!clean) return;
+    let live = true;
+    const t = setTimeout(() => {
+      fixPhotos(server, name, { ops: ops(), apply: false }).then(
+        r => live && setChanges(r.changes),
+        e => live && setError(e),
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [clean, order]); // eslint-disable-line react-hooks/exhaustive-deps
+  const renames = changes?.filter(c => c.op === 'rename') ?? [];
+  const split = changes?.filter(c => c.op === 'rename_same_stem').length ?? 0;
+  const apply = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fixPhotos(server, name, { ops: ops(), apply: true });
+      onDone(r.changes.filter(c => c.op === 'rename').length);
+      onClose();
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 409 ? new Error('A training run or a caption job is using this dataset. Rename when it ends.') : e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title="Rename photos"
+      description="Every photo gets the same name and a number. Its caption goes with it, and so does anything you decided about it. Left-out photos keep their names."
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={busy || !changes || !renames.length} onClick={apply}>
+            {busy ? 'Renaming…' : changes && !renames.length ? 'Already named so' : `Rename ${plural(renames.length, 'photo')}`}
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <label className="field">
+          <span>Name</span>
+          <input value={base} autoFocus maxLength={80} onChange={e => setBase(e.target.value)} onKeyDown={e => e.key === 'Enter' && changes && renames.length && !busy && apply()} />
+          <small className="muted">
+            {clean || 'name'}_001, {clean || 'name'}_002, …
+          </small>
+        </label>
+        <label className="field">
+          <span>Order</span>
+          <Select value={order} onChange={e => setOrder(e.target.value as 'time' | 'name')}>
+            <option value="time">When taken (photos without a date last)</option>
+            <option value="name">Current name</option>
+          </Select>
+        </label>
+      </div>
+      <ErrorNote error={error} />
+      {renames.length > 0 && (
+        <ul className="rename-list">
+          {renames.slice(0, 8).map(c => (
+            <li key={c.file}>
+              <span className="mono muted">{c.file}</span>
+              <ArrowRight aria-hidden />
+              <span className="mono">{c.to}</span>
+            </li>
+          ))}
+          {renames.length > 8 && <li className="muted">and {renames.length - 8} more</li>}
+        </ul>
+      )}
+      {split > 0 && <p className="quiet-note">{plural(split, 'photo')} sharing a name with another get their own name first, each with a copy of the caption.</p>}
+      {!error && clean && !changes && <p className="quiet-note">Working out the new names…</p>}
+    </Dialog>
   );
 }
 

@@ -334,6 +334,10 @@ type FixOp struct {
 	N     int      `json:"n,omitempty"`
 	Max   int      `json:"max,omitempty"`
 	Crops []Crop   `json:"crops,omitempty"`
+	// Name and Order are the rename op's: the new base name (photos become
+	// <name>_001, _002, …) and "time" (when taken, then by name) or "name".
+	Name  string `json:"name,omitempty"`
+	Order string `json:"order,omitempty"`
 }
 
 // Crop is one photo's crop window for the crop op: a rectangle in fractions
@@ -351,7 +355,7 @@ type Crop struct {
 
 // FixOps are the valid op names, in the order the 400 lists them.
 var FixOps = []string{"set_aside", "restore", "set_aside_flagged", "keep_best", "bake_orientation",
-	"convert", "rename_same_stem", "face_crops", "remove_face_crops", "crop"}
+	"convert", "rename_same_stem", "rename", "face_crops", "remove_face_crops", "crop"}
 
 // DefaultSetAsideFlags is set_aside_flagged without flags.
 var DefaultSetAsideFlags = []Flag{FlagDuplicate, FlagTiny, FlagUnreadable}

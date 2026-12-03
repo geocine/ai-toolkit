@@ -187,6 +187,8 @@ func (f *fixer) run(op FixOp) error {
 		return f.convert(op.Files)
 	case "rename_same_stem":
 		return f.renameSameStem()
+	case "rename":
+		return f.rename(op.Name, op.Order)
 	case "face_crops":
 		return f.faceCrops(op.Max)
 	case "remove_face_crops":
