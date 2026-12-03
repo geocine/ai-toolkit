@@ -405,25 +405,6 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
                         {t.ok ? 'The bucket answers.' : t.detail}
                       </p>
                     )}
-                    {(() => {
-                      const k = keys[r.id];
-                      if (!k || k === 'pending') return null;
-                      if ('error' in k && typeof k.error === 'string' && Object.keys(k).length === 1) return <p className="task-error">{k.error}</p>;
-                      const entries = Object.entries(k as Record<string, string>);
-                      if (!entries.length) return <p className="task-meta">No keys are stored for this one.</p>;
-                      return (
-                        <dl className="storage-keys">
-                          {entries.map(([name, v]) => (
-                            <div key={name}>
-                              <dt>{keyLabels[name] ?? name}</dt>
-                              <dd className="mono">
-                                {name === 'access_key_id' ? v : masked(v)} <CopySecret value={v} />
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                      );
-                    })()}
                   </div>
                   <div className="task-actions">
                     <button className="btn btn-sm btn-ghost" onClick={() => test(r)} disabled={t === 'pending'}>
@@ -432,7 +413,14 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
                     {r.kind !== 'fs' && (
                       <button className="btn btn-sm btn-ghost" onClick={() => toggleKeys(r)} disabled={keys[r.id] === 'pending'} aria-expanded={!!keys[r.id] && keys[r.id] !== 'pending'}>
                         <KeyRound />
-                        {keys[r.id] === 'pending' ? 'Reading…' : keys[r.id] ? 'Hide keys' : 'Show keys'}
+                        {/* every label takes the same room, so the buttons beside it don't shift */}
+                        <span className="same-width">
+                          {['Show keys', 'Hide keys', 'Reading…'].map(l => (
+                            <span key={l} aria-hidden={l !== (keys[r.id] === 'pending' ? 'Reading…' : keys[r.id] ? 'Hide keys' : 'Show keys')}>
+                              {l}
+                            </span>
+                          ))}
+                        </span>
                       </button>
                     )}
                     {dflt !== r.name ? (
@@ -449,6 +437,25 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
                       Remove
                     </button>
                   </div>
+                  {(() => {
+                    const k = keys[r.id];
+                    if (!k || k === 'pending') return null;
+                    if ('error' in k && typeof k.error === 'string' && Object.keys(k).length === 1) return <p className="task-error">{k.error}</p>;
+                    const entries = Object.entries(k as Record<string, string>);
+                    if (!entries.length) return <p className="task-meta">No keys are stored for this one.</p>;
+                    return (
+                      <dl className="storage-keys">
+                        {entries.map(([name, v]) => (
+                          <div key={name}>
+                            <dt>{keyLabels[name] ?? name}</dt>
+                            <dd className="mono">
+                              {name === 'access_key_id' ? v : masked(v)} <CopySecret value={v} />
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    );
+                  })()}
                 </li>
               );
             })}

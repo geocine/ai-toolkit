@@ -4664,10 +4664,42 @@ a.runs-row:hover {
   font-size: 12px;
 }
 
+/* labels that swap in place, sized to the widest: only the current one shows */
+.same-width {
+  display: inline-grid;
+}
+
+.same-width > * {
+  grid-area: 1 / 1;
+}
+
+.same-width > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
+/* shown keys take a line of their own under the row, so its buttons stay put */
+.storage-row {
+  flex-wrap: wrap;
+}
+
+.storage-row > .storage-keys,
+.storage-row > .task-meta,
+.storage-row > .task-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* the access key on the left, the secret on the right */
 .storage-keys {
   display: grid;
-  gap: 6px;
-  margin-top: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 6px 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.storage-keys dd {
+  overflow-wrap: anywhere;
 }
 
 .storage-keys dt {
