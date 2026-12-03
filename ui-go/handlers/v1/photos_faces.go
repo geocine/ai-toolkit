@@ -35,7 +35,9 @@ var faceJobMu sync.Mutex
 // check of the folder is queued or running; 400 over
 // photocheck.MaxFaceJob photos. Like Auto caption it never auto-resumes,
 // syncs or uploads. Reviews (photos/check) read the result in once it
-// completes.
+// completes. With machine_id the check runs on that GPU server instead
+// (remoteFaces: 202 with the dataset's remote task), which is the only way
+// on the studio API (no Python here).
 func checkFaces(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	name := r.PathValue("name")
@@ -44,7 +46,8 @@ func checkFaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Text bool `json:"text"`
+		Text      bool   `json:"text"`
+		MachineID string `json:"machine_id"`
 	}
 	// the body is optional: no body checks faces without text
 	body, err := io.ReadAll(io.LimitReader(r.Body, v1api.MaxJSONBody))
@@ -64,6 +67,14 @@ func checkFaces(w http.ResponseWriter, r *http.Request) {
 	files, convertible, err := photocheck.FaceFiles(ctx, dir)
 	if err != nil {
 		photoFail(w, r, err)
+		return
+	}
+	if strings.TrimSpace(b.MachineID) != "" {
+		remoteFaces(w, r, name, dir, b.MachineID, b.Text)
+		return
+	}
+	if !photocheck.FacesAvailable {
+		v1api.Fail(w, v1api.CodeConflict, "The face check runs on a GPU server here: pass machine_id, a ready GPU server, to check there.")
 		return
 	}
 	modelsPath, err := settings.ModelsPath(ctx)

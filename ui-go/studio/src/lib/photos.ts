@@ -34,11 +34,7 @@ function workersMeasure(): boolean {
  * order of files; onProgress counts finished files, and onResult gets each
  * file's result as it finishes (in finishing order; r.id is its index).
  */
-export async function measureFiles(
-  files: File[],
-  onProgress: (done: number, total: number) => void,
-  onResult?: (r: WorkOut) => void,
-): Promise<WorkOut[]> {
+export async function measureFiles(files: File[], onProgress: (done: number, total: number) => void, onResult?: (r: WorkOut) => void): Promise<WorkOut[]> {
   const out: WorkOut[] = new Array(files.length);
   const sha = !!globalThis.crypto?.subtle;
   let done = 0;
@@ -130,11 +126,7 @@ export function assessFailure(e: unknown): unknown {
 }
 
 /** The stored photos' review. pending > 0 means analysis is still running: call again. */
-export function checkPhotos(
-  server: Server,
-  dataset: string,
-  q: { kind?: PhotoKind; resolution?: number[]; pick?: number; wait_ms?: number },
-): Promise<PhotoReview> {
+export function checkPhotos(server: Server, dataset: string, q: { kind?: PhotoKind; resolution?: number[]; pick?: number; wait_ms?: number }): Promise<PhotoReview> {
   const p = new URLSearchParams();
   if (q.kind) p.set('kind', q.kind);
   if (q.resolution?.length) p.set('resolution', q.resolution.join(','));
@@ -145,11 +137,7 @@ export function checkPhotos(
 }
 
 /** Previews the fix ops (or applies them with apply: true) and returns the new review. */
-export function fixPhotos(
-  server: Server,
-  dataset: string,
-  body: { ops: PhotoFixOp[]; files?: string[]; apply?: boolean; resolution?: number[] },
-): Promise<PhotoFix> {
+export function fixPhotos(server: Server, dataset: string, body: { ops: PhotoFixOp[]; files?: string[]; apply?: boolean; resolution?: number[] }): Promise<PhotoFix> {
   return post<PhotoFix>(server, photosPath(dataset, 'fix'), body);
 }
 
@@ -163,7 +151,11 @@ export function forgetPhotos(server: Server, dataset: string): Promise<void> {
   return del<void>(server, photosPath(dataset, 'analysis'));
 }
 
-/** Starts the face check, a photo_faces job on the server's CPU queue. */
-export function checkFaces(server: Server, dataset: string, body?: { text?: boolean }): Promise<Job & { warnings: string[] }> {
+/**
+ * Starts the face check, a photo_faces job on the server's CPU queue. With
+ * machine_id (the studio API) it runs on that GPU server and answers the
+ * dataset's remote task, not a job.
+ */
+export function checkFaces(server: Server, dataset: string, body?: { text?: boolean; machine_id?: string }): Promise<Job & { warnings: string[] }> {
   return post<Job & { warnings: string[] }>(server, photosPath(dataset, 'faces'), body ?? {});
 }

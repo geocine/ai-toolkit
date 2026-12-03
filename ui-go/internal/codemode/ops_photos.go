@@ -36,7 +36,8 @@ var photoOps = []Op{
 	{Group: "datasets", Name: "forgetPhotos", Method: "DELETE", Path: "/v1/datasets/{name}/photos/analysis", Result: "null",
 		Doc:    "Forget this dataset's photo analysis: scores, face results, face-to-face similarities, reference and decisions. Photos are untouched.",
 		Params: []Param{p("name", "string", "path", "")}},
-	{Group: "datasets", Name: "checkFaces", Method: "POST", Path: "/v1/datasets/{name}/photos/faces", Result: "Job & { warnings: string[] }",
-		Doc:    "Find faces, other people and look-alikes: a photo_faces job on the server's CPU queue (runs beside training; about a minute for 30 photos; model download 39 MB once). Only for photos of yourself or of someone who agreed. Poll datasets.get photo_job, then checkPhotos. 409 while one runs.",
-		Params: []Param{p("name", "string", "path", ""), opt("text", "boolean", "body", "also look for text and watermarks (downloads 2 MB more once)")}},
+	{Group: "datasets", Name: "checkFaces", Method: "POST", Path: "/v1/datasets/{name}/photos/faces", Result: "(Job & { warnings: string[] }) | RemoteTask",
+		Doc:    "Find faces, other people and look-alikes: a photo_faces job on the server's CPU queue (runs beside training; about a minute for 30 photos; model download 39 MB once). Only for photos of yourself or of someone who agreed. Poll datasets.get photo_job, then checkPhotos. 409 while one runs. On the studio API (checkPhotos faces.on_gpu) pass machine_id, a ready GPU server: the photos are copied there, checked, and the result kept here; it answers the dataset's remote_task (kind faces), and checkPhotos faces.state follows it.",
+		Params: []Param{p("name", "string", "path", ""), opt("text", "boolean", "body", "also look for text and watermarks (downloads 2 MB more once)"),
+			opt("machine_id", "string", "body", "a ready GPU server to run the check on (the studio API's only way)")}},
 }

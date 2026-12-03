@@ -48,7 +48,7 @@ export type PhotoGroup = { id: string; kind: 'duplicate' | 'similar' | 'burst'; 
 export type PhotoCoverage = { basis: ('pixels' | 'exif' | 'captions' | 'faces')[]; shot?: Record<string, number>; yaw?: Record<string, number>;
   dated: number; sessions: number; largest_session: number; span_days: number;
   outfits?: Record<string, number>; places?: Record<string, number>; light?: Record<string, number> };
-export type PhotoFaces = { available: boolean; state: 'none' | 'queued' | 'running' | 'done' | 'failed' | 'stopped'; checked: number;
+export type PhotoFaces = { available: boolean; on_gpu: boolean; machine?: string; detail?: string; error?: string; state: 'none' | 'queued' | 'running' | 'done' | 'failed' | 'stopped'; checked: number;
   stale: boolean; added: number; job_id?: string; job: unknown | null; skipped?: string[] };
 export type PhotoPick = { n: number; kept: string[]; left_out: { file: string; reason: string }[]; note?: string };
 export type PhotoReview = {

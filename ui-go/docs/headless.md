@@ -228,9 +228,15 @@ full by `aitk_api` and in `studio/src/lib/photoTypes.ts`.
 - `DELETE /v1/datasets/{name}/photos/analysis` → 204: forgets the dataset's scores, face results,
   face-to-face similarities, reference and decisions. The photos stay. Deleting the dataset forgets them too.
   Scores and face results for photos that another dataset also holds are kept for that dataset.
-- `POST /v1/datasets/{name}/photos/faces {text?}` → 201 Job (type `photo_faces`, ref the dataset folder,
-  `gpu_ids` `cpu`) plus `warnings`, already queued: the face check (below). 409 while one is queued,
-  running or stopping for the dataset; 400 when it has no photos or more than 2,000 (split the dataset).
+- `POST /v1/datasets/{name}/photos/faces {text?, machine_id?}` → 201 Job (type `photo_faces`, ref the
+  dataset folder, `gpu_ids` `cpu`) plus `warnings`, already queued: the face check (below). 409 while one
+  is queued, running or stopping for the dataset; 400 when it has no photos or more than 2,000 (split the
+  dataset). With `machine_id` it runs on that GPU server instead and answers 202 with the dataset's
+  `remote_task` (kind `faces`); the studio API (reviews say `faces.on_gpu`) has only this way, and
+  answers 409 without it.
+- `GET /v1/datasets/{name}/photos/faces` → the newest face check: `state`, and once it is done its rows
+  by sha256 (`items`), the face matrix (`identity`), the shas it covered (`checked`) and every photo's
+  sha (`files`). A finished check is read in first. The studio API reads this back from its GPU server.
 
 Leaving a photo out moves it, with its caption and thumbnail, to `<dataset>/.set_aside/<file>`; nothing
 is deleted. The trainer, the captioner, the dataset listing, bundles and portable sync skip dot folders,

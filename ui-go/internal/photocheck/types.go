@@ -396,14 +396,21 @@ type Coverage struct {
 
 // FacesState is the face check's state for a dataset.
 type FacesState struct {
-	Available bool     `json:"available"`
-	State     string   `json:"state"` // none queued running done failed stopped
-	Checked   int      `json:"checked"`
-	Stale     bool     `json:"stale"`
-	Added     int      `json:"added"`
-	JobID     string   `json:"job_id,omitempty"`
-	Job       any      `json:"job"` // the handler fills in the Job view; null otherwise
-	Skipped   []string `json:"skipped,omitempty"`
+	Available bool `json:"available"`
+	// OnGPU: this server runs the check on a GPU server it rents (the studio
+	// API): POST .../photos/faces with machine_id. Machine names the one a
+	// check runs or ran on, Detail says how far it is, Error why it failed.
+	OnGPU   bool     `json:"on_gpu"`
+	Machine string   `json:"machine,omitempty"`
+	Detail  string   `json:"detail,omitempty"`
+	Error   string   `json:"error,omitempty"`
+	State   string   `json:"state"` // none queued running done failed stopped
+	Checked int      `json:"checked"`
+	Stale   bool     `json:"stale"`
+	Added   int      `json:"added"`
+	JobID   string   `json:"job_id,omitempty"`
+	Job     any      `json:"job"` // the handler fills in the Job view; null otherwise
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // LeftOut is one photo the pick left out, with a reason in plain words.

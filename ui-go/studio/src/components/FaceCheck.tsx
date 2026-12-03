@@ -3,15 +3,20 @@ import { useEffect, useState } from 'react';
 import { get, type DatasetDetail, type Job, type Server } from '../lib/api';
 import { checkFaces, forgetPhotos } from '../lib/photos';
 import type { PhotoReview } from '../lib/photoTypes';
+import { machines } from '../lib/provision';
+import { href } from '../lib/route';
 import { Confirm } from './Dialog';
-import { Callout, ErrorNote, Progress } from './ui';
+import { Select } from './Select';
+import { Callout, ErrorNote, Progress, useLoad } from './ui';
 
 // The face check (PHOTO-PLAN 13.1 item 4, section 0 decision 6): nothing
 // biometric runs without this click and its consent line. It is a
 // photo_faces job on the server's CPU queue; this follows the dataset's
 // photo_job while it runs, then asks for the review again. Hidden until the
 // server can run it (review.faces.available) and for sets that are not of a
-// person.
+// person. The studio API (review.faces.on_gpu) has no Python: it runs the
+// check on a GPU server it rents and keeps the result, and this follows the
+// dataset's remote_task instead of a job.
 
 const busyStates = new Set(['queued', 'starting', 'running', 'stopping']);
 
@@ -24,6 +29,12 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
   const [warnings, setWarnings] = useState<string[]>([]);
   const [ask, setAsk] = useState(false);
   const running = (!!job && busyStates.has(job.state)) || ((faces.state === 'queued' || faces.state === 'running') && !job);
+  // on a GPU server: the ready ones, and the one picked
+  const onGpu = faces.on_gpu && !faces.available;
+  const gpus = useLoad(onGpu ? server : null, s => machines(s, true).then(list => list.filter(m => m.status === 'ready')), []);
+  const [gpuId, setGpuId] = useState('');
+  const gpu = gpus.data?.find(m => m.id === gpuId) ?? gpus.data?.[0] ?? null;
+  const [remote, setRemote] = useState<string>(faces.detail ?? '');
 
   useEffect(() => setJob((faces.job as Job | null) ?? null), [faces.job]);
 
@@ -34,8 +45,14 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
     const id = setInterval(async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const d = await get<DatasetDetail>(server, `/v1/datasets/${encodeURIComponent(dataset)}?limit=1`);
+        const d = await get<DatasetDetail & { remote_task?: { kind: string; state: string; detail: string } | null }>(server, `/v1/datasets/${encodeURIComponent(dataset)}?limit=1`);
         if (stop) return;
+        if (onGpu) {
+          const t = d.remote_task;
+          if (t?.kind === 'faces') setRemote(t.detail);
+          if (!t || t.kind !== 'faces' || t.state === 'done' || t.state === 'failed') p.onChange();
+          return;
+        }
         const j = d.photo_job ?? null;
         setJob(j);
         if (!j || !busyStates.has(j.state)) p.onChange();
@@ -49,12 +66,19 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
     };
   }, [running, server, dataset]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!faces.available || review.kind !== 'person') return null;
+  if ((!faces.available && !faces.on_gpu) || review.kind !== 'person') return null;
 
   const start = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (onGpu) {
+        if (!gpu) return;
+        await checkFaces(server, dataset, { machine_id: gpu.id });
+        setRemote(`copying the photos to ${gpu.name}`);
+        p.onChange();
+        return;
+      }
       const j = await checkFaces(server, dataset);
       setWarnings(j.warnings ?? []);
       setJob(j);
@@ -95,7 +119,9 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
       <div className="face-check-run">
         <p>
           Checking faces
-          {job?.total_steps ? (
+          {onGpu ? (
+            <span className="muted"> · {remote || faces.detail || `on ${faces.machine ?? 'the GPU server'}`}</span>
+          ) : job?.total_steps ? (
             <span className="muted num">
               {' '}
               · {job.step} of {job.total_steps}
@@ -113,7 +139,7 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
         <p>
           <span className="num">{faces.added}</span> {faces.added === 1 ? 'photo was' : 'photos were'} added after the face check.
         </p>
-        <button type="button" className="btn btn-sm" onClick={start} disabled={busy}>
+        <button type="button" className="btn btn-sm" onClick={start} disabled={busy || (onGpu && !gpu)}>
           {busy ? 'Starting…' : 'Check faces again'}
         </button>
         {forgetLink}
@@ -128,6 +154,24 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
     );
   } else {
     const failed = faces.state === 'failed' || job?.state === 'failed';
+    const why = faces.error || job?.info;
+    // on a GPU server: which one, or none ready yet
+    const gpuPick = onGpu ? (
+      gpus.data && !gpus.data.length ? (
+        <a className="btn btn-sm btn-primary" href={href({ page: 'rent' })}>
+          Rent a GPU server to check faces
+        </a>
+      ) : gpus.data && gpus.data.length > 1 ? (
+        <Select value={gpu?.id ?? ''} onChange={e => setGpuId(e.target.value)} aria-label="GPU server to check on">
+          {gpus.data.map(m => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </Select>
+      ) : null
+    ) : null;
+    const canStart = !onGpu || !!gpu;
     body = (
       <Callout kind={failed ? 'warn' : 'info'}>
         <div className="face-check">
@@ -135,13 +179,20 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
             <ScanFace aria-hidden />
             <strong>Check faces</strong> · finds other people, look-alikes, angles and framing.
           </p>
-          {failed && <p>The last face check failed{job?.info ? `: ${job.info}` : ''}.</p>}
-          <p>Runs on your server beside any training, about a minute for 30 photos (39 MB model download the first time).</p>
+          {failed && <p>The last face check failed{why ? `: ${why}` : ''}.</p>}
+          {onGpu ? (
+            <p>Runs on {gpu ? gpu.name : 'a GPU server you rent'}: the photos are copied there, checked (about a minute for 30 photos) and the results kept here. The copy there is removed after.</p>
+          ) : (
+            <p>Runs on your server beside any training, about a minute for 30 photos (39 MB model download the first time).</p>
+          )}
           <p className="muted">Only check photos of yourself or of someone who agreed. Faces are compared on your server; face templates are not stored.</p>
           <div className="face-check-foot">
-            <button type="button" className="btn btn-sm btn-primary" onClick={start} disabled={busy}>
-              {busy ? 'Starting…' : failed ? 'Check faces again' : 'Check faces'}
-            </button>
+            {gpuPick}
+            {canStart && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={start} disabled={busy}>
+                {busy ? 'Starting…' : failed ? 'Check faces again' : onGpu && gpu ? `Check faces on ${gpu.name}` : 'Check faces'}
+              </button>
+            )}
             {forgetLink}
           </div>
         </div>

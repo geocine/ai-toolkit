@@ -66,11 +66,15 @@ func withFaceJob(ctx context.Context, rv *photocheck.Review) error {
 	return nil
 }
 
-// answerReview writes a review with its face job filled in.
+// answerReview writes a review with its face job filled in (or the face
+// check running on a GPU server for the dataset).
 func answerReview(w http.ResponseWriter, r *http.Request, rv *photocheck.Review) {
 	if err := withFaceJob(r.Context(), rv); err != nil {
 		v1api.Internal(w, r, err)
 		return
+	}
+	if rv != nil {
+		withRemoteFaces(r.Context(), r.PathValue("name"), &rv.Faces)
 	}
 	v1api.OK(w, rv)
 }

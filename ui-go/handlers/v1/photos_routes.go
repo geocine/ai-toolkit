@@ -22,4 +22,5 @@ func registerPhotos(mux *http.ServeMux) {
 	httpx.Handle(mux, "PUT /v1/datasets/{name}/photos/settings", putPhotoSettings)
 	httpx.Handle(mux, "DELETE /v1/datasets/{name}/photos/analysis", forgetPhotos)
 	httpx.Handle(mux, "POST /v1/datasets/{name}/photos/faces", checkFaces)
+	httpx.Handle(mux, "GET /v1/datasets/{name}/photos/faces", faceResult)
 }

@@ -22,6 +22,7 @@ var notOps = map[string]string{
 	"GET /v1/media/files/{path...}":         "a browser download; agents use files.link (or files.readText) on the same file",
 	"GET /v1/media/art/{path...}":           "an audio file's cover for an <img> tag; agents read the audio itself with files.link",
 	"GET /v1/inference/stream/{request_id}": "a generation's progress stream never ends inside one sandboxed call; inference.generate with wait: true returns the result",
+	"GET /v1/datasets/{name}/photos/faces":  "a studio API reading back the face check it ran on its GPU server (rows by sha256, the face matrix); agents read the outcome with datasets.checkPhotos",
 	"POST /v1/loras/upload":                 "the studio's chunked, resumable browser upload of a LoRA file; agents put one on the server with files.fetch from a URL",
 
 	"GET /v1/auth/session":         "browser sign-in to the studio (a session cookie); agents use bearer credentials",

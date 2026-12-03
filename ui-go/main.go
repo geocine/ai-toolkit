@@ -67,8 +67,10 @@ func main() {
 	mode.Set(m)
 	if m == mode.StudioAPI {
 		studioapi.Enable()
-		// no Python here: the face check (a photo_faces job) cannot run
+		// no Python here: the face check (a photo_faces job) runs on a GPU
+		// server this studio rents, and its result comes back here
 		photocheck.FacesAvailable = false
+		photocheck.FacesOnGPU = true
 	}
 	hostSet := false
 	flag.Visit(func(f *flag.Flag) { hostSet = hostSet || f.Name == "host" })

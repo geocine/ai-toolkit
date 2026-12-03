@@ -17,6 +17,8 @@ export type NextStepProps = {
   images: number;
   captioned: number;
   gpus: number;
+  /** the first ready GPU server's name (a face check on the studio API runs there) */
+  gpuName?: string;
   studioApi: boolean;
   busy: boolean;
   skipped: string[];
@@ -95,13 +97,24 @@ export function nextSteps(p: NextStepProps): Step[] {
     steps.push({ id: f.id, stage: 0, title: f.message, detail: f.fix, acts: actsFor(f, p, r), skip: f.level !== 'block' });
   }
   const person = r.kind === 'person';
-  if (person && r.faces.available && (r.faces.state === 'none' || r.faces.state === 'failed' || r.faces.state === 'stopped' || r.faces.stale)) {
+  const canFaces = r.faces.available || r.faces.on_gpu;
+  if (person && canFaces && (r.faces.state === 'none' || r.faces.state === 'failed' || r.faces.state === 'stopped' || r.faces.stale)) {
+    const again = r.faces.stale || r.faces.state === 'failed';
+    // the studio API checks on a GPU server it rents: the photos go there and the results come back
+    const gpu = r.faces.on_gpu && !r.faces.available;
     steps.push({
       id: r.faces.stale ? 'faces_stale' : 'faces',
       stage: 0,
       title: r.faces.stale ? 'Photos changed after the face check.' : 'Check the faces.',
-      detail: 'Finds other people, look-alikes, angles and framing. It runs on the CPU and takes a minute or two.',
-      acts: [{ label: r.faces.stale ? 'Check faces again' : 'Check faces', icon: <ScanFace />, primary: true, run: p.onCheckFaces }],
+      detail: gpu
+        ? p.gpus
+          ? `Finds other people, look-alikes, angles and framing. The photos are checked on ${p.gpuName ?? 'your GPU server'} and the results kept here; a minute or two.`
+          : 'Finds other people, look-alikes, angles and framing. It runs on a GPU server: rent one and the results come back here.'
+        : 'Finds other people, look-alikes, angles and framing. It runs on the CPU and takes a minute or two.',
+      acts:
+        gpu && !p.gpus
+          ? [{ label: 'Rent a GPU server to check faces', icon: <ScanFace />, primary: true, run: () => (location.hash = href({ page: 'rent' })) }]
+          : [{ label: again ? 'Check faces again' : 'Check faces', icon: <ScanFace />, primary: true, run: p.onCheckFaces }],
       skip: true,
     });
   }
@@ -127,7 +140,7 @@ export function nextSteps(p: NextStepProps): Step[] {
       skip: true,
     });
   }
-  const faceNote = person && !r.faces.available && p.studioApi ? ' Faces are checked on the GPU server, in New run.' : '';
+  const faceNote = person && !canFaces && p.studioApi ? ' Faces are checked on the GPU server, in New run.' : '';
   steps.push({
     id: 'train',
     stage: 2,

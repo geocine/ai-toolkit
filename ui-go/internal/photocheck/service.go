@@ -478,7 +478,7 @@ func Assess(ctx context.Context, req AssessRequest, datasetDir string) (*Review,
 		return nil, badRequest("pick must be between 0 and %d", MaxAssessItems)
 	}
 	opts := Options{Kind: req.Kind, Resolutions: res, Pick: req.Pick}
-	set := SetState{Convert: ConvertFormats(), Faces: FacesState{Available: FacesAvailable, State: "none"}}
+	set := SetState{Convert: ConvertFormats(), Faces: FacesState{Available: FacesAvailable, OnGPU: FacesOnGPU, State: "none"}}
 	var stored *snapshot
 	if datasetDir != "" {
 		if stored, err = load(ctx, datasetDir, 0, false); err != nil {

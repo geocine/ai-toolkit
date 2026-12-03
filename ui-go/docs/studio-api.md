@@ -231,19 +231,27 @@ honest result, and a simulated click-through ends at *Ready and linked*.
 
 ## Limits
 
-- No runs or face checks: those routes answer 409 with "This server is the
+- No runs: those routes answer 409 with "This server is the
   studio API (no GPU, no trainer): it creates and tracks GPU servers. Do this
   on a GPU server: …". `GET /v1/jobs` answers from its own empty folders.
 - Datasets live here too, in `datasets/` under its data dir, so they outlive
   the GPU servers: create, upload, import, crop and other photo fixes, and
-  caption edits all work (`POST /v1/datasets/{name}/photos/faces` does not; it
-  needs the trainer's Python). Captioning runs on a GPU server:
-  `POST /v1/datasets/{name}/caption` takes `machine_id`, copies the dataset
-  there, runs the caption job and writes the captions back here as they come
-  (one edited here meanwhile is kept), then removes the copy. Without
-  `machine_id` it answers 409. `POST /v1/datasets/{name}/send {machine_id,
-  as?, replace?}` copies a dataset onto a GPU server to train on it there.
-  Both run in the background; `GET /v1/datasets/{name}` shows `remote_task`.
+  caption edits all work. Captioning and the face check need the trainer's
+  Python, so they run on a GPU server:
+  - `POST /v1/datasets/{name}/caption` takes `machine_id`, copies the dataset
+    there, runs the caption job and writes the captions back here as they come
+    (one edited here meanwhile is kept), then removes the copy.
+  - `POST /v1/datasets/{name}/photos/faces` takes `machine_id` (and `text?`),
+    copies the photos there, runs the face check, reads its result back
+    (`GET /v1/datasets/{name}/photos/faces` there) and keeps it here, matched
+    to these photos by file, then removes the copy. Reviews say
+    `faces.on_gpu`, and `faces.state` follows the task. The GPU server must
+    run this release or newer.
+  - Without `machine_id` both answer 409. `POST /v1/datasets/{name}/send
+    {machine_id, as?, replace?}` copies a dataset onto a GPU server to train
+    on it there.
+
+  All run in the background; `GET /v1/datasets/{name}` shows `remote_task`.
 - `/v1/system/cuda` is refused (it runs Python). `GET /v1/system` still
   answers, but nothing here uses the GPUs it lists.
 - `/` redirects to `/studio/`.

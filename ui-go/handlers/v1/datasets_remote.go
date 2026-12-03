@@ -40,11 +40,11 @@ import (
 
 // RemoteTask is a dataset's send or remote caption.
 type RemoteTask struct {
-	Kind      string    `json:"kind"`       // send | caption
+	Kind      string    `json:"kind"`       // send | caption | faces
 	MachineID string    `json:"machine_id"` // the GPU server
 	Machine   string    `json:"machine"`    // its name
 	Remote    string    `json:"remote"`     // the dataset's name there
-	State     string    `json:"state"`      // copying | captioning | done | failed
+	State     string    `json:"state"`      // copying | captioning | checking | done | failed
 	Done      int       `json:"done"`       // files copied
 	Total     int       `json:"total"`      // files to copy
 	Captioned int       `json:"captioned"`  // captions written back here
@@ -132,6 +132,8 @@ func remoteTaskView(ctx context.Context, name string) *RemoteTask {
 	remoteMu.Unlock()
 	if !running && t.State == taskCaptioning {
 		startRemote(name, func(ctx context.Context) error { return followCaption(ctx, name, t) })
+	} else if !running && t.State == taskChecking {
+		startRemote(name, func(ctx context.Context) error { return followFaces(ctx, name, t) })
 	} else if !running && t.State == taskCopying {
 		update(name, t, func() { t.State, t.Error = taskFailed, "stopped when this server restarted; start it again" })
 		view.State, view.Error = t.State, t.Error
@@ -230,7 +232,7 @@ func sendDataset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if remoteBusy(name) {
-		v1api.Fail(w, v1api.CodeConflict, "this dataset is already being sent or captioned")
+		v1api.Fail(w, v1api.CodeConflict, "this dataset is already being sent, captioned or checked")
 		return
 	}
 	t := &RemoteTask{Kind: "send", MachineID: b.MachineID, Machine: machine, Remote: as, State: taskCopying,
@@ -260,7 +262,7 @@ func remoteCaption(w http.ResponseWriter, r *http.Request, name, dir, machineID 
 		return
 	}
 	if remoteBusy(name) {
-		v1api.Fail(w, v1api.CodeConflict, "this dataset is already being sent or captioned")
+		v1api.Fail(w, v1api.CodeConflict, "this dataset is already being sent, captioned or checked")
 		return
 	}
 	t := &RemoteTask{Kind: "caption", MachineID: machineID, Machine: machine, Remote: name + "-captioning", State: taskCopying,

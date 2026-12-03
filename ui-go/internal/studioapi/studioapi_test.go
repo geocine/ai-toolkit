@@ -28,7 +28,7 @@ func TestAllowed(t *testing.T) {
 		{"POST", "/v1/datasets/faces/photos/fix", true},
 		{"POST", "/v1/datasets/faces/caption", true},
 		{"POST", "/v1/datasets/faces/send", true},
-		{"POST", "/v1/datasets/faces/photos/faces", false},
+		{"POST", "/v1/datasets/faces/photos/faces", true}, // answers 409 without machine_id, runs on a GPU server with one
 		{"GET", "/api/img/faces/a.jpg", true},
 		{"POST", "/api/img/upload", false},
 		{"GET", "/v1/datasets", true},
