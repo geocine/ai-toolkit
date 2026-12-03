@@ -1,13 +1,15 @@
-import { ChevronLeft, ChevronRight, Info, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { ChevronLeft, ChevronRight, Info, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PhotoGroup } from '../lib/photoTypes';
+import { ZoomStage, type ZoomHandle } from './ZoomStage';
 import { flagLabel, flagWarns, intendable, partnerOf, PhotoThumb, trainerUnreadable, type GridPhoto, type PhotoAction } from './PhotoGrid';
 
 // The photo gallery: one photo as large as the screen allows, a filmstrip of
 // the photos the grid shows, and a panel with what the check found and what
-// to do about it. ← → step, Z zooms, X leaves out (or puts back), K keeps
-// anyway, I shows the panel, Esc closes. Leaving a photo out moves on to the
+// to do about it. ← → step; the wheel, pinch, + − and double-click zoom, a
+// drag pans, 0 fits and 1 shows actual size; X leaves out (or puts back), K
+// keeps anyway, I shows the panel, Esc closes. Leaving a photo out moves on to the
 // next, so a set is reviewed in one pass.
 
 export type LightboxProps = {
@@ -22,27 +24,6 @@ export type LightboxProps = {
   canCompare?(file: string): boolean;
 };
 
-/** The full-size image: the thumbnail first, the full file over it once loaded; a local photo through its object URL. */
-function Big({ photo, zoom, onZoom }: { photo: GridPhoto; zoom: boolean; onZoom(): void }) {
-  const [blobUrl, setBlobUrl] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    setLoaded(false);
-    if (!photo.blob) return setBlobUrl('');
-    const u = URL.createObjectURL(photo.blob);
-    setBlobUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [photo.key, photo.blob]);
-  const full = blobUrl || photo.full || photo.src;
-  const thumb = photo.blob ? '' : photo.src;
-  return (
-    <div className={zoom ? 'lb-img is-zoom' : 'lb-img'}>
-      {thumb && !loaded && thumb !== full && <img className="lb-low" src={thumb} alt="" aria-hidden />}
-      {full && <img key={full} className={loaded ? 'lb-full is-in' : 'lb-full'} src={full} alt={photo.file} onLoad={() => setLoaded(true)} onClick={onZoom} draggable={false} />}
-    </div>
-  );
-}
-
 export function PhotoLightbox(p: LightboxProps) {
   const { shown, file, onFile, busy } = p;
   const at = Math.max(
@@ -50,13 +31,11 @@ export function PhotoLightbox(p: LightboxProps) {
     shown.findIndex(x => x.file === file),
   );
   const photo = shown[at];
-  const [zoom, setZoom] = useState(false);
+  const [zoom, setZoom] = useState<{ z: number; fitted: boolean }>({ z: 1, fitted: true });
   const [info, setInfo] = useState(() => window.innerWidth > 900);
-  const stage = useRef<HTMLDivElement>(null);
+  const stage = useRef<ZoomHandle>(null);
   const strip = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; sl: number; st: number; moved: boolean } | null>(null);
-  const dragged = useRef(false);
 
   const go = (d: number) => {
     const next = shown[at + d];
@@ -83,19 +62,6 @@ export function PhotoLightbox(p: LightboxProps) {
     if (a === 'compare') onFile(null);
   };
 
-  useEffect(() => setZoom(false), [file]);
-  // open a zoom on the middle of the photo
-  useLayoutEffect(() => {
-    const s = stage.current;
-    if (!zoom || !s) return;
-    const img = s.querySelector<HTMLImageElement>('.lb-full');
-    const center = () => {
-      s.scrollLeft = (s.scrollWidth - s.clientWidth) / 2;
-      s.scrollTop = (s.scrollHeight - s.clientHeight) / 2;
-    };
-    if (img && !img.complete) img.addEventListener('load', center, { once: true });
-    center();
-  }, [zoom]);
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -122,7 +88,11 @@ export function PhotoLightbox(p: LightboxProps) {
       else if (k === 'arrowleft') go(-1);
       else if (k === 'home') shown[0] && onFile(shown[0].file);
       else if (k === 'end') shown.length && onFile(shown[shown.length - 1].file);
-      else if (k === 'z') setZoom(z => !z);
+      else if (k === 'z') stage.current?.toggle();
+      else if (k === '+' || k === '=') stage.current?.zoomIn();
+      else if (k === '-' || k === '_') stage.current?.zoomOut();
+      else if (k === '0') stage.current?.fit();
+      else if (k === '1') stage.current?.actual();
       else if (k === 'i') setInfo(v => !v);
       else if (k === 'x' || k === 'delete') leftOut ? putBack() : leaveOut();
       else if (k === 'k' && hasWarn && !leftOut) act(it?.decision === 'keep' ? 'unkeep' : 'keep');
@@ -132,35 +102,6 @@ export function PhotoLightbox(p: LightboxProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-
-  // drag pans a zoomed photo; a swipe steps on a touch screen
-  const down = (e: RPointerEvent) => {
-    const s = stage.current;
-    if (!s || e.button !== 0) return;
-    drag.current = { x: e.clientX, y: e.clientY, sl: s.scrollLeft, st: s.scrollTop, moved: false };
-  };
-  const move = (e: RPointerEvent) => {
-    const d = drag.current;
-    const s = stage.current;
-    if (!d || !s) return;
-    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6) d.moved = true;
-    if (zoom) {
-      s.scrollLeft = d.sl - (e.clientX - d.x);
-      s.scrollTop = d.st - (e.clientY - d.y);
-    }
-  };
-  const up = (e: RPointerEvent) => {
-    const d = drag.current;
-    drag.current = null;
-    dragged.current = !!d?.moved;
-    if (!d || zoom || e.pointerType === 'mouse') return;
-    const dx = e.clientX - d.x;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.clientY - d.y)) go(dx < 0 ? 1 : -1);
-  };
-  const toggleZoom = () => {
-    if (dragged.current) return;
-    setZoom(z => !z);
-  };
 
   if (!photo) return null;
   const size = it && (it.width ?? 0) > 0 ? `${it.width} × ${it.height}` : '';
@@ -178,9 +119,25 @@ export function PhotoLightbox(p: LightboxProps) {
           {it?.reference && <span className="badge tone-accent">Them</span>}
         </p>
         <div className="lb-tools">
-          <button type="button" className="lb-btn" onClick={() => setZoom(z => !z)} aria-label={zoom ? 'Fit to screen (Z)' : 'Actual size (Z)'} title={zoom ? 'Fit to screen (Z)' : 'Actual size (Z)'}>
-            {zoom ? <ZoomOut /> : <ZoomIn />}
-          </button>
+          <div className="lb-zoom" role="group" aria-label="Zoom">
+            <button type="button" className="lb-btn" onClick={() => stage.current?.zoomOut()} disabled={zoom.fitted} aria-label="Zoom out (−)" title="Zoom out (−)">
+              <ZoomOut />
+            </button>
+            <button
+              type="button"
+              className="lb-btn lb-pct num"
+              onClick={() => (zoom.fitted ? stage.current?.actual() : stage.current?.fit())}
+              title={zoom.fitted ? 'Actual size (1)' : 'Fit to screen (0)'}
+            >
+              {Math.round(zoom.z * 100)}%
+            </button>
+            <button type="button" className="lb-btn" onClick={() => stage.current?.zoomIn()} disabled={zoom.z >= 7.99} aria-label="Zoom in (+)" title="Zoom in (+)">
+              <ZoomIn />
+            </button>
+            <button type="button" className="lb-btn" onClick={() => stage.current?.fit()} disabled={zoom.fitted} aria-label="Fit to screen (0)" title="Fit to screen (0)">
+              <Maximize />
+            </button>
+          </div>
           <button type="button" className={info ? 'lb-btn is-on' : 'lb-btn'} onClick={() => setInfo(v => !v)} aria-pressed={info} aria-label="Details (I)" title="Details (I)">
             <Info />
           </button>
@@ -191,8 +148,8 @@ export function PhotoLightbox(p: LightboxProps) {
       </header>
 
       <div className={info ? 'lb-main has-info' : 'lb-main'}>
-        <div className={zoom ? 'lb-stage is-zoom' : 'lb-stage'} ref={stage} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
-          <Big photo={photo} zoom={zoom} onZoom={toggleZoom} />
+        <div className="lb-stage">
+          <ZoomStage ref={stage} photo={photo} onZoom={(z, fitted) => setZoom({ z, fitted })} onSwipe={go} />
         </div>
         <button type="button" className="lb-nav is-prev" onClick={() => go(-1)} disabled={at === 0} aria-label="Previous photo (←)">
           <ChevronLeft />
@@ -260,7 +217,7 @@ export function PhotoLightbox(p: LightboxProps) {
               )}
             </div>
             <p className="lb-keys muted">
-              <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Z</kbd> zoom · <kbd>I</kbd> details · <kbd>Esc</kbd> close
+              <kbd>←</kbd> <kbd>→</kbd> step · wheel or <kbd>+</kbd> <kbd>−</kbd> zoom, drag to pan · <kbd>0</kbd> fit · <kbd>1</kbd> actual size · <kbd>I</kbd> details · <kbd>Esc</kbd> close
             </p>
           </aside>
         )}
