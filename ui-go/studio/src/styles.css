@@ -718,6 +718,46 @@ select {
   transform: translateY(-100%);
 }
 
+/* a long list's filter box (components/Select.tsx): stays on top while the list scrolls */
+.select-filter {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px -4px 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.select-filter svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+
+.select-filter input {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.select-none {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
 .select-group {
   margin: 6px 8px 2px;
   font-size: 11px;

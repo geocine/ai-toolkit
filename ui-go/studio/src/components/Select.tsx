@@ -3,9 +3,12 @@
 // <optgroup>) and calls onChange with { target: { value } }, so a <select>
 // becomes a <Select> with nothing else changed. The list opens in a portal,
 // so dialogs and scrolling panels never clip it.
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+
+/** Lists longer than this get a filter box at the top. */
+const FILTER_FROM = 10;
 
 type Opt = { value: string; label: ReactNode; text: string; disabled: boolean; group?: string };
 type OptionProps = { value?: string | number; children?: ReactNode; disabled?: boolean };
@@ -67,6 +70,14 @@ export function Select({
   const list = useRef<HTMLUListElement>(null);
   const typed = useRef({ s: '', t: 0 });
   const listId = useId();
+  // a long list gets a box to type in: only the options containing it show
+  const filterable = opts.length > FILTER_FROM;
+  const [q, setQ] = useState('');
+  const filter = useRef<HTMLInputElement>(null);
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return opts.map((o, i) => (!t || o.text.toLowerCase().includes(t) || (o.group ?? '').toLowerCase().includes(t) ? i : -1)).filter(i => i >= 0);
+  }, [opts, q]);
 
   const place = () => {
     const r = btn.current?.getBoundingClientRect();
@@ -78,7 +89,11 @@ export function Select({
   };
   useLayoutEffect(() => {
     if (open) place();
+    else setQ('');
   }, [open]);
+  useEffect(() => {
+    if (open && filterable) filter.current?.focus();
+  }, [open, filterable]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -102,7 +117,12 @@ export function Select({
 
   const show = () => {
     if (disabled) return;
-    setHi(Math.max(0, opts.findIndex(o => o.value === current)));
+    setHi(
+      Math.max(
+        0,
+        opts.findIndex(o => o.value === current),
+      ),
+    );
     setOpen(true);
   };
   const pick = (i: number) => {
@@ -112,9 +132,33 @@ export function Select({
     btn.current?.focus();
     if (o.value !== current) onChange({ target: { value: o.value } });
   };
+  // the next enabled option among those shown
   const step = (from: number, d: number) => {
-    for (let i = from + d; i >= 0 && i < opts.length; i += d) if (!opts[i].disabled) return i;
+    const at = shown.indexOf(from);
+    for (let j = (at < 0 ? (d > 0 ? -1 : shown.length) : at) + d; j >= 0 && j < shown.length; j += d) if (!opts[shown[j]].disabled) return shown[j];
     return from;
+  };
+  const onFilter = (text: string) => {
+    setQ(text);
+    const t = text.trim().toLowerCase();
+    const first = opts.findIndex(o => !o.disabled && (!t || o.text.toLowerCase().includes(t) || (o.group ?? '').toLowerCase().includes(t)));
+    setHi(first);
+  };
+  const onFilterKey = (e: React.KeyboardEvent) => {
+    const k = e.key;
+    if (k === 'Escape') {
+      e.preventDefault();
+      setOpen(false);
+      btn.current?.focus();
+    } else if (k === 'Tab') {
+      setOpen(false);
+    } else if (k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault();
+      setHi(h => step(h, k === 'ArrowDown' ? 1 : -1));
+    } else if (k === 'Enter') {
+      e.preventDefault();
+      if (shown.includes(hi)) pick(hi);
+    }
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (disabled) return;
@@ -182,9 +226,31 @@ export function Select({
             role="listbox"
             className={pos.up ? 'select-pop is-up' : 'select-pop'}
             style={{ left: pos.left, top: pos.top, minWidth: pos.width, maxHeight: pos.maxHeight }}
-            onMouseDown={e => e.preventDefault()}
+            onMouseDown={e => e.target !== filter.current && e.preventDefault()}
           >
-            {opts.map((o, i) => {
+            {filterable && (
+              <li role="presentation" className="select-filter">
+                <Search aria-hidden />
+                <input
+                  ref={filter}
+                  value={q}
+                  onChange={e => onFilter(e.target.value)}
+                  onKeyDown={onFilterKey}
+                  placeholder="Type to filter"
+                  aria-label="Filter the options"
+                  aria-controls={listId}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </li>
+            )}
+            {filterable && !shown.length && (
+              <li role="presentation" className="select-none">
+                No match for “{q.trim()}”
+              </li>
+            )}
+            {shown.map(i => {
+              const o = opts[i];
               const head = o.group && o.group !== lastGroup ? o.group : null;
               lastGroup = o.group;
               return (
