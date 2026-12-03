@@ -2,7 +2,7 @@
 // on the server; the list never shows them. Show keys reads them back on
 // request (POST .../credentials/reveal), to copy to another setup.
 import { Check, Database, KeyRound, Plus, Star, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
@@ -105,7 +105,7 @@ function endpointOf(f: Form): string {
   }
 }
 
-export function Storage({ server }: { server: Server }) {
+export function Storage({ server, picker }: { server: Server; picker?: ReactNode }) {
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes'), []);
   const settings = useLoad(server, s => get<{ sync_remote_default: string | null }>(s, '/v1/settings'), []);
   const list = (remotes.data?.items ?? []).filter(r => r.kind === 's3' || r.kind === 'hf' || r.kind === 'fs');
@@ -226,12 +226,15 @@ export function Storage({ server }: { server: Server }) {
         title="Storage"
         description="The bucket GPU servers keep their runs in: the dataset, the newest checkpoint, samples and the finished LoRA. It outlives the servers, so you can download, resume or delete runs later. Keys stay on this server."
         actions={
-          !form && (
-            <button className="btn btn-primary" onClick={() => setForm(blank(!dflt))}>
-              <Plus />
-              Add storage
-            </button>
-          )
+          <>
+            {picker}
+            {!form && (
+              <button className="btn btn-primary" onClick={() => setForm(blank(!dflt))}>
+                <Plus />
+                Add storage
+              </button>
+            )}
+          </>
         }
       />
       <ErrorNote error={remotes.error} />
@@ -296,7 +299,14 @@ export function Storage({ server }: { server: Server }) {
               <>
                 <label className="field field-wide">
                   <span>Endpoint</span>
-                  <input className="mono" value={form.endpoint} onChange={e => set({ endpoint: e.target.value })} placeholder="https://s3.<region>.amazonaws.com" autoComplete="off" spellCheck={false} />
+                  <input
+                    className="mono"
+                    value={form.endpoint}
+                    onChange={e => set({ endpoint: e.target.value })}
+                    placeholder="https://s3.<region>.amazonaws.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
                 </label>
                 <label className="field">
                   <span>Region</span>
@@ -363,9 +373,7 @@ export function Storage({ server }: { server: Server }) {
       )}
 
       <Section title="Your storage">
-        {remotes.data && !list.length && (
-          <Empty icon={<Database />}>No storage yet. Without it, everything on a GPU server is gone when the server is deleted.</Empty>
-        )}
+        {remotes.data && !list.length && <Empty icon={<Database />}>No storage yet. Without it, everything on a GPU server is gone when the server is deleted.</Empty>}
         {list.length > 0 && (
           <ul className="task-list">
             {list.map(r => {
@@ -382,7 +390,11 @@ export function Storage({ server }: { server: Server }) {
                           Default
                         </span>
                       )}
-                      {r.from_env && <span className="badge tone-quiet" title="Set in the server's environment; every start writes it again">From environment</span>}
+                      {r.from_env && (
+                        <span className="badge tone-quiet" title="Set in the server's environment; every start writes it again">
+                          From environment
+                        </span>
+                      )}
                     </p>
                     <p className="task-meta mono ellipsis" title={where(r)}>
                       {where(r)}

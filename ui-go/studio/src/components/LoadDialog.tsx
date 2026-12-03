@@ -1,6 +1,7 @@
 import { ArrowRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, get, post, type BundleTask, type Server, type SystemInfo } from '../lib/api';
+import { serverKey } from '../lib/context';
 import { dropTransfersFor, phaseLabel, resumableHint, resumableLabel, type BundleInfo, type useTasks } from '../lib/bundles';
 import { bytes } from '../lib/format';
 import { go } from '../lib/route';
@@ -101,7 +102,7 @@ export function LoadDialog({ server, source, tasks, onClose, onLoaded }: { serve
         Close
       </button>
       {task.job_id && (
-        <button className="btn btn-primary" onClick={() => go({ page: 'run', id: task.job_id! })}>
+        <button className="btn btn-primary" onClick={() => go({ page: 'run', id: task.job_id!, on: serverKey(server) })}>
           Open run
           <ArrowRight />
         </button>
@@ -230,9 +231,7 @@ export function TaskProgress({ task }: { task: BundleTask }) {
     <div className="task-progress" aria-live="polite">
       <div className="task-progress-head">
         <span>{phaseLabel(task)}</span>
-        <span className="num muted">
-          {known ? `${bytes(task.bytes_done)} of ${bytes(task.bytes)}` : task.bytes_done ? bytes(task.bytes_done) : ''}
-        </span>
+        <span className="num muted">{known ? `${bytes(task.bytes_done)} of ${bytes(task.bytes)}` : task.bytes_done ? bytes(task.bytes_done) : ''}</span>
       </div>
       <Progress value={known ? task.bytes_done : 0} max={known ? task.bytes : 1} indeterminate={!known} />
     </div>

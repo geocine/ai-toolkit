@@ -9,7 +9,6 @@ import { Select } from '../components/Select';
 import { noTriggers, triggersFrom, Triggers, type TriggerValue } from '../components/Triggers';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { get, type Items, type Remote, type Server } from '../lib/api';
-import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
 import { createProfile, deleteProfile, launchProfiles, providers, revealProfile, setDefaultProfile, templates, updateProfile, type ProfileInput } from '../lib/provision';
 import type { LaunchProfile, WhenDone } from '../lib/provisionTypes';
@@ -93,8 +92,7 @@ function summary(p: LaunchProfile): string {
 }
 
 export function Profiles() {
-  const { servers, active } = useStudio();
-  const home = servers.find(s => !s.machine && isHome(s)) ?? active ?? null;
+  const { home } = useStudio();
   if (!home) return <PageHeader title="Launch profiles" description="Add a server first." />;
   return <ProfilesFor key={home.id} server={home} />;
 }

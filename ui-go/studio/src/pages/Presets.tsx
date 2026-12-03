@@ -5,8 +5,8 @@ import { upstreamDefaults } from '../components/editor/state';
 import { Callout, useLoad } from '../components/ui';
 import { get, type Dataset, type Items, type JobConfig, type Server } from '../lib/api';
 import { serverArchs } from '../lib/archs';
-import { ErrorNote, NeedServer, PageHeader } from '../components/ui';
-import { useStudio } from '../lib/context';
+import { ErrorNote, NeedServer, PageHeader, ServerPicker } from '../components/ui';
+import { usePick, useStudio } from '../lib/context';
 import { duplicatePreset, editPreset, editPresetConfig, presetConfigYAML, presetFromText, presetToYAML, type Preset } from '../lib/presets';
 import { go, href } from '../lib/route';
 import { DataPresets } from './DataPresets';
@@ -118,15 +118,23 @@ function PresetTabs({ tab }: { tab: 'settings' | 'data' }) {
   );
 }
 
-/** runsOnly: the studio API, where the data tab is only the runs kept on a remote. */
-export function Presets({ tab = 'settings', runsOnly = false }: { tab?: 'settings' | 'data'; runsOnly?: boolean }) {
-  const { active } = useStudio();
+/**
+ * The data tab works on one server: the studio's own (on the studio API, only
+ * the runs kept on a remote) or a GPU server to load data presets onto.
+ */
+export function Presets({ tab = 'settings' }: { tab?: 'settings' | 'data' }) {
+  const { home, gpuServers, health } = useStudio();
+  const among = [...(home ? [home] : []), ...gpuServers.filter(s => s.id !== home?.id)];
+  const { server: active, setPick } = usePick('presets.data', among, home);
+  const h = active ? health[active.id] : undefined;
+  const runsOnly = !!h && h !== 'down' && h.mode === 'studio-api';
   if (tab === 'data') {
     if (!active) return <NeedServer title="Presets" />;
     return (
       <>
         <PageHeader
           title="Presets"
+          actions={<ServerPicker label="On" servers={among} value={active} onChange={setPick} hint="Your storage as the studio sees it, or a GPU server to load a data preset onto" />}
           description={
             runsOnly
               ? 'Runs your GPU servers synced to your storage: the finished LoRA, the newest checkpoint and samples, kept after the servers are gone.'

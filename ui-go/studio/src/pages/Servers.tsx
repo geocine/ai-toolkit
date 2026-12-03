@@ -10,8 +10,10 @@ import { useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, mayBill, providerNames, relinked, useMachines, type Tracked } from '../lib/machines';
 import { providers } from '../lib/provision';
 import type { ProviderKind } from '../lib/provisionTypes';
-import { href } from '../lib/route';
-import { uid, useStored } from '../lib/store';
+import { go, href } from '../lib/route';
+import { load, save, uid, useStored } from '../lib/store';
+
+const DRAFT_KEY = 'aitk.studio.draft';
 
 type Check = { ok: true; health: Health; system: SystemInfo } | { ok: false; error: unknown };
 type Mode = NonNullable<Health['mode']>;
@@ -37,11 +39,11 @@ const blank = (token = ''): Server => ({ id: uid(), name: '', base: sameOrigin()
 const scrollTo = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
 
 /**
- * create comes from #/servers?create=1 (StudioApiNote); activeMode is what the
- * active server's health said it is, for servers this page has not tested yet.
+ * create comes from #/servers?create=1. Every server here is
+ * used by the pages that need it: there is no one server "in use".
  */
-export function Servers({ create, activeMode }: { create?: boolean; activeMode: Health['mode'] | null }) {
-  const { servers, setServers, active, setActiveId } = useStudio();
+export function Servers({ create }: { create?: boolean }) {
+  const { servers, setServers, home: active, health } = useStudio();
   const [draft, setDraft] = useState<Server | null>(servers.length ? null : blank());
   const [checks, setChecks] = useState<Record<string, Check | 'pending'>>(() => ({ ...lastChecks }));
   // what each server's /v1/health last said it is (no secrets), so a studio API
@@ -50,7 +52,7 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
   const [creating, setCreating] = useState(false);
   const [guide, setGuide] = useState<{ kind?: ProviderKind } | null>(null);
   const [finding, setFinding] = useState(false);
-  // the active server has a provider key: only then can it find GPU servers
+  // the studio's own server has a provider key: only then can it find GPU servers
   const [canFind, setCanFind] = useState(false);
   const [toast, setToast] = useState<Server | null>(null);
   const tracked = useMachines(servers);
@@ -77,8 +79,8 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
 
   const noteMode = (id: string, m: Mode) => setModes(x => (x[id] === m ? x : { ...x, [id]: m }));
   useEffect(() => {
-    if (active && activeMode) noteMode(active.id, activeMode);
-  }, [active?.id, activeMode]); // eslint-disable-line react-hooks/exhaustive-deps
+    for (const [id, h] of Object.entries(health)) if (h !== 'down') noteMode(id, h.mode ?? 'server');
+  }, [health]); // eslint-disable-line react-hooks/exhaustive-deps
   // a removed server's mode goes with it
   useEffect(() => {
     setModes(x => {
@@ -90,7 +92,7 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
   const modeOf = (s: Server): Mode | null => {
     const c = checks[s.id];
     if (c && c !== 'pending' && c.ok) return c.health.mode ?? 'server';
-    return (s.id === active?.id && activeMode) || modes[s.id] || null;
+    return modes[s.id] || null;
   };
   const onlyStudioApi = servers.length === 1 && modeOf(servers[0]) === 'studio-api' && tracked.items.length === 0;
 
@@ -102,7 +104,7 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
     if (r.ok) noteMode(s.id, r.health.mode ?? 'server');
     setChecks(c => ({ ...c, [s.id]: r }));
   };
-  // every row, each time the page opens: not only the active server is known
+  // every row, each time the page opens: every server is known
   useEffect(() => {
     for (const s of servers) test(s, true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -111,7 +113,6 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
     if (!draft) return;
     const s = { ...draft, name: draft.name.trim() || draft.base, base: draft.base.trim().replace(/\/+$/, '') };
     setServers(list => (list.some(x => x.id === s.id) ? list.map(x => (x.id === s.id ? s : x)) : [...list, s]));
-    if (!active) setActiveId(s.id);
     setDraft(null);
     test(s);
   };
@@ -182,14 +183,12 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
         <ul className="server-list">
           {servers.map(s => {
             const c = checks[s.id];
-            const inUse = s.id === active?.id;
             const via = s.machine?.via === 'relay' ? servers.find(x => x.id === s.machine?.control) : undefined;
             return (
               <li key={s.id} className="card server">
                 <div className="server-main">
                   <p className="server-name">
                     {s.name}
-                    {inUse && <span className="badge tone-accent">In use</span>}
                     {modeOf(s) === 'studio-api' && <span className="badge tone-quiet">Studio API</span>}
                     {s.machine && <span className="badge tone-quiet">{providerNames[s.machine.provider] ?? s.machine.provider}</span>}
                   </p>
@@ -205,21 +204,12 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
                     <p className="server-check conn conn-up">
                       <span className="dot" aria-hidden />
                       Reachable{c.health.upstream_version ? ` · ai-toolkit ${c.health.upstream_version}` : ''} ·{' '}
-                      {c.health.mode === 'studio-api'
-                        ? 'no trainer, creates GPU servers'
-                        : c.system.gpus.length
-                          ? c.system.gpus.map(g => g.name).join(', ')
-                          : 'no GPU reported'}
+                      {c.health.mode === 'studio-api' ? 'no trainer, creates GPU servers' : c.system.gpus.length ? c.system.gpus.map(g => g.name).join(', ') : 'no GPU reported'}
                     </p>
                   )}
                   {c && c !== 'pending' && !c.ok && <ErrorNote error={c.error} />}
                 </div>
                 <div className="server-actions">
-                  {!inUse && (
-                    <button className="btn" onClick={() => setActiveId(s.id)}>
-                      Use
-                    </button>
-                  )}
                   <button className="btn" onClick={() => test(s)}>
                     Test
                   </button>
@@ -285,8 +275,6 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
                       key={t.machine.id}
                       t={t}
                       linked={linked}
-                      inUse={!!linked && linked.id === active?.id}
-                      onUse={() => linked && setActiveId(linked.id)}
                       onChanged={m => tracked.put(t.owner.id, m)}
                       onTerminated={m => {
                         tracked.put(t.owner.id, m);
@@ -323,12 +311,7 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
             </label>
             <label className="field field-wide">
               <span>Base URL</span>
-              <input
-                required
-                value={draft.base}
-                placeholder="https://<pod>-8675.proxy.runpod.net"
-                onChange={e => setDraft({ ...draft, base: e.target.value })}
-              />
+              <input required value={draft.base} placeholder="https://<pod>-8675.proxy.runpod.net" onChange={e => setDraft({ ...draft, base: e.target.value })} />
               <small>
                 Cross-origin servers need this page's origin in <code>AITK_CORS_ORIGINS</code>. In <code>npm run dev</code>, use{' '}
                 <button type="button" className="link" onClick={() => setDraft({ ...draft, base: '/aitk' })}>
@@ -339,13 +322,7 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
             </label>
             <label className="field field-wide">
               <span>Token</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={draft.token}
-                placeholder="AI_TOOLKIT_AUTH or an aitk_… API key"
-                onChange={e => setDraft({ ...draft, token: e.target.value })}
-              />
+              <input type="password" autoComplete="off" value={draft.token} placeholder="AI_TOOLKIT_AUTH or an aitk_… API key" onChange={e => setDraft({ ...draft, token: e.target.value })} />
             </label>
             <div className="form-actions">
               {servers.length > 0 && (
@@ -388,11 +365,13 @@ export function Servers({ create, activeMode }: { create?: boolean; activeMode: 
           <button
             className="btn btn-sm"
             onClick={() => {
-              setActiveId(toast.id);
+              // New run trains on it (the draft's GPU server)
+              save(DRAFT_KEY, { ...(load<Record<string, unknown> | null>(DRAFT_KEY, null) ?? {}), server: toast.id, dataset: '' });
               setToast(null);
+              go({ page: 'new' });
             }}
           >
-            Use it
+            Train on it
           </button>
         </div>
       )}

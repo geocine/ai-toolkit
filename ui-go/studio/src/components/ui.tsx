@@ -1,4 +1,5 @@
-import { CircleAlert, CircleCheck, Info, Server as ServerIcon, TriangleAlert } from 'lucide-react';
+import { Cpu, CircleAlert, CircleCheck, Info, Server as ServerIcon, TriangleAlert } from 'lucide-react';
+import { Select } from './Select';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { JobState, Server } from '../lib/api';
 import { href } from '../lib/route';
@@ -45,18 +46,57 @@ export function Empty({ icon, children, action }: { icon: ReactNode; children: R
   );
 }
 
+/** A page that runs on a GPU server, with none yet: rent one (or add one, GPU servers page). */
+export function NeedGpu({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <>
+      <PageHeader title={title} />
+      <Empty
+        icon={<Cpu />}
+        action={
+          <a className="btn btn-primary" href={href({ page: 'monitor' })}>
+            Rent a GPU server
+          </a>
+        }
+      >
+        {children ?? 'Training runs on a GPU server. Rent one, then come back here.'}
+      </Empty>
+    </>
+  );
+}
+
+/** Which server this page works on; nothing to choose with one. */
+export function ServerPicker({ label, servers, value, onChange, hint }: { label: string; servers: Server[]; value: Server; onChange: (id: string) => void; hint?: string }) {
+  return (
+    <label className="server-picker" title={hint}>
+      <span>{label}</span>
+      {servers.length > 1 ? (
+        <Select value={value.id} onChange={e => onChange(e.target.value)} aria-label={label}>
+          {servers.map(s => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <strong>{value.name}</strong>
+      )}
+    </label>
+  );
+}
+
 export function NeedServer({ title }: { title?: string }) {
   return (
     <>
       {title && <PageHeader title={title} />}
       <Empty
-      icon={<ServerIcon />}
-      action={
-        <a className="btn btn-primary" href={href({ page: 'servers' })}>
-          Add a server
-        </a>
-      }
-    >
+        icon={<ServerIcon />}
+        action={
+          <a className="btn btn-primary" href={href({ page: 'servers' })}>
+            Add a server
+          </a>
+        }
+      >
         Add the training server you want to work with: a RunPod pod, a box under your desk, or the dev proxy.
       </Empty>
     </>
@@ -107,7 +147,7 @@ export function Section({ title, description, children, actions }: { title: Reac
   );
 }
 
-/** Loads data for the active server, refreshing on demand or on an interval. */
+/** Loads data for one server, refreshing on demand or on an interval. */
 export function useLoad<T>(server: Server | null, fn: (s: Server) => Promise<T>, deps: unknown[], everyMs = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);

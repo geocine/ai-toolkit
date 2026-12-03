@@ -7,7 +7,6 @@ import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { Callout, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { del, get, post, type Items, type Server } from '../lib/api';
-import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
 
 interface McpInfo {
@@ -84,8 +83,7 @@ const setupPrompt = (url: string, t: string | null) =>
   `\nThen check it works: call the aitk_api tool to read the client, and use aitk_run to list my runs and GPU servers.`;
 
 export function McpPage() {
-  const { servers, active } = useStudio();
-  const home = servers.find(s => !s.machine && isHome(s)) ?? active ?? null;
+  const { home } = useStudio();
   if (!home) return <PageHeader title="MCP" description="Add a server first." />;
   return <McpFor key={home.id} server={home} />;
 }

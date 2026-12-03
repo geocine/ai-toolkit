@@ -98,7 +98,7 @@ export function parseEnv(text: string, p: Provider | null, server: ServerEnv = {
 type LaunchProblem = { text: string; link?: string; checks?: ImageCheckItem[] };
 
 /**
- * Create a GPU server (PLAN §11): through the active server, pick a provider,
+ * Create a GPU server (PLAN §11): through the studio's own server, pick a provider,
  * an offer and the settings, then rent it at a capped price.
  */
 export function CreateGpuServer({

@@ -16,7 +16,6 @@ import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Progress, useLoad } from '../components/ui';
 import { ApiError, call, get, mediaUrl, post, signedDownload, upload, url, type CaptionCatalog, type Dataset, type DatasetDetail, type DatasetItem, type Items, type Server } from '../lib/api';
-import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
 import { ago, bytes } from '../lib/format';
 import { linkVia } from '../lib/machines';
@@ -49,10 +48,9 @@ const enc = encodeURIComponent;
 const isActiveTask = (t?: RemoteTask | null) => !!t && (t.state === 'copying' || t.state === 'captioning');
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-/** The server the datasets are kept on: the one serving this studio, else the one in use. */
+/** The server the datasets are kept on: the one serving this studio. */
 function useOwner(): Server | null {
-  const { servers, active } = useStudio();
-  return servers.find(s => !s.machine && isHome(s)) ?? (active && !active.machine ? active : null) ?? active ?? null;
+  return useStudio().home;
 }
 
 /** A GPU server's API, reached through the server that created it. */
@@ -1180,10 +1178,10 @@ const DRAFT_KEY = 'aitk.studio.draft';
 /**
  * Starts New run with this dataset. On the studio API it is copied to a GPU
  * server first (the server runs the copy; this follows it) and that server
- * becomes the one in use; a server that trains itself uses it in place.
+ * is the one New run trains on; a server that trains itself uses it in place.
  */
 function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { server: Server; d: Detail; gpus: Machine[]; trainsHere: boolean; onClose: () => void; onChange: () => void }) {
-  const { servers, setServers, setActiveId } = useStudio();
+  const { servers, setServers } = useStudio();
   const [where, setWhere] = useState<'here' | 'gpu'>(trainsHere && !gpus.length ? 'here' : 'gpu');
   const [gpu, setGpu] = useState('');
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
@@ -1203,8 +1201,7 @@ function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { serve
   const openNewRun = (serverId: string, dataset: string) => {
     const draft = load<Record<string, unknown> | null>(DRAFT_KEY, null);
     // no draft yet: New run fills in the rest from the first preset
-    save(DRAFT_KEY, { ...(draft ?? {}), dataset, step: 0 });
-    setActiveId(serverId);
+    save(DRAFT_KEY, { ...(draft ?? {}), dataset, server: serverId, step: 0 });
     go({ page: 'new' });
   };
 

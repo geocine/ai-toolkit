@@ -4,7 +4,7 @@ import { Confirm } from '../components/Dialog';
 import { Callout, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
 import { triggerFields, triggersFrom, Triggers, type TriggerValue } from '../components/Triggers';
 import { ApiError, call, del, get, post, type Server } from '../lib/api';
-import { useServer } from '../lib/context';
+import { serverKey, useServer } from '../lib/context';
 import {
   clock,
   kindLabel,
@@ -43,13 +43,13 @@ const stateText: Record<string, string> = {
 };
 
 /** The on-the-go screen: what happens when training is done, and where the news goes. */
-export function Lifecycle() {
+export function Lifecycle({ picker }: { picker?: ReactNode }) {
   const server = useServer();
   if (!server) return <NeedServer title="When done" />;
-  return <LifecyclePage server={server} />;
+  return <LifecyclePage server={server} picker={picker} />;
 }
 
-function LifecyclePage({ server }: { server: Server }) {
+function LifecyclePage({ server, picker }: { server: Server; picker?: ReactNode }) {
   const { life, error, act, patch } = useLifecycle();
   const [busy, setBusy] = useState('');
   const [actError, setActError] = useState<unknown>(null);
@@ -69,7 +69,7 @@ function LifecyclePage({ server }: { server: Server }) {
 
   return (
     <>
-      <PageHeader title="When done" description="What this server does with itself once training ends, and where it tells you about it." />
+      <PageHeader title="When done" description="What this GPU server does with itself once training ends, and where it tells you about it." actions={picker} />
       <ErrorNote error={error} />
       {life && (
         <>
@@ -190,6 +190,7 @@ function StatusCard({ life, busy, onKeep, onNow }: { life: Life; busy: string; o
 }
 
 function Results({ life }: { life: Life }) {
+  const server = useServer();
   return (
     <Section title="Finished runs" description="Each run's newest model file must be on a remote before the server goes away.">
       <ul className="results">
@@ -197,12 +198,10 @@ function Results({ life }: { life: Life }) {
           <li key={r.job_id} className="result">
             {r.safe ? <CircleCheck className="result-icon ok" aria-label="Safe" /> : <CircleX className="result-icon danger" aria-label="Not safe" />}
             <div className="result-main">
-              <a className="result-name" href={href({ page: 'run', id: r.job_id })}>
+              <a className="result-name" href={href({ page: 'run', id: r.job_id, on: server ? serverKey(server) : undefined })}>
                 {r.job_name}
               </a>
-              <p className="result-detail">
-                {r.safe ? `Kept via ${r.via}${r.detail ? ` · ${r.detail}` : ''}` : r.detail || 'Only on this server'}
-              </p>
+              <p className="result-detail">{r.safe ? `Kept via ${r.via}${r.detail ? ` · ${r.detail}` : ''}` : r.detail || 'Only on this server'}</p>
             </div>
           </li>
         ))}
@@ -278,9 +277,7 @@ function Settings({ life, patch }: { life: Life; patch: (p: Partial<Life>) => Pr
             <small>Only log and notify what would happen; the server is never stopped.</small>
           </span>
         </label>
-        <p className="quiet-note">
-          Acts {providerHow[life.provider]}. Settings from the server's environment (AITK_WHEN_DONE) apply again at its next start.
-        </p>
+        <p className="quiet-note">Acts {providerHow[life.provider]}. Settings from the server's environment (AITK_WHEN_DONE) apply again at its next start.</p>
         <ErrorNote error={error} />
       </div>
     </Section>
@@ -356,7 +353,15 @@ function Seg<T extends string>({ value, options, onChange, label, disabled }: { 
   return (
     <div className={disabled ? 'seg is-disabled' : 'seg'} role="radiogroup" aria-label={label}>
       {options.map(o => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={value === o.value ? 'is-on' : ''} disabled={disabled} onClick={() => value !== o.value && onChange(o.value)}>
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          className={value === o.value ? 'is-on' : ''}
+          disabled={disabled}
+          onClick={() => value !== o.value && onChange(o.value)}
+        >
           {o.label}
         </button>
       ))}
@@ -380,7 +385,9 @@ const sinkGuides: { id: string; label: string; placeholder: string; steps: React
     placeholder: 'https://ntfy.sh/your-topic',
     steps: [
       <>Install the ntfy app on your phone, or open {ext('https://ntfy.sh/app', 'ntfy.sh/app')} in a browser.</>,
-      <>Subscribe to a topic with a name nobody could guess, like <span className="mono">aitk-7f3k9q</span>. Anyone who knows the name can read it.</>,
+      <>
+        Subscribe to a topic with a name nobody could guess, like <span className="mono">aitk-7f3k9q</span>. Anyone who knows the name can read it.
+      </>,
       <>
         Add <span className="mono">https://ntfy.sh/&lt;topic&gt;</span>. A server of your own: <span className="mono">ntfy+https://&lt;host&gt;/&lt;topic&gt;</span>, with an access token{' '}
         <span className="mono">ntfy+https://:&lt;token&gt;@&lt;host&gt;/&lt;topic&gt;</span>.
@@ -391,10 +398,7 @@ const sinkGuides: { id: string; label: string; placeholder: string; steps: React
     id: 'discord',
     label: 'Discord',
     placeholder: 'https://discord.com/api/webhooks/…',
-    steps: [
-      <>In Discord, open the channel's settings, then Integrations › Webhooks › New Webhook.</>,
-      <>Click Copy Webhook URL and add it here.</>,
-    ],
+    steps: [<>In Discord, open the channel's settings, then Integrations › Webhooks › New Webhook.</>, <>Click Copy Webhook URL and add it here.</>],
   },
   {
     id: 'telegram',
@@ -419,11 +423,10 @@ const sinkGuides: { id: string; label: string; placeholder: string; steps: React
     placeholder: 'pushover://<api token>@<user key>',
     steps: [
       <>Install the Pushover app and sign in. Your User Key is at the top of {ext('https://pushover.net', 'pushover.net')}.</>,
+      <>{ext('https://pushover.net/apps/build', 'Create an application')} (any name, e.g. AI Toolkit) and copy its API Token.</>,
       <>
-        {ext('https://pushover.net/apps/build', 'Create an application')} (any name, e.g. AI Toolkit) and copy its API Token.
-      </>,
-      <>
-        Add <span className="mono">pushover://&lt;api token&gt;@&lt;user key&gt;</span>. Add <span className="mono">/&lt;device&gt;</span> to the end to reach one device only. Failed runs arrive at high priority.
+        Add <span className="mono">pushover://&lt;api token&gt;@&lt;user key&gt;</span>. Add <span className="mono">/&lt;device&gt;</span> to the end to reach one device only. Failed runs arrive at
+        high priority.
       </>,
     ],
   },
@@ -570,9 +573,32 @@ export function Notifications({ server, title = true }: { server: Server; title?
                 <div className="field">
                   <span>Add Pushover</span>
                   <div className="sink-po">
-                    <input value={po.token} onChange={e => setPo({ ...po, token: e.target.value })} placeholder="API token (your application)" aria-label="Pushover API token" autoComplete="off" spellCheck={false} className="mono" />
-                    <input value={po.user} onChange={e => setPo({ ...po, user: e.target.value })} placeholder="User key" aria-label="Pushover user key" autoComplete="off" spellCheck={false} className="mono" />
-                    <input value={po.device} onChange={e => setPo({ ...po, device: e.target.value })} placeholder="Device (optional)" aria-label="Pushover device" autoComplete="off" spellCheck={false} />
+                    <input
+                      value={po.token}
+                      onChange={e => setPo({ ...po, token: e.target.value })}
+                      placeholder="API token (your application)"
+                      aria-label="Pushover API token"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="mono"
+                    />
+                    <input
+                      value={po.user}
+                      onChange={e => setPo({ ...po, user: e.target.value })}
+                      placeholder="User key"
+                      aria-label="Pushover user key"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="mono"
+                    />
+                    <input
+                      value={po.device}
+                      onChange={e => setPo({ ...po, device: e.target.value })}
+                      placeholder="Device (optional)"
+                      aria-label="Pushover device"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
                     <button className="btn btn-primary" type="submit" disabled={adding || !draft}>
                       <Plus />
                       Add
@@ -581,26 +607,26 @@ export function Notifications({ server, title = true }: { server: Server; title?
                   {addError && <small className="field-error">{addError}</small>}
                 </div>
               ) : (
-              <label className="field">
-                <span>Add a destination</span>
-                <div className="sink-add-row">
-                  <input
-                    value={url}
-                    onChange={e => setUrl(e.target.value)}
-                    placeholder={guide.placeholder}
-                    inputMode="url"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    aria-invalid={!!addError}
-                  />
-                  <button className="btn btn-primary" type="submit" disabled={adding || !url.trim()}>
-                    <Plus />
-                    Add
-                  </button>
-                </div>
-                {addError && <small className="field-error">{addError}</small>}
-              </label>
+                <label className="field">
+                  <span>Add a destination</span>
+                  <div className="sink-add-row">
+                    <input
+                      value={url}
+                      onChange={e => setUrl(e.target.value)}
+                      placeholder={guide.placeholder}
+                      inputMode="url"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      aria-invalid={!!addError}
+                    />
+                    <button className="btn btn-primary" type="submit" disabled={adding || !url.trim()}>
+                      <Plus />
+                      Add
+                    </button>
+                  </div>
+                  {addError && <small className="field-error">{addError}</small>}
+                </label>
               )}
               <div className="sink-guide">
                 <span className="sink-guide-label">How to set one up</span>
@@ -650,12 +676,26 @@ export function Notifications({ server, title = true }: { server: Server; title?
               <h3 className="notify-h">Links and pacing</h3>
               <label className="field">
                 <span>Studio URL</span>
-                <input value={links.studio} onChange={e => setLinks({ ...links, studio: e.target.value })} placeholder="https://studio.example.com/" inputMode="url" autoCapitalize="off" spellCheck={false} />
+                <input
+                  value={links.studio}
+                  onChange={e => setLinks({ ...links, studio: e.target.value })}
+                  placeholder="https://studio.example.com/"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
                 <small>Messages open the run here.</small>
               </label>
               <label className="field">
                 <span>Server URL</span>
-                <input value={links.pub} onChange={e => setLinks({ ...links, pub: e.target.value })} placeholder="Detected from RunPod or Vast.ai" inputMode="url" autoCapitalize="off" spellCheck={false} />
+                <input
+                  value={links.pub}
+                  onChange={e => setLinks({ ...links, pub: e.target.value })}
+                  placeholder="Detected from RunPod or Vast.ai"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
                 <small>Used when there is no studio URL, and for links to files.</small>
               </label>
               <label className="field">

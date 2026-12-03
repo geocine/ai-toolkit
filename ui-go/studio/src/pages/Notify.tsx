@@ -4,14 +4,12 @@
 // notifications where this server sends them"); a change here reaches the
 // GPU servers created after it.
 import { PageHeader } from '../components/ui';
-import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
 import { Notifications } from './Lifecycle';
 
 export function NotifyPage() {
-  const { servers, active } = useStudio();
-  // the server serving this studio (it creates the GPU servers), else the one in use
-  const home = servers.find(s => !s.machine && isHome(s)) ?? active ?? null;
+  // the server serving this studio (it creates the GPU servers)
+  const { home } = useStudio();
   return (
     <>
       <PageHeader

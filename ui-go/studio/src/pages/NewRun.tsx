@@ -8,7 +8,7 @@ import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { BulkCaptions } from '../components/BulkCaptions';
 import { DecidePairs, PhotoGrid, PhotoMenu, PhotoSummary, groupKey, partnerOf, suggested, type GridPhoto, type PhotoAction, type PhotoFilter } from '../components/PhotoGrid';
 import { Readiness } from '../components/Readiness';
-import { Callout, ErrorNote, NeedServer, PageHeader, Progress, useLoad } from '../components/ui';
+import { Callout, ErrorNote, NeedGpu, PageHeader, Progress, ServerPicker, useLoad } from '../components/ui';
 import {
   ApiError,
   call,
@@ -32,7 +32,7 @@ import {
   type Settings,
   type SystemInfo,
 } from '../lib/api';
-import { useServer, useStudio } from '../lib/context';
+import { ServerScope, serverKey, useServer, useStudio } from '../lib/context';
 import { applyKnobs, finalConfig, knobsFor, readKnobs, runConfig, validate, withSubject, type Knobs, type Preset, type Subject } from '../lib/presets';
 import { JobEditor } from '../components/editor/JobEditor';
 import { optimizerOptions } from '../components/editor/sections';
@@ -65,6 +65,8 @@ interface Draft {
   /** drafts from before the full editor: knobs only, turned into a config on load */
   k?: Knobs;
   dataset: string;
+  /** the GPU server it runs on (Server.id); the dataset is uploaded there */
+  server?: string;
 }
 
 /** The knobs a run's config holds (prompts kept even while one is empty, so a row being typed in stays). */
@@ -78,8 +80,7 @@ const freshDraft = (p: Preset): Draft => ({ step: 0, presetId: p.id, config: run
 const DRAFT_KEY = 'aitk.studio.draft';
 
 export function NewRun() {
-  const server = useServer();
-  const { presets } = useStudio();
+  const { presets, gpuServers, fleetReady } = useStudio();
   // the draft survives reloads (a long caption pass should not be lost)
   const [draft, setDraft] = useStored<Draft>(DRAFT_KEY, freshDraft(presets[0]));
   const preset = presets.find(p => p.id === draft.presetId) ?? presets[0];
@@ -92,8 +93,12 @@ export function NewRun() {
   const setStep = (s: number) => setDraft(d => ({ ...d, step: s }));
   const setDataset = (name: string) => setDraft(d => ({ ...d, dataset: name }));
   const setConfig = (c: JobConfig) => setDraft(d => ({ ...d, config: c, k: undefined }));
+  const server = gpuServers.find(s => s.id === draft.server) ?? gpuServers[0] ?? null;
+  // another GPU server: the dataset uploaded so far stays on the old one
+  const setServer = (id: string) => setDraft(d => (id === server?.id ? d : { ...d, server: id, dataset: '', step: Math.min(d.step, 1) }));
 
-  if (!server) return <NeedServer title="New run" />;
+  if (!fleetReady && !server) return <PageHeader title="New run" />;
+  if (!server) return <NeedGpu title="New run" />;
 
   const set = (patch: Partial<Knobs>) =>
     setDraft(d => {
@@ -102,46 +107,60 @@ export function NewRun() {
     });
 
   return (
-    <div className="wizard">
-      <PageHeader title="New run" description="The draft is kept in this browser until you launch it." />
-      <ol className="stepper">
-        {steps.map((s, i) => (
-          <li key={s} className={i === step ? 'is-current' : i < step ? 'is-done' : undefined}>
-            <button disabled={i > step || (i >= 2 && !dataset)} onClick={() => setStep(i)} aria-current={i === step ? 'step' : undefined}>
-              <span className="stepper-n">{i < step ? <Check aria-hidden /> : i + 1}</span>
-              <span className="stepper-label">{s}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
+    <ServerScope server={server}>
+      <div className="wizard">
+        <PageHeader
+          title="New run"
+          description="The draft is kept in this browser until you launch it."
+          actions={
+            <ServerPicker
+              label="Run on"
+              servers={gpuServers}
+              value={server}
+              onChange={setServer}
+              hint={dataset ? 'The photos are on this GPU server: another one starts again from Images' : 'The GPU server the photos go to and the run trains on'}
+            />
+          }
+        />
+        <ol className="stepper">
+          {steps.map((s, i) => (
+            <li key={s} className={i === step ? 'is-current' : i < step ? 'is-done' : undefined}>
+              <button disabled={i > step || (i >= 2 && !dataset)} onClick={() => setStep(i)} aria-current={i === step ? 'step' : undefined}>
+                <span className="stepper-n">{i < step ? <Check aria-hidden /> : i + 1}</span>
+                <span className="stepper-label">{s}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
 
-      {step === 0 && (
-        <StepSubject
-          presets={presets}
-          preset={preset}
-          k={k}
-          onPreset={p => setDraft(d => ({ ...d, presetId: p.id, config: runConfig(p, knobsFor(p, k.name, k.trigger)), subject: p.defaults.subject, k: undefined }))}
-          onReset={() => setDraft(freshDraft(presets[0]))}
-          set={set}
-          onSubject={s => set({ subject: s, prompts: withSubject(preset, k, s).prompts })}
-          next={() => setStep(1)}
-        />
-      )}
-      {step === 1 && (
-        <StepImages
-          k={k}
-          dataset={dataset}
-          onDone={name => {
-            setDataset(name);
-            setStep(2);
-          }}
-          back={() => setStep(0)}
-        />
-      )}
-      {step === 2 && dataset && <StepCaptions preset={preset} k={k} dataset={dataset} next={() => setStep(3)} back={() => setStep(1)} />}
-      {step === 3 && <StepSettings preset={preset} k={k} set={set} config={config} setConfig={setConfig} dataset={dataset} next={() => setStep(4)} back={() => setStep(2)} />}
-      {step === 4 && dataset && <StepLaunch k={k} config={config} dataset={dataset} back={() => setStep(3)} />}
-    </div>
+        {step === 0 && (
+          <StepSubject
+            presets={presets}
+            preset={preset}
+            k={k}
+            onPreset={p => setDraft(d => ({ ...d, presetId: p.id, config: runConfig(p, knobsFor(p, k.name, k.trigger)), subject: p.defaults.subject, k: undefined }))}
+            onReset={() => setDraft(freshDraft(presets[0]))}
+            set={set}
+            onSubject={s => set({ subject: s, prompts: withSubject(preset, k, s).prompts })}
+            next={() => setStep(1)}
+          />
+        )}
+        {step === 1 && (
+          <StepImages
+            k={k}
+            dataset={dataset}
+            onDone={name => {
+              setDataset(name);
+              setStep(2);
+            }}
+            back={() => setStep(0)}
+          />
+        )}
+        {step === 2 && dataset && <StepCaptions preset={preset} k={k} dataset={dataset} next={() => setStep(3)} back={() => setStep(1)} />}
+        {step === 3 && <StepSettings preset={preset} k={k} set={set} config={config} setConfig={setConfig} dataset={dataset} next={() => setStep(4)} back={() => setStep(2)} />}
+        {step === 4 && dataset && <StepLaunch k={k} config={config} dataset={dataset} back={() => setStep(3)} />}
+      </div>
+    </ServerScope>
   );
 }
 
@@ -1613,7 +1632,7 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
       await post<Job>(server, `/v1/jobs/${id}/start`);
       const job = { id };
       save(DRAFT_KEY, null);
-      go({ page: 'run', id: job.id });
+      go({ page: 'run', id: job.id, on: serverKey(server) });
     } catch (e) {
       setError(e);
       setBusy(false);

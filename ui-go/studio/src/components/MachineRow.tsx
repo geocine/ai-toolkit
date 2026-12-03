@@ -25,8 +25,6 @@ function meta(t: Tracked): string {
 export function MachineRow({
   t,
   linked,
-  inUse,
-  onUse,
   onChanged,
   onTerminated,
   onForgotten,
@@ -34,8 +32,6 @@ export function MachineRow({
 }: {
   t: Tracked;
   linked: Server | null;
-  inUse: boolean;
-  onUse: () => void;
   onChanged: (m: Machine) => void;
   onTerminated: (m: Machine) => void;
   onForgotten: () => void;
@@ -166,7 +162,6 @@ export function MachineRow({
           <span className="badge tone-quiet">{label}</span>
           {t.provider?.stage === 'beta' && <span className="badge tone-quiet">Beta</span>}
           {m.simulated && <span className="badge tone-quiet">Simulated</span>}
-          {inUse && <span className="badge tone-accent">In use</span>}
         </p>
         <p className="machine-state">
           <StatePill state={pillState(m.status)} label={stateLabel(m.status)} />
@@ -194,11 +189,6 @@ export function MachineRow({
           <span className="quiet-note machine-copied" role="status">
             {copied}
           </span>
-        )}
-        {linked && !inUse && (
-          <button className="btn btn-sm" onClick={onUse}>
-            Use
-          </button>
         )}
         {can('stop') && (
           <button className="btn btn-sm" onClick={() => act(() => stop(s, m.id))} disabled={busy}>

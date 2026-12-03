@@ -3,7 +3,24 @@ import { useMemo, useRef, useState } from 'react';
 import { Confirm } from '../components/Dialog';
 import { LoadDialog, TaskProgress, type LoadSource } from '../components/LoadDialog';
 import { Empty, ErrorNote, Progress, Section, StatePill, useLoad } from '../components/ui';
-import { call, del, get, signedDownload, type BundleTask, type BundleUpload, type Items, type LibraryBundle, type PortableDeleted, type PortableFile, type PortableFileLink, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
+import {
+  call,
+  del,
+  get,
+  signedDownload,
+  type BundleTask,
+  type BundleUpload,
+  type Items,
+  type LibraryBundle,
+  type PortableDeleted,
+  type PortableFile,
+  type PortableFileLink,
+  type PortableFiles,
+  type PortableJob,
+  type Remote,
+  type Server,
+} from '../lib/api';
+import { serverKey } from '../lib/context';
 import {
   dropTransfer,
   infoFromSummary,
@@ -158,146 +175,146 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
       {runsOnly && <ErrorNote error={remotes.error} />}
       {runsOnly && remotes.data && !list.length && (
         <Empty icon={<Archive />}>
-          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2, MEGA S4 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to download.
+          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2, MEGA S4 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to
+          download.
         </Empty>
       )}
       {runsOnly && <ErrorNote error={error} />}
       {!runsOnly && (
-      <>
-      <div
-        className={over ? 'dropzone dropzone-row is-over' : 'dropzone dropzone-row'}
-        onDragOver={e => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={e => {
-          e.preventDefault();
-          setOver(false);
-          take(e.dataTransfer.files);
-        }}
-        onClick={() => input.current?.click()}
-        role="button"
-        tabIndex={0}
-        onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && input.current?.click()}
-      >
-        <input
-          ref={input}
-          type="file"
-          accept=".zip,application/zip"
-          className="visually-hidden"
-          aria-label="Choose a run bundle zip"
-          onClick={e => e.stopPropagation()}
-          onChange={e => take(e.target.files)}
-        />
-        <span className="dropzone-icon">
-          <Upload aria-hidden />
-        </span>
-        <div className="dropzone-text">
-          <p className="dropzone-title">Upload from computer</p>
-          <p className="dropzone-hint">Drop a run bundle (.zip) here or click to choose. Big files go up in pieces and pick up where they stopped after a reload.</p>
-        </div>
-      </div>
-      <ErrorNote error={error} />
+        <>
+          <div
+            className={over ? 'dropzone dropzone-row is-over' : 'dropzone dropzone-row'}
+            onDragOver={e => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={e => {
+              e.preventDefault();
+              setOver(false);
+              take(e.dataTransfer.files);
+            }}
+            onClick={() => input.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && input.current?.click()}
+          >
+            <input
+              ref={input}
+              type="file"
+              accept=".zip,application/zip"
+              className="visually-hidden"
+              aria-label="Choose a run bundle zip"
+              onClick={e => e.stopPropagation()}
+              onChange={e => take(e.target.files)}
+            />
+            <span className="dropzone-icon">
+              <Upload aria-hidden />
+            </span>
+            <div className="dropzone-text">
+              <p className="dropzone-title">Upload from computer</p>
+              <p className="dropzone-hint">Drop a run bundle (.zip) here or click to choose. Big files go up in pieces and pick up where they stopped after a reload.</p>
+            </div>
+          </div>
+          <ErrorNote error={error} />
 
-      {busyCount > 0 && (
-        <Section title="In progress">
-          <ul className="task-list">
-            {transfers.map(t => (
-              <TransferRow key={t.key} t={t} server={server} onLoad={() => openLoadForTransfer(t)} onDiscard={() => (t.upload ? discard(t.upload) : dropTransfer(t.key))} />
-            ))}
-            {orphans.map(u => (
-              <li key={u.id} className="card task">
-                <div className="task-main">
-                  <p className="task-title">
-                    <FileArchive aria-hidden />
-                    <span className="ellipsis">{u.filename}</span>
-                  </p>
-                  {u.complete ? (
-                    <p className="task-meta">Uploaded {bytes(u.size)} · ready to load</p>
-                  ) : (
-                    <>
-                      <Progress value={u.received} max={u.size} />
-                      <p className="task-meta num">
-                        Paused at {bytes(u.received)} of {bytes(u.size)}. Choose the same file again to continue.
-                      </p>
-                    </>
-                  )}
-                </div>
-                <div className="task-actions">
-                  {u.complete ? (
-                    <button className="btn btn-sm btn-primary" onClick={() => setLoad({ uploadId: u.id, label: u.filename, size: u.size, info: unknownInfo() })}>
-                      Load onto server
-                    </button>
-                  ) : (
-                    <button className="btn btn-sm" onClick={() => input.current?.click()}>
-                      <Play />
-                      Resume
-                    </button>
-                  )}
-                  <button className="btn btn-sm btn-ghost btn-danger" onClick={() => discard(u)}>
-                    Discard
-                  </button>
-                </div>
-              </li>
-            ))}
-            {activeTasks.map(t => (
-              <ImportRow key={t.id} t={t} staged={staged(t)} onRetry={() => retryTask(t)} />
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      <Section
-        title="Library"
-        description={remote ? <>Run bundles in the bundles folder of {remote}. Save one from a run's Export menu.</> : undefined}
-        actions={
-          list.length > 1 && (
-            <label className="field field-inline">
-              <span>Remote</span>
-              <Select value={remote} onChange={e => setPicked(e.target.value)}>
-                {list.map(r => (
-                  <option key={r.id} value={r.name}>
-                    {r.name} ({r.kind})
-                  </option>
+          {busyCount > 0 && (
+            <Section title="In progress">
+              <ul className="task-list">
+                {transfers.map(t => (
+                  <TransferRow key={t.key} t={t} server={server} onLoad={() => openLoadForTransfer(t)} onDiscard={() => (t.upload ? discard(t.upload) : dropTransfer(t.key))} />
                 ))}
-              </Select>
-            </label>
-          )
-        }
-      >
-        <ErrorNote error={remotes.error || library.error} />
-        {remotes.data && !list.length && (
-          <Empty icon={<Archive />}>
-            A library lives in a remote: an S3 bucket, a Hugging Face repo or a shared folder. Add one in the console under Remotes (or with AITK_S3_* on the server), then save runs to it.
-          </Empty>
-        )}
-        {remote && library.data && !items.length && (
-          <Empty icon={<Archive />}>Nothing in {remote} yet. Open a run, choose Export, then Save to library.</Empty>
-        )}
-        <ErrorNote error={downloadError} />
-        {items.length > 0 && (
-          <ul className="bundle-grid">
-            {items.map(b => (
-              <BundleCard
-                key={b.id}
-                b={b}
-                onLoad={() => setLoad({ remote, key: b.key, label: remote, size: b.size, info: infoFromSummary(b.summary, b.id) })}
-                onDelete={() => setRemove(b)}
-                onDownload={() =>
-                  signedDownload(server, `/v1/bundles/content?remote=${encodeURIComponent(remote)}&id=${encodeURIComponent(b.id)}`).catch(setDownloadError)
-                }
-              />
-            ))}
-          </ul>
-        )}
-      </Section>
+                {orphans.map(u => (
+                  <li key={u.id} className="card task">
+                    <div className="task-main">
+                      <p className="task-title">
+                        <FileArchive aria-hidden />
+                        <span className="ellipsis">{u.filename}</span>
+                      </p>
+                      {u.complete ? (
+                        <p className="task-meta">Uploaded {bytes(u.size)} · ready to load</p>
+                      ) : (
+                        <>
+                          <Progress value={u.received} max={u.size} />
+                          <p className="task-meta num">
+                            Paused at {bytes(u.received)} of {bytes(u.size)}. Choose the same file again to continue.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                    <div className="task-actions">
+                      {u.complete ? (
+                        <button className="btn btn-sm btn-primary" onClick={() => setLoad({ uploadId: u.id, label: u.filename, size: u.size, info: unknownInfo() })}>
+                          Load onto server
+                        </button>
+                      ) : (
+                        <button className="btn btn-sm" onClick={() => input.current?.click()}>
+                          <Play />
+                          Resume
+                        </button>
+                      )}
+                      <button className="btn btn-sm btn-ghost btn-danger" onClick={() => discard(u)}>
+                        Discard
+                      </button>
+                    </div>
+                  </li>
+                ))}
+                {activeTasks.map(t => (
+                  <ImportRow key={t.id} t={t} on={serverKey(server)} staged={staged(t)} onRetry={() => retryTask(t)} />
+                ))}
+              </ul>
+            </Section>
+          )}
 
-      </>
+          <Section
+            title="Library"
+            description={remote ? <>Run bundles in the bundles folder of {remote}. Save one from a run's Export menu.</> : undefined}
+            actions={
+              list.length > 1 && (
+                <label className="field field-inline">
+                  <span>Remote</span>
+                  <Select value={remote} onChange={e => setPicked(e.target.value)}>
+                    {list.map(r => (
+                      <option key={r.id} value={r.name}>
+                        {r.name} ({r.kind})
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )
+            }
+          >
+            <ErrorNote error={remotes.error || library.error} />
+            {remotes.data && !list.length && (
+              <Empty icon={<Archive />}>
+                A library lives in a remote: an S3 bucket, a Hugging Face repo or a shared folder. Add one in the console under Remotes (or with AITK_S3_* on the server), then save runs to it.
+              </Empty>
+            )}
+            {remote && library.data && !items.length && <Empty icon={<Archive />}>Nothing in {remote} yet. Open a run, choose Export, then Save to library.</Empty>}
+            <ErrorNote error={downloadError} />
+            {items.length > 0 && (
+              <ul className="bundle-grid">
+                {items.map(b => (
+                  <BundleCard
+                    key={b.id}
+                    b={b}
+                    onLoad={() => setLoad({ remote, key: b.key, label: remote, size: b.size, info: infoFromSummary(b.summary, b.id) })}
+                    onDelete={() => setRemove(b)}
+                    onDownload={() => signedDownload(server, `/v1/bundles/content?remote=${encodeURIComponent(remote)}&id=${encodeURIComponent(b.id)}`).catch(setDownloadError)}
+                  />
+                ))}
+              </ul>
+            )}
+          </Section>
+        </>
       )}
 
       {remote && (
-        <Section title="Runs kept on this remote" description={<>Checkpoints, logs and datasets that GPU servers synced to {remote}. Download the finished LoRA or any checkpoint; delete a run you no longer need to free its storage.</>} actions={runsOnly ? picker : undefined}>
+        <Section
+          title="Runs kept on this remote"
+          description={<>Checkpoints, logs and datasets that GPU servers synced to {remote}. Download the finished LoRA or any checkpoint; delete a run you no longer need to free its storage.</>}
+          actions={runsOnly ? picker : undefined}
+        >
           <ErrorNote error={runs.error} />
           {dropped && (
             <p className="quiet-note">
@@ -360,21 +377,13 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
         <Section title="Recent loads">
           <ul className="task-list">
             {recentTasks.map(t => (
-              <ImportRow key={t.id} t={t} staged={staged(t)} onRetry={() => retryTask(t)} />
+              <ImportRow key={t.id} t={t} on={serverKey(server)} staged={staged(t)} onRetry={() => retryTask(t)} />
             ))}
           </ul>
         </Section>
       )}
 
-      {!runsOnly && load && (
-        <LoadDialog
-          server={server}
-          source={load}
-          tasks={tasks}
-          onClose={() => setLoad(null)}
-          onLoaded={() => sessions.reload()}
-        />
-      )}
+      {!runsOnly && load && <LoadDialog server={server} source={load} tasks={tasks} onClose={() => setLoad(null)} onLoaded={() => sessions.reload()} />}
       {dropRun && (
         <Confirm title="Delete this run from the remote" confirm="Delete" busy={dropping} onConfirm={doDropRun} onClose={() => setDropRun(null)}>
           Delete <strong>{dropRun.name}</strong> from {remote}? Its checkpoints, optimizer state and logs go, and its dataset too if no other run there uses it. It can't be undone.
@@ -450,9 +459,7 @@ function RunFilesList({ server, remote, name }: { server: Server; remote: string
       <ErrorNote error={files.error} />
       <ErrorNote error={error} />
       {files.data && !files.data.links && (
-        <p className="quiet-note">
-          {remote} can't hand out download links. Use a Cloudflare R2, Hugging Face storage bucket or S3 remote, or get the files from its own console.
-        </p>
+        <p className="quiet-note">{remote} can't hand out download links. Use a Cloudflare R2, Hugging Face storage bucket or S3 remote, or get the files from its own console.</p>
       )}
       {files.data && !list.length && <p className="quiet-note">No files synced yet.</p>}
       {shown.length > 0 && (
@@ -604,7 +611,7 @@ function TransferRow({ t, server, onLoad, onDiscard }: { t: Transfer; server: Se
   );
 }
 
-function ImportRow({ t, staged, onRetry }: { t: BundleTask; staged: boolean; onRetry: () => void }) {
+function ImportRow({ t, on, staged, onRetry }: { t: BundleTask; on: string; staged: boolean; onRetry: () => void }) {
   const title = t.job_name ?? t.key?.split('/').pop() ?? (t.source === 'upload' ? 'Uploaded bundle' : (t.url ?? 'Bundle'));
   const from = t.source === 'remote' ? `from ${t.remote}` : t.source === 'url' ? 'from a link' : t.source === 'upload' ? 'from an upload' : 'at boot';
   return (
@@ -626,7 +633,7 @@ function ImportRow({ t, staged, onRetry }: { t: BundleTask; staged: boolean; onR
       </div>
       <div className="task-actions">
         {t.state === 'done' && t.job_id && (
-          <a className="btn btn-sm" href={href({ page: 'run', id: t.job_id })}>
+          <a className="btn btn-sm" href={href({ page: 'run', id: t.job_id, on })}>
             Open run
             <ArrowRight />
           </a>

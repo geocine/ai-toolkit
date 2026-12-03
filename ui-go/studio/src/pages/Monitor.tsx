@@ -8,11 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
 import { FindMachines } from '../components/FindMachines';
-import { isHome } from '../lib/auth';
 import { LogsDialog } from '../components/MachineRow';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
-import { useStudio } from '../lib/context';
+import { serverKey, useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, isTransitional, pendingNote, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
 import { providers, start, stop, terminate } from '../lib/provision';
 import type { Machine } from '../lib/provisionTypes';
@@ -151,7 +150,6 @@ function MonitorCard({
   onTerminated: (m: Machine) => void;
   onLink: () => void;
 }) {
-  const { active, setActiveId } = useStudio();
   const m = t?.machine ?? null;
   // a machine that is not ready yet has nothing to ask
   const live = useLive(server && (!m || m.status === 'ready') ? server : null);
@@ -178,15 +176,19 @@ function MonitorCard({
   };
   const open = (runId?: string) => {
     if (!server) return;
-    setActiveId(server.id);
-    go(runId ? { page: 'run', id: runId } : { page: 'runs' });
+    go(runId ? { page: 'run', id: runId, on: serverKey(server) } : { page: 'runs' });
   };
 
   const name = m?.name ?? server?.name ?? '';
   const provider = m ? (t?.provider?.label ?? providerNames[m.provider] ?? m.provider) : server?.machine ? providerNames[server.machine.provider] : null;
   const up = m ? uptime(m, now) : null;
   const facts = m
-    ? [m.gpu ? `${m.gpu}${m.gpu_count > 1 ? ` × ${m.gpu_count}` : ''}` : '', m.vram_gb ? `${m.vram_gb} GB` : '', m.location, m.price_per_hour != null && billing(m) ? perHour(m.price_per_hour) : ''].filter(Boolean)
+    ? [
+        m.gpu ? `${m.gpu}${m.gpu_count > 1 ? ` × ${m.gpu_count}` : ''}` : '',
+        m.vram_gb ? `${m.vram_gb} GB` : '',
+        m.location,
+        m.price_per_hour != null && billing(m) ? perHour(m.price_per_hour) : '',
+      ].filter(Boolean)
     : [server?.base ?? ''];
   const run = live?.run ?? null;
   const reachable = live && !live.error;
@@ -200,7 +202,6 @@ function MonitorCard({
           <span className="machine-name">{name}</span>
           {provider && <span className="badge tone-quiet">{provider}</span>}
           {m?.simulated && <span className="badge tone-quiet">Simulated</span>}
-          {server && server.id === active?.id && <span className="badge tone-accent">In use</span>}
         </p>
         {m ? (
           <StatePill state={pillState(m.status)} label={stateLabel(m.status)} busy={isTransitional(m)} />
@@ -283,10 +284,7 @@ function MonitorCard({
           <button
             className="btn btn-sm btn-ghost"
             title="What this server does when its runs finish: upload, then stop or delete itself"
-            onClick={() => {
-              setActiveId(server.id);
-              go({ page: 'lifecycle' });
-            }}
+            onClick={() => go({ page: 'lifecycle', on: serverKey(server) })}
           >
             <Timer />
             When done
@@ -347,10 +345,9 @@ function MonitorCard({
 }
 
 export function Monitor({ create, find }: { create?: boolean; find?: boolean } = {}) {
-  const { servers, setServers, active } = useStudio();
+  const { servers, setServers, home: owner } = useStudio();
   const tracked = useMachines(servers);
-  // the server that rents: the one serving this studio, else the one in use
-  const owner = servers.find(s => !s.machine && isHome(s)) ?? (active && !active.machine ? active : null) ?? active ?? null;
+  // the server that rents: the one serving this studio
   const [creating, setCreating] = useState(false);
   const [finding, setFinding] = useState(!!find);
   useEffect(() => {
@@ -381,8 +378,7 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
   // like the Servers page: a ready machine becomes an ordinary server once per
   // browser (so its GPUs can be read), and a linked one that came back at a new
   // address follows it
-  const addLinked = ({ machine, owner }: Tracked) =>
-    autoLink(owner, machine).then(s => s && setServers(list => (list.some(x => x.machine?.id === machine.id) ? list : [...list, s])));
+  const addLinked = ({ machine, owner }: Tracked) => autoLink(owner, machine).then(s => s && setServers(list => (list.some(x => x.machine?.id === machine.id) ? list : [...list, s])));
   useEffect(() => {
     for (const t of tracked.items) {
       const cur = servers.find(x => x.machine?.id === t.machine.id);

@@ -158,6 +158,7 @@ export function RunView({ id }: { id: string }) {
   const ckpts = checkpoints.data?.items ?? [];
 
   const facts: { label: string; value: ReactNode; mono?: boolean; wide?: boolean }[] = [
+    { label: 'GPU server', value: server.name },
     { label: 'Trigger', value: p.trigger_word ?? '–' },
     { label: 'Model', value: p.model?.name_or_path ?? '–', mono: true, wide: true },
     {
@@ -636,7 +637,7 @@ function RunSettings({ job, server, onSaved }: { job: Job; server: Server; onSav
  * (and the run's model arch): try the LoRA without copying anything.
  */
 function TryIt({ server, checkpoint, arch }: { server: Server; checkpoint: Checkpoint; arch?: string }) {
-  const { setActiveId } = useStudio();
+  const { setPick } = useStudio();
   return (
     <button
       className="btn"
@@ -654,7 +655,7 @@ function TryIt({ server, checkpoint, arch }: { server: Server; checkpoint: Check
         const next = arch && st.arch !== arch ? { arch, model: { loras } } : { ...st, model: { ...(st.model ?? {}), loras } };
         next.model!.loras = [...loras, { path: checkpoint.path, name: checkpoint.name, strength: 1 }];
         localStorage.setItem(key, JSON.stringify(next));
-        setActiveId(server.id);
+        setPick('generate', server.id);
         go({ page: 'generate' });
       }}
     >
