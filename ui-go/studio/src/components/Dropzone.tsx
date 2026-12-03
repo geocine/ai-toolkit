@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 const accepted = /\.(jpe?g|png|webp|bmp|gif|avif|heic|heif|tiff?|txt)$/i;
 
 /** Reads files and dropped folders (one level of entries per folder). */
-async function fromDrop(dt: DataTransfer): Promise<File[]> {
+export async function fromDrop(dt: DataTransfer): Promise<File[]> {
   const out: File[] = [];
   const entries = Array.from(dt.items)
     .map(i => i.webkitGetAsEntry?.())

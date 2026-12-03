@@ -1,18 +1,31 @@
 // Datasets kept on the studio's own server (the studio API keeps datasets
-// too, so they outlive the GPU servers): add photos, crop them like a bulk
-// crop tool, caption them with a model that runs on a GPU server (the photos
-// are copied there and the captions come back here), and send the dataset to
-// a GPU server to train on it.
-import { ArrowLeft, Crop, Download, FileArchive, Images, Send, Sparkles, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+// too, so they outlive the GPU servers). One place per dataset: the photos
+// with the server's review (the same judge as New run's Images step), the
+// captions beside them, and the tools as actions on it: add photos or a zip
+// (drop them anywhere), crop, caption with a model on a GPU server, train on
+// a GPU server, export as a zip.
+import { ArrowLeft, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { BulkCaptions } from '../components/BulkCaptions';
+import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
+import { Confirm, Dialog } from '../components/Dialog';
+import { fromDrop } from '../components/Dropzone';
+import { Menu } from '../components/Menu';
+import { NextStep } from '../components/NextStep';
+import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
-import { Callout, Empty, ErrorNote, PageHeader, Progress, Section, useLoad } from '../components/ui';
+import { Callout, ErrorNote, PageHeader, Progress, useLoad } from '../components/ui';
 import { ApiError, call, get, mediaUrl, post, signedDownload, upload, url, type CaptionCatalog, type Dataset, type DatasetDetail, type DatasetItem, type Items, type Server } from '../lib/api';
 import { isHome } from '../lib/auth';
 import { useStudio } from '../lib/context';
-import { machines } from '../lib/provision';
+import { ago, bytes } from '../lib/format';
+import { linkVia } from '../lib/machines';
+import { link, machines } from '../lib/provision';
 import type { Machine } from '../lib/provisionTypes';
 import { go, href } from '../lib/route';
+import { load, save, uid, useStored } from '../lib/store';
+import { checkFaces, fixPhotos } from '../lib/photos';
+import type { PhotoFixOp, PhotoReview } from '../lib/photoTypes';
 
 export interface RemoteTask {
   kind: 'send' | 'caption';
@@ -34,6 +47,7 @@ type Detail = DatasetDetail & { remote_task?: RemoteTask | null };
 
 const enc = encodeURIComponent;
 const isActiveTask = (t?: RemoteTask | null) => !!t && (t.state === 'copying' || t.state === 'captioning');
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /** The server the datasets are kept on: the one serving this studio, else the one in use. */
 function useOwner(): Server | null {
@@ -49,8 +63,15 @@ function relayed(owner: Server, m: Machine): Server {
 export function DatasetsPage({ name }: { name?: string }) {
   const owner = useOwner();
   if (!owner) return <PageHeader title="Datasets" description="Add a server first: datasets are kept on a server." />;
-  return name ? <DatasetView server={owner} name={name} /> : <DatasetList server={owner} />;
+  return name ? <DatasetView key={name} server={owner} name={name} /> : <DatasetList server={owner} />;
 }
+
+// ---- adding files: photos, captions, zips ----
+
+const isZip = (f: File) => /\.zip$/i.test(f.name);
+const isCaption = (f: File) => /\.txt$/i.test(f.name);
+const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp|gif|avif|heic|heif|tiff?)$/i.test(f.name);
+const usable = (fs: File[]) => fs.filter(f => isZip(f) || isCaption(f) || isPhoto(f));
 
 interface ArchiveResult {
   added: number;
@@ -85,201 +106,478 @@ function uploadZip(s: Server, name: string, file: File, onProgress: (done: numbe
   });
 }
 
+/** Up to 40 files or 64 MB per request. */
+function batches(files: File[]): File[][] {
+  const out: File[][] = [];
+  let cur: File[] = [];
+  let size = 0;
+  for (const f of files) {
+    if (cur.length && (cur.length >= 40 || size + f.size > 64 << 20)) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(f);
+    size += f.size;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/**
+ * Puts files into a dataset: each zip unpacked by the server, photos and
+ * captions uploaded in batches (a photo whose name is taken is renamed).
+ * onProgress gets bytes sent of the total.
+ */
+async function addFiles(s: Server, name: string, files: File[], onProgress: (done: number, total: number) => void): Promise<{ added: number; skipped: number }> {
+  const zips = files.filter(isZip);
+  const loose = files.filter(f => isPhoto(f) || isCaption(f));
+  const total = files.reduce((n, f) => n + (isZip(f) || isPhoto(f) || isCaption(f) ? f.size : 0), 0) || 1;
+  let sent = 0;
+  let added = 0;
+  let skipped = 0;
+  for (const z of zips) {
+    const r = await uploadZip(s, name, z, d => onProgress(sent + d, total));
+    sent += z.size;
+    added += r.added;
+    skipped += r.skipped.length;
+  }
+  for (const b of batches(loose)) {
+    const size = b.reduce((n, f) => n + f.size, 0);
+    const r = await upload<{ items?: string[]; skipped?: string[] }>(s, `/v1/datasets/${enc(name)}/files?on_conflict=rename`, b, d => onProgress(sent + Math.min(d, size), total));
+    sent += size;
+    added += r?.items?.length ?? b.length;
+    skipped += r?.skipped?.length ?? 0;
+  }
+  onProgress(total, total);
+  return { added, skipped };
+}
+
 const safeName = (raw: string) =>
   raw
     .trim()
     .replace(/\.zip$/i, '')
     .replace(/[^A-Za-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '');
+    .replace(/^[._-]+/, '')
+    .slice(0, 128);
 
-/** A zip picker that sends the file into a dataset, with progress. */
-function ZipButton({ label, onFile, busy }: { label: string; onFile: (f: File) => void; busy: string | null }) {
+/** Takes dropped files (or folders), and offers a picker for photos, captions and zips. */
+function useDrop(onFiles: (f: File[]) => void) {
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        accept=".zip,application/zip"
-        hidden
-        onChange={e => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) onFile(f);
-        }}
-      />
-      <button type="button" className="btn" disabled={!!busy} onClick={() => input.current?.click()}>
-        <FileArchive />
-        {busy ?? label}
-      </button>
-    </>
+  const has = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const props = {
+    onDragEnter: (e: DragEvent) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      depth.current++;
+      setOver(true);
+    },
+    onDragOver: (e: DragEvent) => has(e) && e.preventDefault(),
+    onDragLeave: (e: DragEvent) => {
+      if (!has(e)) return;
+      if (--depth.current <= 0) {
+        depth.current = 0;
+        setOver(false);
+      }
+    },
+    onDrop: async (e: DragEvent) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      depth.current = 0;
+      setOver(false);
+      const fs = usable(await fromDrop(e.dataTransfer));
+      if (fs.length) onFiles(fs);
+    },
+  };
+  const picker = (
+    <input
+      ref={input}
+      type="file"
+      multiple
+      hidden
+      accept="image/*,.heic,.heif,.txt,.zip,application/zip"
+      onChange={e => {
+        const fs = usable(Array.from(e.target.files ?? []));
+        e.target.value = '';
+        if (fs.length) onFiles(fs);
+      }}
+    />
   );
+  return { over, props, picker, choose: () => input.current?.click() };
 }
 
-const pct = (done: number, total: number) => `Uploading ${Math.round((done / Math.max(1, total)) * 100)}%`;
+/** What a set of files holds, in words. */
+function describe(files: File[]): string {
+  const z = files.filter(isZip);
+  const p = files.filter(isPhoto).length;
+  const c = files.filter(isCaption).length;
+  const parts = [];
+  if (p) parts.push(plural(p, 'photo'));
+  if (c) parts.push(plural(c, 'caption'));
+  if (z.length === 1) parts.push(`${z[0].name} (${bytes(z[0].size)})`);
+  else if (z.length) parts.push(`${z.length} zips`);
+  return parts.join(', ');
+}
+
+// ---- the list ----
 
 function DatasetList({ server }: { server: Server }) {
   const list = useLoad(server, s => get<Items<Dataset>>(s, '/v1/datasets'), []);
-  const [name, setName] = useState('');
-  const [error, setError] = useState<unknown>(null);
-  const create = async () => {
-    const n = name
-      .trim()
-      .replace(/[^A-Za-z0-9._-]+/g, '_')
-      .replace(/^[._-]+/, '');
-    if (!n) return;
-    setError(null);
-    try {
-      await post(server, '/v1/datasets', { name: n });
-      go({ page: 'datasets', name: n });
-    } catch (e) {
-      setError(e);
-    }
-  };
   const items = list.data?.items ?? [];
-  const [zipBusy, setZipBusy] = useState<string | null>(null);
-  // a zip becomes a new dataset named after the file (made unique)
-  const importZip = async (f: File) => {
-    setError(null);
-    const base = safeName(name || f.name) || 'dataset';
-    const taken = new Set(items.map(d => d.name));
+  const [pending, setPending] = useState<File[] | null>(null);
+  const drop = useDrop(setPending);
+  const empty = !!list.data && !items.length;
+  return (
+    <div className={drop.over ? 'ds-page is-over' : 'ds-page'} {...drop.props}>
+      {drop.picker}
+      <PageHeader
+        title="Datasets"
+        description="Photos and captions kept on this server, so they stay when a GPU server is deleted."
+        actions={
+          <button className="btn btn-primary" onClick={() => setPending([])}>
+            <Plus />
+            New dataset
+          </button>
+        }
+      />
+      <ErrorNote error={list.error} />
+      <button type="button" className={empty ? 'ds-drop is-big' : 'ds-drop'} onClick={drop.choose}>
+        <span className="ds-drop-icon">
+          <FolderPlus aria-hidden />
+        </span>
+        <span className="ds-drop-text">
+          <strong>Drop photos, a folder or a zip to start a dataset</strong>
+          <span className="muted">A .txt beside a photo, with the same name, is its caption. A zip exported from here comes back as it was.</span>
+        </span>
+      </button>
+      {items.length > 0 && (
+        <ul className="ds-cards">
+          {items.map(d => (
+            <DatasetCard key={d.name} server={server} d={d} />
+          ))}
+        </ul>
+      )}
+      {drop.over && <DropVeil>Drop to start a new dataset</DropVeil>}
+      {pending && <NewDataset server={server} files={pending} taken={items.map(d => d.name)} onClose={() => setPending(null)} />}
+    </div>
+  );
+}
+
+function DropVeil({ children }: { children: ReactNode }) {
+  return (
+    <div className="ds-veil" aria-hidden>
+      <span>
+        <Upload />
+        {children}
+      </span>
+    </div>
+  );
+}
+
+function DatasetCard({ server, d }: { server: Server; d: Dataset }) {
+  const peek = useLoad(server, s => get<DatasetDetail>(s, `/v1/datasets/${enc(d.name)}?limit=4`), [d.name, d.modified]);
+  const thumbs = (peek.data?.items ?? []).slice(0, 4);
+  const share = d.images ? Math.min(1, d.captions / d.images) : 0;
+  return (
+    <li>
+      <a className="card ds-card" href={href({ page: 'datasets', name: d.name })}>
+        <span className={`ds-cover n${thumbs.length}`}>
+          {thumbs.length ? thumbs.map(it => <img key={it.file} src={mediaUrl(server, joinServerPath(peek.data!.path, it.file), true)} alt="" loading="lazy" />) : <Images aria-hidden />}
+        </span>
+        <span className="ds-card-body">
+          <span className="ds-card-name ellipsis" title={d.name}>
+            {d.name}
+          </span>
+          <span className="muted num ds-card-meta">
+            {plural(d.images, 'photo')} · {bytes(d.size)} · {ago(d.modified)}
+          </span>
+          <span className="ds-meter" aria-hidden>
+            <span style={{ width: `${share * 100}%` }} />
+          </span>
+          <span className="muted num ds-card-meta">{!d.images ? 'Empty' : d.captions >= d.images ? 'All captioned' : `${d.captions} of ${d.images} captioned`}</span>
+        </span>
+      </a>
+    </li>
+  );
+}
+
+/** Names the new dataset (from a zip's name, else today's date) and fills it. */
+function NewDataset({ server, files: first, taken, onClose }: { server: Server; files: File[]; taken: string[]; onClose: () => void }) {
+  const [files, setFiles] = useState(first);
+  const unique = (base: string) => {
     let n = base;
-    for (let i = 2; taken.has(n); i++) n = `${base}_${i}`;
+    for (let i = 2; taken.includes(n); i++) n = `${base}_${i}`;
+    return n;
+  };
+  const suggest = (fs: File[]) => unique(safeName(fs.find(isZip)?.name ?? '') || `dataset_${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`);
+  const [name, setName] = useState(() => suggest(first));
+  const [named, setNamed] = useState(false);
+  const [progress, setProgress] = useState<[number, number] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const drop = useDrop(fs => {
+    const all = [...files, ...fs];
+    setFiles(all);
+    if (!named) setName(suggest(all));
+  });
+  const clean = safeName(name);
+  const clash = taken.includes(clean);
+  const create = async () => {
+    setError(null);
+    setProgress([0, 1]);
     try {
-      setZipBusy('Creating…');
-      await post(server, '/v1/datasets', { name: n });
-      await uploadZip(server, n, f, done => setZipBusy(pct(done, f.size)));
-      go({ page: 'datasets', name: n });
+      await post(server, '/v1/datasets', { name: clean });
+      if (files.length) await addFiles(server, clean, files, (a, b) => setProgress([a, b]));
+      go({ page: 'datasets', name: clean });
     } catch (e) {
       setError(e);
-    } finally {
-      setZipBusy(null);
+      setProgress(null);
     }
   };
   return (
-    <>
-      <PageHeader
-        title="Datasets"
-        description="Photos and captions kept on this server, so they stay when a GPU server is deleted. Crop them, caption them with a model on a GPU server, then send them to one to train."
-      />
-      <Section title="New dataset">
-        <form
-          className="card row dataset-new"
-          onSubmit={e => {
-            e.preventDefault();
-            create();
-          }}
-        >
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. jihan-faces" aria-label="Dataset name" maxLength={128} />
-          <button className="btn btn-primary" type="submit" disabled={!name.trim() || !!zipBusy}>
-            Create
+    <Dialog
+      title="New dataset"
+      onClose={progress ? () => undefined : onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={!!progress}>
+            Cancel
           </button>
-          <ZipButton label="Import a zip" busy={zipBusy} onFile={importZip} />
-        </form>
-        <p className="muted dataset-zip-note">A zip of photos with their captions (a .txt of the same name beside each photo) imports as it is, ready to train.</p>
+          <button className="btn btn-primary" disabled={!clean || clash || !!progress} onClick={create}>
+            {progress ? `Uploading ${Math.round((progress[0] / Math.max(1, progress[1])) * 100)}%` : files.length ? 'Create and upload' : 'Create'}
+          </button>
+        </>
+      }
+    >
+      <div className="ds-new" {...drop.props}>
+        {drop.picker}
+        <label className="field">
+          <span>Name</span>
+          <input
+            value={name}
+            autoFocus
+            maxLength={128}
+            onChange={e => {
+              setName(e.target.value);
+              setNamed(true);
+            }}
+            onKeyDown={e => e.key === 'Enter' && clean && !clash && !progress && create()}
+          />
+          {clash ? <small className="tone-warn">A dataset of that name exists.</small> : clean !== name.trim() && clean && <small className="muted">Saved as {clean}</small>}
+        </label>
+        <button type="button" className={drop.over ? 'ds-drop is-over' : 'ds-drop'} onClick={drop.choose} disabled={!!progress}>
+          <span className="ds-drop-icon">{files.length ? <Images aria-hidden /> : <Upload aria-hidden />}</span>
+          <span className="ds-drop-text">
+            <strong>{files.length ? describe(files) : 'Add photos, captions or a zip'}</strong>
+            <span className="muted">{files.length ? 'Drop or choose more to add them too.' : 'Drop them here or choose them. You can also add them later.'}</span>
+          </span>
+        </button>
+        {progress && <Progress value={progress[0]} max={progress[1]} />}
         <ErrorNote error={error} />
-      </Section>
-      <Section title="On this server">
-        <ErrorNote error={list.error} />
-        {list.data && !items.length ? (
-          <Empty icon={<Images />}>No datasets yet.</Empty>
-        ) : (
-          <ul className="dataset-list">
-            {items.map(d => (
-              <li key={d.name}>
-                <a className="card dataset-row" href={href({ page: 'datasets', name: d.name })}>
-                  <span className="dataset-row-name">{d.name}</span>
-                  <span className="muted num">
-                    {d.images} photo{d.images === 1 ? '' : 's'} · {d.captions} captioned
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-    </>
+      </div>
+    </Dialog>
   );
 }
+
+// ---- one dataset ----
+
+type View = 'photos' | 'captions';
+type Tool = 'crop' | 'caption' | 'train' | 'delete' | null;
 
 function DatasetView({ server, name }: { server: Server; name: string }) {
   const ds = useLoad(server, s => get<Detail>(s, `/v1/datasets/${enc(name)}?limit=5000`), [name]);
   const d = ds.data;
   const task = d?.remote_task;
-  // follow a running copy or caption
+  const busy = isActiveTask(task);
+  // follow a running copy or caption; the review once it ends
+  const [rev, setRev] = useState(0);
+  const [show, setShow] = useState<{ filter: PhotoFilter; at: number } | undefined>(undefined);
   useEffect(() => {
-    if (!isActiveTask(task)) return;
+    if (!busy) return;
     const t = setInterval(() => document.visibilityState === 'visible' && ds.reload(), 2500);
-    return () => clearInterval(t);
-  }, [task?.state, task?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [tab, setTab] = useState<'photos' | 'crop' | 'captions' | 'send'>('photos');
+    return () => {
+      clearInterval(t);
+      setRev(r => r + 1);
+    };
+  }, [busy, task?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = () => {
+    ds.reload();
+    setRev(r => r + 1);
+    setShow(undefined);
+  };
+  const [view, setView] = useState<View>('photos');
+  const [capStart, setCapStart] = useState<{ only: 'all' | 'missing'; at: number }>({ only: 'all', at: 0 });
+  const [tool, setTool] = useState<Tool>(null);
+  const [review, setReview] = useState<PhotoReview | null>(null);
+  const [skipped, setSkipped] = useStored<string[]>(`aitk.studio.skip.${name}`, []);
   const ready = useLoad(server, s => machines(s, true).then(list => list.filter(m => m.status === 'ready')), []);
-  const [zipBusy, setZipBusy] = useState<string | null>(null);
-  const [zipNote, setZipNote] = useState<string | null>(null);
-  const [zipError, setZipError] = useState<unknown>(null);
-  const addZip = async (f: File) => {
-    setZipError(null);
-    setZipNote(null);
+  const mode = useLoad(server, s => get<{ mode?: string }>(s, '/v1/health').then(h => h.mode ?? 'server'), []).data;
+
+  const [adding, setAdding] = useState<[number, number] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const add = async (files: File[]) => {
+    if (adding) return;
+    setError(null);
+    setNote(null);
+    setAdding([0, 1]);
     try {
-      const r = await uploadZip(server, name, f, done => setZipBusy(pct(done, f.size)));
-      setZipNote(`${r.added} file${r.added === 1 ? '' : 's'} added from ${f.name}${r.skipped.length ? `; ${r.skipped.length} skipped (hidden or system files)` : ''}.`);
-      ds.reload();
+      const r = await addFiles(server, name, files, (a, b) => setAdding([a, b]));
+      setNote(`Added ${describe(files)}.${r.skipped ? ` ${plural(r.skipped, 'file')} skipped (hidden or system files).` : ''}`);
+      changed();
     } catch (e) {
-      setZipError(e);
+      setError(e);
     } finally {
-      setZipBusy(null);
+      setAdding(null);
     }
   };
+  const drop = useDrop(add);
   const exportZip = async () => {
-    setZipError(null);
+    setError(null);
     try {
       await signedDownload(server, `/v1/datasets/${enc(name)}/archive`);
     } catch (e) {
-      setZipError(e);
+      setError(e);
     }
   };
 
+  const images = d?.images ?? 0;
+  const captioned = d?.captions ?? 0;
+  const applyFix = async (op: PhotoFixOp, done: string) => {
+    setError(null);
+    setNote(null);
+    try {
+      const r = await fixPhotos(server, name, { ops: [op], apply: true });
+      setReview(r.review);
+      setNote(done);
+      changed();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  const startFaces = async () => {
+    setError(null);
+    try {
+      await checkFaces(server, name);
+      setView('photos');
+      changed();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  const openCaptions = () => {
+    setCapStart(c => ({ only: images > captioned ? 'missing' : 'all', at: c.at + 1 }));
+    setView('captions');
+  };
   return (
-    <>
+    <div className={drop.over ? 'ds-page is-over' : 'ds-page'} {...drop.props}>
+      {drop.picker}
+      <a className="back-link" href={href({ page: 'datasets' })}>
+        <ArrowLeft />
+        Datasets
+      </a>
       <PageHeader
         title={name}
-        description={d ? `${d.images} photo${d.images === 1 ? '' : 's'} · ${d.captions} captioned` : undefined}
+        description={d ? `${plural(images, 'photo')} · ${captioned >= images && images ? 'all captioned' : `${captioned} captioned`} · ${bytes(d.size)}` : undefined}
         actions={
           <>
-            <ZipButton label="Add a zip" busy={zipBusy} onFile={addZip} />
-            <button type="button" className="btn" onClick={exportZip} disabled={!d?.images} title="Photos, captions and control images; caches are left out">
-              <Download />
-              Export as zip
+            <Menu label={`More for ${name}`}>
+              <button role="menuitem" onClick={drop.choose}>
+                <FileArchive />
+                Add a zip or photos
+              </button>
+              <button role="menuitem" onClick={exportZip} disabled={!images}>
+                <Download />
+                Export as zip
+              </button>
+              <button role="menuitem" className="is-danger" onClick={() => setTool('delete')}>
+                <Trash2 />
+                Delete dataset
+              </button>
+            </Menu>
+            <button className="btn" disabled={!images} onClick={() => setTool('train')}>
+              <Rocket />
+              Train on it
             </button>
-            <a className="btn btn-ghost" href={href({ page: 'datasets' })}>
-              <ArrowLeft />
-              All datasets
-            </a>
           </>
         }
       />
-      <ErrorNote error={ds.error ?? zipError} />
-      {zipNote && <Callout kind="ok">{zipNote}</Callout>}
+      <ErrorNote error={ds.error ?? error} />
+      {note && <Callout kind="ok">{note}</Callout>}
       {task && <TaskLine task={task} />}
-      <div className="tabs" role="tablist" aria-label="Dataset">
-        {(
-          [
-            ['photos', 'Photos'],
-            ['crop', 'Crop'],
-            ['captions', 'Captions'],
-            ['send', 'Send to a GPU server'],
-          ] as const
-        ).map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'tab is-active' : 'tab'} onClick={() => setTab(k)}>
-            {l}
+      {d && (
+        <NextStep
+          review={review}
+          images={images}
+          captioned={captioned}
+          gpus={ready.data?.length ?? 0}
+          studioApi={mode === 'studio-api'}
+          busy={busy || !!adding}
+          skipped={skipped}
+          onSkip={id => setSkipped(s => [...s.filter(x => x !== id), id])}
+          onUnskip={() => setSkipped([])}
+          onFix={applyFix}
+          onShow={filter => {
+            setView('photos');
+            setShow(s => ({ filter, at: (s?.at ?? 0) + 1 }));
+          }}
+          onAdd={drop.choose}
+          onCaption={() => setTool('caption')}
+          onCaptions={openCaptions}
+          onCheckFaces={startFaces}
+          onTrain={() => setTool('train')}
+        />
+      )}
+
+      <div className="ds-bar">
+        <div className="seg" role="tablist" aria-label="Show">
+          <button role="tab" aria-selected={view === 'photos'} className={view === 'photos' ? 'is-on' : undefined} onClick={() => setView('photos')}>
+            Photos <span className="seg-badge">{images}</span>
           </button>
-        ))}
+          <button role="tab" aria-selected={view === 'captions'} className={view === 'captions' ? 'is-on' : undefined} onClick={() => setView('captions')}>
+            Captions <span className="seg-badge">{images ? `${captioned}/${images}` : 0}</span>
+          </button>
+        </div>
+        <div className="ds-tools">
+          <button className="btn" onClick={drop.choose} disabled={!!adding}>
+            <Upload />
+            {adding ? `Uploading ${Math.round((adding[0] / Math.max(1, adding[1])) * 100)}%` : 'Add photos'}
+          </button>
+          <button className="btn" onClick={() => setTool('crop')} disabled={!images || busy}>
+            <Crop />
+            Crop
+          </button>
+          <button className="btn" onClick={() => setTool('caption')} disabled={!images || busy}>
+            <Sparkles />
+            Caption with a model
+          </button>
+        </div>
       </div>
-      {d && tab === 'photos' && <PhotosTab server={server} d={d} onChange={ds.reload} />}
-      {d && tab === 'crop' && <CropTab server={server} d={d} onDone={() => (ds.reload(), setTab('photos'))} />}
-      {d && tab === 'captions' && <CaptionsTab server={server} d={d} gpus={ready.data ?? []} busy={isActiveTask(task)} onChange={ds.reload} />}
-      {d && tab === 'send' && <SendTab server={server} d={d} gpus={ready.data ?? []} busy={isActiveTask(task)} onChange={ds.reload} />}
-    </>
+      {adding && <Progress value={adding[0]} max={adding[1]} />}
+
+      {d && !images ? (
+        <button type="button" className="ds-drop is-big" onClick={drop.choose}>
+          <span className="ds-drop-icon">
+            <Upload aria-hidden />
+          </span>
+          <span className="ds-drop-text">
+            <strong>Drop photos, a folder or a zip here</strong>
+            <span className="muted">or click to choose. A .txt beside a photo, with the same name, is its caption.</span>
+          </span>
+        </button>
+      ) : d && view === 'photos' ? (
+        <DatasetPhotos key={rev} server={server} name={name} kindPicker onReview={setReview} show={show} />
+      ) : d ? (
+        <CaptionsView key={capStart.at} server={server} d={d} busy={busy} start={capStart.only} onChange={changed} />
+      ) : null}
+
+      {drop.over && <DropVeil>Drop to add to {name}</DropVeil>}
+      {tool === 'crop' && d && <CropDialog server={server} d={d} onClose={() => setTool(null)} onDone={changed} />}
+      {tool === 'caption' && d && <CaptionDialog server={server} d={d} gpus={ready.data ?? []} onClose={() => setTool(null)} onStarted={ds.reload} />}
+      {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
+      {tool === 'delete' && <DeleteDataset server={server} name={name} images={images} onClose={() => setTool(null)} onExport={exportZip} />}
+    </div>
   );
 }
 
@@ -287,7 +585,7 @@ function TaskLine({ task }: { task: RemoteTask }) {
   const what = task.kind === 'send' ? `Sending to ${task.machine}` : `Captioning on ${task.machine}`;
   if (task.state === 'failed') return <Callout kind="warn">{`${what} failed: ${task.error}`}</Callout>;
   if (task.state === 'done') {
-    const extra = task.kind === 'caption' ? ` ${task.captioned} caption${task.captioned === 1 ? '' : 's'} written${task.kept ? `, ${task.kept} you edited here kept` : ''}.` : '';
+    const extra = task.kind === 'caption' ? ` ${plural(task.captioned, 'caption')} written${task.kept ? `, ${task.kept} you edited here kept` : ''}.` : '';
     return <Callout kind="ok">{`${task.detail || what + ': done'}.${extra}`}</Callout>;
   }
   const copying = task.state === 'copying';
@@ -309,57 +607,134 @@ function TaskLine({ task }: { task: RemoteTask }) {
   );
 }
 
-function photoPath(d: Detail, it: DatasetItem) {
-  return `${d.path.replace(/[\\/]$/, '')}/${it.file}`;
+function DeleteDataset({ server, name, images, onClose, onExport }: { server: Server; name: string; images: number; onClose: () => void; onExport: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <Confirm
+      title={`Delete ${name}?`}
+      confirm="Delete for good"
+      busy={busy}
+      onClose={onClose}
+      onConfirm={async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await call(server, 'DELETE', `/v1/datasets/${enc(name)}`);
+          go({ page: 'datasets' });
+        } catch (e) {
+          setError(e);
+          setBusy(false);
+        }
+      }}
+    >
+      <p>Its {plural(images, 'photo')} and their captions are deleted from this server; this cannot be undone. Copies already sent to a GPU server stay there.</p>
+      {images > 0 && (
+        <p>
+          <button type="button" className="link-button" onClick={onExport}>
+            Export it as a zip first
+          </button>
+        </p>
+      )}
+      <ErrorNote error={error} />
+    </Confirm>
+  );
 }
 
-function PhotosTab({ server, d, onChange }: { server: Server; d: Detail; onChange: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [progress, setProgress] = useState<[number, number] | null>(null);
+// ---- captions ----
+
+function CaptionsView({ server, d, busy, start, onChange }: { server: Server; d: Detail; busy: boolean; start: 'all' | 'missing'; onChange: () => void }) {
+  const [only, setOnly] = useState<'all' | 'missing'>(start);
+  const [q, setQ] = useState('');
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return d.items.filter(it => (only === 'all' || !it.caption?.trim()) && (!t || it.file.toLowerCase().includes(t) || (it.caption ?? '').toLowerCase().includes(t)));
+  }, [d.items, only, q]);
+  const missing = d.items.filter(it => !it.caption?.trim()).length;
+  const filtered = only !== 'all' || !!q.trim();
+  return (
+    <>
+      <div className="ds-cap-bar">
+        <div className="seg" role="group" aria-label="Captions to show">
+          <button className={only === 'all' ? 'is-on' : undefined} onClick={() => setOnly('all')}>
+            All
+          </button>
+          <button className={only === 'missing' ? 'is-on' : undefined} onClick={() => setOnly('missing')} disabled={!missing && only === 'all'}>
+            Not captioned <span className="seg-badge">{missing}</span>
+          </button>
+        </div>
+        <input type="search" className="ds-cap-search" placeholder="Find in captions" value={q} onChange={e => setQ(e.target.value)} aria-label="Find in captions" />
+      </div>
+      <BulkCaptions server={server} dataset={d.name} trigger="" files={filtered ? shown.map(it => it.file) : null} locked={busy} onApplied={onChange} />
+      {shown.length ? (
+        <ul className="caption-list">
+          {shown.map(it => (
+            <CaptionRow key={it.file} server={server} d={d} item={it} />
+          ))}
+        </ul>
+      ) : (
+        <p className="quiet-note">{only === 'missing' ? 'Every photo has a caption.' : 'None match.'}</p>
+      )}
+    </>
+  );
+}
+
+function photoPath(d: Detail, it: DatasetItem) {
+  return joinServerPath(d.path, it.file);
+}
+
+function CaptionRow({ server, d, item }: { server: Server; d: Detail; item: DatasetItem }) {
+  const [text, setText] = useState(item.caption ?? '');
+  const [saved, setSaved] = useState(item.caption ?? '');
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState<unknown>(null);
-  const add = async (files: FileList | null) => {
-    if (!files?.length) return;
+  useEffect(() => {
+    // a caption that came back from the GPU server, unless one is being typed
+    if (text === saved) {
+      setText(item.caption ?? '');
+      setSaved(item.caption ?? '');
+    }
+  }, [item.caption]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    if (text === saved) return;
     setError(null);
-    setProgress([0, 1]);
+    setState('saving');
     try {
-      await upload(server, `/v1/datasets/${enc(d.name)}/files?on_conflict=rename`, [...files], (a, b) => setProgress([a, b]));
-      onChange();
+      await call(server, 'PUT', `/v1/datasets/${enc(d.name)}/captions/${item.file.split('/').map(enc).join('/')}`, { caption: text });
+      setSaved(text);
+      setState('saved');
     } catch (e) {
       setError(e);
-    } finally {
-      setProgress(null);
+      setState('idle');
     }
   };
   return (
-    <Section
-      title="Photos"
-      description="Photos with a .txt of the same name keep it as their caption."
-      actions={
-        <button className="btn" onClick={() => input.current?.click()} disabled={!!progress}>
-          <Upload />
-          Add photos
-        </button>
-      }
-    >
-      <input ref={input} type="file" multiple accept="image/*,.txt" hidden onChange={e => (add(e.target.files), (e.target.value = ''))} />
-      {progress && <Progress value={progress[0]} max={progress[1]} />}
-      <ErrorNote error={error} />
-      {!d.items.length ? (
-        <Empty icon={<Images />}>No photos yet.</Empty>
-      ) : (
-        <ul className="photo-grid">
-          {d.items.map(it => (
-            <li key={it.file} className="photo-tile">
-              <img src={mediaUrl(server, photoPath(d, it), true)} alt="" loading="lazy" />
-              <span className="photo-name" title={it.file}>
-                {it.file}
-              </span>
-              <span className="muted num photo-size">{it.width && it.height ? `${it.width} × ${it.height}` : ''}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
+    <li className="caption-row">
+      <a href={mediaUrl(server, photoPath(d, item), false)} target="_blank" rel="noreferrer" className="caption-row-img">
+        <img src={mediaUrl(server, photoPath(d, item), true)} alt="" loading="lazy" />
+      </a>
+      <div className="caption-row-body">
+        <span className="caption-row-head">
+          <span className="muted caption-row-file">{item.file}</span>
+          <small className="muted num">
+            {text !== saved ? 'Not saved' : state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : `${text.trim() ? text.trim().split(/\s+/).length : 0} words`}
+          </small>
+        </span>
+        <textarea
+          rows={3}
+          value={text}
+          onChange={e => {
+            setText(e.target.value);
+            setState('idle');
+          }}
+          onBlur={save}
+          onKeyDown={e => (e.key === 'Enter' && (e.ctrlKey || e.metaKey) ? (e.preventDefault(), save()) : undefined)}
+          placeholder="No caption yet"
+          aria-label={`Caption of ${item.file}`}
+        />
+        <ErrorNote error={error} />
+      </div>
+    </li>
   );
 }
 
@@ -392,7 +767,7 @@ function windowRect(pa: number, a: number, w: Win) {
   return { x, y, w: ww, h: wh };
 }
 
-function CropTab({ server, d, onDone }: { server: Server; d: Detail; onDone: () => void }) {
+function CropDialog({ server, d, onClose, onDone }: { server: Server; d: Detail; onClose: () => void; onDone: () => void }) {
   const [size, setSize] = useState('0');
   const [cw, setCw] = useState(1024);
   const [ch, setCh] = useState(1024);
@@ -408,6 +783,7 @@ function CropTab({ server, d, onDone }: { server: Server; d: Detail; onDone: () 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const todo = photos.filter(it => !win(it.file).skip);
+  const setAll = (skip: boolean) => setWins(v => Object.fromEntries(photos.map(it => [it.file, { ...(v[it.file] ?? { cx: 0.5, cy: 0.5, s: 1 }), skip }])));
 
   const apply = async () => {
     setBusy(true);
@@ -418,8 +794,8 @@ function CropTab({ server, d, onDone }: { server: Server; d: Detail; onDone: () 
         return { file: it.file, x: r.x, y: r.y, w: r.w, h: r.h, ...(scale ? { width: W, height: H } : {}) };
       });
       await post(server, `/v1/datasets/${enc(d.name)}/photos/fix`, { ops: [{ op: 'crop', crops }], apply: true });
-      setWins({});
       onDone();
+      onClose();
     } catch (e) {
       setError(e);
     } finally {
@@ -428,8 +804,27 @@ function CropTab({ server, d, onDone }: { server: Server; d: Detail; onDone: () 
   };
 
   return (
-    <Section title="Crop" description="Drag a photo to move its frame; scroll on it to zoom. Each original is kept aside, so a crop can be undone from the photo checks.">
-      <div className="card crop-controls">
+    <Dialog
+      title="Crop"
+      description="Drag a photo to move its frame; scroll on it to zoom. Each original is kept aside, so a crop can be put back from the photo checks."
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <span className="muted num ds-foot-note">
+            {todo.length} of {photos.length} photos
+          </span>
+          <button className="btn btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={busy || !todo.length} onClick={apply}>
+            <Crop />
+            {busy ? 'Cropping…' : `Crop ${todo.length}`}
+          </button>
+        </>
+      }
+    >
+      <div className="crop-controls">
         <label className="field">
           <span>Size</span>
           <Select value={size} onChange={e => setSize(e.target.value)}>
@@ -455,23 +850,22 @@ function CropTab({ server, d, onDone }: { server: Server; d: Detail; onDone: () 
           <input type="checkbox" checked={scale} onChange={e => setScale(e.target.checked)} />
           Scale to {W} × {H} (off: keep the cropped pixels)
         </label>
-        <div className="row crop-apply">
-          <span className="muted num">
-            {todo.length} of {photos.length} photos
-          </span>
-          <button className="btn btn-primary" disabled={busy || !todo.length} onClick={apply}>
-            <Crop />
-            {busy ? 'Cropping…' : `Crop ${todo.length}`}
+        <span className="row crop-all">
+          <button className="btn btn-sm btn-ghost" onClick={() => setAll(false)}>
+            Select all
           </button>
-        </div>
-        <ErrorNote error={error} />
+          <button className="btn btn-sm btn-ghost" onClick={() => setAll(true)}>
+            Select none
+          </button>
+        </span>
       </div>
+      <ErrorNote error={error} />
       <ul className="crop-grid">
         {photos.map(it => (
           <CropTile key={it.file} src={mediaUrl(server, photoPath(d, it), true)} item={it} aspect={aspect} win={win(it.file)} onChange={p => setWin(it.file, p)} />
         ))}
       </ul>
-    </Section>
+    </Dialog>
   );
 }
 
@@ -523,14 +917,14 @@ function CropTile({ src, item, aspect, win, onChange }: { src: string; item: Dat
   );
 }
 
-// ---- captions ----
+// ---- GPU server tools ----
 
 function GpuPick({ gpus, value, onChange }: { gpus: Machine[]; value: string; onChange: (id: string) => void }) {
   if (!gpus.length)
     return (
-      <p className="quiet-note">
-        No GPU server is ready. <a href={href({ page: 'rent' })}>Rent one</a>, or start one from GPU servers: it lends its GPU and goes back to work after.
-      </p>
+      <Callout kind="info">
+        No GPU server is ready. <a href={href({ page: 'rent' })}>Rent one</a>, or start one from <a href={href({ page: 'monitor' })}>GPU servers</a>.
+      </Callout>
     );
   return (
     <label className="field">
@@ -548,7 +942,7 @@ function GpuPick({ gpus, value, onChange }: { gpus: Machine[]; value: string; on
 
 const CAPTION = 'config.process[0].caption.';
 
-function CaptionsTab({ server, d, gpus, busy, onChange }: { server: Server; d: Detail; gpus: Machine[]; busy: boolean; onChange: () => void }) {
+function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server; d: Detail; gpus: Machine[]; onClose: () => void; onStarted: () => void }) {
   const [gpu, setGpu] = useState('');
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   // the captioners come from the GPU server: it runs them
@@ -556,19 +950,22 @@ function CaptionsTab({ server, d, gpus, busy, onChange }: { server: Server; d: D
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [recaption, setRecaption] = useState(false);
+  const missing = d.items.filter(it => !it.caption?.trim()).length;
+  const [recaption, setRecaption] = useState(missing === 0);
   const [error, setError] = useState<unknown>(null);
   const [starting, setStarting] = useState(false);
   const list = cat.data?.captioners ?? [];
   const c = list.find(x => x.name === name);
+  const choose = (next: (typeof list)[number]) => {
+    setName(next.name);
+    setModel(String(next.defaults[CAPTION + 'model_name_or_path'] ?? next.model_options[0]?.value ?? ''));
+    setPrompt(String(next.defaults[CAPTION + 'caption_prompt'] ?? ''));
+  };
   useEffect(() => {
     const first = list.find(x => x.name === 'Qwen3VLCaptioner') ?? list[0];
-    if (first && !list.some(x => x.name === name)) {
-      setName(first.name);
-      setModel(String(first.defaults[CAPTION + 'model_name_or_path'] ?? first.model_options[0]?.value ?? ''));
-      setPrompt(String(first.defaults[CAPTION + 'caption_prompt'] ?? ''));
-    }
+    if (first && !list.some(x => x.name === name)) choose(first);
   }, [cat.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const count = recaption ? d.items.length : missing;
 
   const start = async () => {
     if (!c || !pick) return;
@@ -583,168 +980,226 @@ function CaptionsTab({ server, d, gpus, busy, onChange }: { server: Server; d: D
         recaption,
         overrides: c.additional_sections.includes('caption.max_new_tokens') && Number(c.defaults[CAPTION + 'max_new_tokens'] ?? 0) < 384 ? { 'caption.max_new_tokens': 384 } : undefined,
       });
-      onChange();
+      onStarted();
+      onClose();
     } catch (e) {
-      setError(e);
+      setError(e instanceof ApiError && e.status === 409 ? new Error('A copy or caption is already running for this dataset.') : e);
     } finally {
       setStarting(false);
     }
   };
 
   return (
-    <>
-      <Section
-        title="Caption with a model"
-        description="The photos are copied to the GPU server, captioned there, and each caption comes back here as it is written. A caption you edit here meanwhile is kept."
-      >
-        <div className="card auto-caption">
-          <div className="auto-caption-head">
-            <Sparkles aria-hidden />
-            <p>Runs on a GPU server</p>
-          </div>
-          <div className="form-grid">
-            <GpuPick gpus={gpus} value={pick?.id ?? ''} onChange={setGpu} />
-            {pick && (
-              <label className="field">
-                <span>Captioner</span>
-                <Select
-                  value={name}
-                  onChange={e => {
-                    const next = list.find(x => x.name === e.target.value);
-                    if (!next) return;
-                    setName(next.name);
-                    setModel(String(next.defaults[CAPTION + 'model_name_or_path'] ?? next.model_options[0]?.value ?? ''));
-                    setPrompt(String(next.defaults[CAPTION + 'caption_prompt'] ?? ''));
-                  }}
-                  disabled={!list.length}
-                >
-                  {list.map(x => (
-                    <option key={x.name} value={x.name}>
-                      {x.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
-            {c && c.model_options.length > 0 && (
-              <label className="field">
-                <span>Model</span>
-                <Select value={model} onChange={e => setModel(e.target.value)}>
-                  {c.model_options.map(o => (
-                    <option key={String(o.value)} value={String(o.value)}>
-                      {o.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
-            {c?.additional_sections.includes('caption.caption_prompt') && (
-              <label className="field field-wide">
-                <span>Prompt</span>
-                <textarea rows={3} value={prompt} onChange={e => setPrompt(e.target.value)} />
-              </label>
-            )}
-          </div>
-          <ErrorNote error={cat.error} />
-          <div className="row">
-            <label className="check">
-              <input type="checkbox" checked={recaption} onChange={e => setRecaption(e.target.checked)} />
-              Replace existing captions
-            </label>
-            <button className="btn btn-primary" disabled={!c || !pick || busy || starting} onClick={start}>
-              {busy ? 'Working…' : starting ? 'Starting…' : 'Caption'}
-            </button>
-          </div>
-          <ErrorNote error={error} />
-        </div>
-      </Section>
-      <Section title="Captions" description="Edit a caption and click away to save it.">
-        <ul className="caption-list">
-          {d.items.map(it => (
-            <CaptionRow key={it.file} server={server} d={d} item={it} />
-          ))}
-        </ul>
-      </Section>
-    </>
-  );
-}
-
-function CaptionRow({ server, d, item }: { server: Server; d: Detail; item: DatasetItem }) {
-  const [text, setText] = useState(item.caption ?? '');
-  const [saved, setSaved] = useState(item.caption ?? '');
-  const [error, setError] = useState<unknown>(null);
-  useEffect(() => {
-    // a caption that came back from the GPU server, unless one is being typed
-    if (text === saved) {
-      setText(item.caption ?? '');
-      setSaved(item.caption ?? '');
-    }
-  }, [item.caption]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = async () => {
-    if (text === saved) return;
-    setError(null);
-    try {
-      await call(server, 'PUT', `/v1/datasets/${enc(d.name)}/captions/${item.file.split('/').map(enc).join('/')}`, { caption: text });
-      setSaved(text);
-    } catch (e) {
-      setError(e);
-    }
-  };
-  return (
-    <li className="caption-row">
-      <img src={mediaUrl(server, photoPath(d, item), true)} alt="" loading="lazy" />
-      <div className="caption-row-body">
-        <span className="muted caption-row-file">{item.file}</span>
-        <textarea rows={3} value={text} onChange={e => setText(e.target.value)} onBlur={save} placeholder="No caption yet" aria-label={`Caption of ${item.file}`} />
-        {text !== saved && <small className="muted">Not saved yet</small>}
-        <ErrorNote error={error} />
+    <Dialog
+      title="Caption with a model"
+      description="The photos are copied to the GPU server and captioned there; each caption comes back here as it is written. A caption you edit here meanwhile is kept."
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!c || !pick || starting || !count} onClick={start}>
+            <Sparkles />
+            {starting ? 'Starting…' : count ? `Caption ${plural(count, 'photo')}` : 'Nothing to caption'}
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <GpuPick gpus={gpus} value={pick?.id ?? ''} onChange={setGpu} />
+        {pick && (
+          <label className="field">
+            <span>Captioner</span>
+            <Select
+              value={name}
+              onChange={e => {
+                const next = list.find(x => x.name === e.target.value);
+                if (next) choose(next);
+              }}
+              disabled={!list.length}
+            >
+              {list.map(x => (
+                <option key={x.name} value={x.name}>
+                  {x.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {c && c.model_options.length > 0 && (
+          <label className="field">
+            <span>Model</span>
+            <Select value={model} onChange={e => setModel(e.target.value)}>
+              {c.model_options.map(o => (
+                <option key={String(o.value)} value={String(o.value)}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {c?.additional_sections.includes('caption.caption_prompt') && (
+          <label className="field field-wide">
+            <span>Prompt</span>
+            <textarea rows={3} value={prompt} onChange={e => setPrompt(e.target.value)} />
+          </label>
+        )}
+        {pick && (
+          <label className="check field-wide">
+            <input type="checkbox" checked={recaption} onChange={e => setRecaption(e.target.checked)} />
+            Replace existing captions too ({d.items.length - missing} captioned now)
+          </label>
+        )}
       </div>
-    </li>
+      <ErrorNote error={cat.error} />
+      <ErrorNote error={error} />
+    </Dialog>
   );
 }
 
-// ---- send ----
+const DRAFT_KEY = 'aitk.studio.draft';
 
-function SendTab({ server, d, gpus, busy, onChange }: { server: Server; d: Detail; gpus: Machine[]; busy: boolean; onChange: () => void }) {
+/**
+ * Starts New run with this dataset. On the studio API it is copied to a GPU
+ * server first (the server runs the copy; this follows it) and that server
+ * becomes the one in use; a server that trains itself uses it in place.
+ */
+function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { server: Server; d: Detail; gpus: Machine[]; trainsHere: boolean; onClose: () => void; onChange: () => void }) {
+  const { servers, setServers, setActiveId } = useStudio();
+  const [where, setWhere] = useState<'here' | 'gpu'>(trainsHere && !gpus.length ? 'here' : 'gpu');
   const [gpu, setGpu] = useState('');
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   const [as, setAs] = useState(d.name);
   const [replace, setReplace] = useState(false);
+  const [sending, setSending] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const send = async () => {
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
+
+  /** New run's draft, pointed at this dataset (the rest of the draft is kept). */
+  const openNewRun = (serverId: string, dataset: string) => {
+    const draft = load<Record<string, unknown> | null>(DRAFT_KEY, null);
+    // no draft yet: New run fills in the rest from the first preset
+    save(DRAFT_KEY, { ...(draft ?? {}), dataset, step: 0 });
+    setActiveId(serverId);
+    go({ page: 'new' });
+  };
+
+  /** The studio's entry for that GPU server, linked now if it is not yet. */
+  const serverFor = async (m: Machine): Promise<Server> => {
+    const known = servers.find(s => s.machine?.id === m.id);
+    if (known) return known;
+    const l = await link(server, m.id);
+    const { base, token, via } = linkVia(server, l);
+    const s: Server = { id: uid(), name: l.name || m.name, base, token, machine: { id: m.id, control: server.id, provider: m.provider, via } };
+    setServers(p => [...p, s]);
+    return s;
+  };
+
+  const send = async (thenTrain: boolean) => {
     if (!pick) return;
+    const target = as.trim() || d.name;
     setError(null);
+    setSending({ done: 0, total: 0 });
     try {
-      await post(server, `/v1/datasets/${enc(d.name)}/send`, { machine_id: pick.id, as: as.trim() || d.name, replace });
+      await post(server, `/v1/datasets/${enc(d.name)}/send`, { machine_id: pick.id, as: target, replace });
       onChange();
+      for (;;) {
+        await new Promise(r => setTimeout(r, 1500));
+        if (!alive.current) return; // closed: the server finishes the copy, the page shows it
+        const t = (await get<Detail>(server, `/v1/datasets/${enc(d.name)}?limit=1`)).remote_task;
+        if (!t || t.kind !== 'send') continue;
+        if (t.state === 'copying') {
+          setSending({ done: t.done, total: t.total });
+          continue;
+        }
+        onChange();
+        if (t.state === 'failed') throw new Error(t.error.includes('already has a dataset') ? `${pick.name} already has a dataset named ${target}: tick Replace, or pick another name.` : t.error);
+        if (thenTrain) openNewRun((await serverFor(pick)).id, target);
+        else onClose();
+        return;
+      }
     } catch (e) {
       setError(e instanceof ApiError && e.status === 409 ? new Error('A copy or caption is already running for this dataset.') : e);
+    } finally {
+      if (alive.current) setSending(null);
     }
   };
+
   return (
-    <Section title="Send to a GPU server" description="Copies the photos and captions there, to start a run with them. The dataset stays here too.">
-      <div className="card form-grid">
-        <GpuPick gpus={gpus} value={pick?.id ?? ''} onChange={setGpu} />
-        {pick && (
+    <Dialog
+      title="Train on it"
+      description={`${plural(d.images, 'photo')}, ${d.captions} captioned. New run opens with this dataset picked.`}
+      onClose={onClose}
+      footer={
+        where === 'here' ? (
           <>
-            <label className="field">
-              <span>Name there</span>
-              <input value={as} onChange={e => setAs(e.target.value)} maxLength={128} />
-            </label>
-            <label className="check field-wide">
-              <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
-              Replace a dataset of that name there
-            </label>
-            <div className="field-wide row">
-              <button className="btn btn-primary" disabled={busy} onClick={send}>
-                <Send />
-                {busy ? 'Working…' : `Send to ${pick.name}`}
-              </button>
-            </div>
+            <button className="btn btn-ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={() => openNewRun(server.id, d.name)}>
+              <Rocket />
+              Start a run here
+            </button>
           </>
-        )}
-        <ErrorNote error={error} />
-      </div>
-    </Section>
+        ) : (
+          <>
+            <button className="btn btn-ghost" onClick={onClose}>
+              {sending ? 'Close' : 'Cancel'}
+            </button>
+            <button className="btn" disabled={!pick || !!sending} onClick={() => send(false)}>
+              Only copy it there
+            </button>
+            <button className="btn btn-primary" disabled={!pick || !!sending} onClick={() => send(true)}>
+              <Rocket />
+              {sending ? (sending.total ? `Copying ${sending.done} / ${sending.total}` : 'Copying…') : 'Copy and start a run'}
+            </button>
+          </>
+        )
+      }
+    >
+      {trainsHere && (
+        <div className="seg ds-where" role="group" aria-label="Where to train">
+          <button className={where === 'here' ? 'is-on' : undefined} onClick={() => setWhere('here')}>
+            On {server.name}
+          </button>
+          <button className={where === 'gpu' ? 'is-on' : undefined} onClick={() => setWhere('gpu')}>
+            On a GPU server
+          </button>
+        </div>
+      )}
+      {where === 'here' ? (
+        <p className="dialog-text">This server trains too, so the dataset is used where it is: nothing is copied.</p>
+      ) : (
+        <div className="form-grid">
+          <GpuPick gpus={gpus} value={pick?.id ?? ''} onChange={setGpu} />
+          {pick && (
+            <>
+              <label className="field">
+                <span>Name there</span>
+                <input value={as} onChange={e => setAs(e.target.value)} maxLength={128} />
+              </label>
+              <label className="check field-wide">
+                <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
+                Replace a dataset of that name there
+              </label>
+              <p className="quiet-note field-wide">The photos and captions are copied there; the dataset stays here too.</p>
+            </>
+          )}
+          {sending && (
+            <div className="field-wide">
+              <Progress value={sending.done} max={sending.total || null} indeterminate={!sending.total} />
+            </div>
+          )}
+        </div>
+      )}
+      <ErrorNote error={error} />
+    </Dialog>
   );
 }

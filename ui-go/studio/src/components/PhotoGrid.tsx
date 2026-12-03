@@ -1,4 +1,5 @@
 import { Ellipsis } from 'lucide-react';
+import { PhotoLightbox } from './Lightbox';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { PhotoFlag, PhotoGroup, PhotoItem, PhotoPick, PhotoReview } from '../lib/photoTypes';
 
@@ -90,12 +91,12 @@ const flagOrder = Object.keys(flagInfo) as PhotoFlag[];
 export const flagLabel = (f: PhotoFlag) => flagInfo[f]?.[0] ?? f.replace(/_/g, ' ');
 /** A flag after a count: "1 duplicate", "3 duplicates" (a photo's own label reads "duplicates"). */
 export const countLabel = (f: PhotoFlag, n: number) => (n === 1 && (f === 'duplicate' || f === 'screenshot') ? f : flagLabel(f));
-const flagWarns = (f: PhotoFlag) => flagInfo[f]?.[1] ?? false;
+export const flagWarns = (f: PhotoFlag) => flagInfo[f]?.[1] ?? false;
 
 /** Flags "Keep anyway" never waives: the trainer cannot read the file at all (photocheck trainerUnreadable). */
-const trainerUnreadable: PhotoFlag[] = ['unreadable', 'unsupported', 'huge'];
+export const trainerUnreadable: PhotoFlag[] = ['unreadable', 'unsupported', 'huge'];
 /** Flags "This is intended" waives (photocheck judge, section 4.7). */
-const intendable: PhotoFlag[] = ['no_face', 'grayscale', 'mentions_covered', 'mentions_tone', 'eyes_hidden', 'covered', 'back_view'];
+export const intendable: PhotoFlag[] = ['no_face', 'grayscale', 'mentions_covered', 'mentions_tone', 'eyes_hidden', 'covered', 'back_view'];
 /** Flags "Leave out duplicates and too-small" takes (set_aside_flagged's defaults). */
 export const suggestedFlags: PhotoFlag[] = ['duplicate', 'tiny', 'unreadable'];
 
@@ -120,8 +121,7 @@ export function suggested(photos: GridPhoto[]): { files: string[]; flags: PhotoF
   return { files, flags, label: countList(flags.map(f => [by.get(f)!, countLabel(f, by.get(f)!)])) };
 }
 
-const matches = (p: GridPhoto, filter: PhotoFilter) =>
-  !filter || (filter === 'flagged' ? (p.item?.flags.length ?? 0) > 0 : !!p.item?.flags.includes(filter));
+const matches = (p: GridPhoto, filter: PhotoFilter) => !filter || (filter === 'flagged' ? (p.item?.flags.length ?? 0) > 0 : !!p.item?.flags.includes(filter));
 
 /** A group's identity across reviews (ids are positional per review): its kind and its files. */
 export const groupKey = (g: PhotoGroup) => g.kind + ':' + [...g.files].sort().join('\u0000');
@@ -292,8 +292,7 @@ export function PhotoSummary(p: {
       {p.pick ? (
         <div className="photo-pickbar">
           <p>
-            <strong className="num">{p.pick.kept.length}</strong> picked of {pickable}. Picked for sharpness first, then for variety: angles, framing, outfits,
-            places.
+            <strong className="num">{p.pick.kept.length}</strong> picked of {pickable}. Picked for sharpness first, then for variety: angles, framing, outfits, places.
           </p>
           {p.pick.note && <p className="quiet-note">{p.pick.note}</p>}
           <div className="photo-actions">
@@ -341,7 +340,7 @@ export function PhotoSummary(p: {
   );
 }
 
-/** Every photo as a card: a click leaves it out or puts it back; the "…" menu holds the rest. */
+/** Every photo as a card: a click opens it larger, with what the check found and what to do; the "…" menu holds the same actions. */
 export function PhotoGrid(p: {
   photos: GridPhoto[];
   filter: PhotoFilter;
@@ -358,21 +357,13 @@ export function PhotoGrid(p: {
   canCompare?(file: string): boolean;
 }) {
   const shown = p.photos.filter(x => matches(x, p.filter));
+  const [open, setOpen] = useState<string | null>(null);
   if (!shown.length) return <p className="quiet-note photo-none">No photo matches this filter.</p>;
   return (
     <div className="photo-grid">
+      {open && <PhotoLightbox {...p} shown={shown} file={open} onFile={setOpen} />}
       {shown.map(x => (
-        <PhotoCard
-          key={x.key}
-          photo={x}
-          onToggle={p.onToggle}
-          onAction={p.onAction}
-          person={p.person}
-          busy={p.busy}
-          groups={p.groups}
-          picking={p.picking}
-          canCompare={p.canCompare}
-        />
+        <PhotoCard key={x.key} onOpen={setOpen} photo={x} onToggle={p.onToggle} onAction={p.onAction} person={p.person} busy={p.busy} groups={p.groups} picking={p.picking} canCompare={p.canCompare} />
       ))}
     </div>
   );
@@ -387,8 +378,10 @@ function PhotoCard({
   groups = [],
   picking,
   canCompare,
+  onOpen,
 }: {
   photo: GridPhoto;
+  onOpen(file: string): void;
   onToggle(file: string): void;
   onAction(a: PhotoAction, file: string): void;
   person?: boolean;
@@ -405,10 +398,10 @@ function PhotoCard({
   // "Keep anyway" on a file the trainer cannot read would store a decision that changes nothing
   const hasWarn = !!item?.flags.some(f => flagWarns(f) && !trainerUnreadable.includes(f));
   const canIntend = !!item && (item.flags.some(f => intendable.includes(f)) || item.decision === 'intended');
-  const title = photo.reason ?? (leftOut ? `${file} · left out: click to put it back` : `${file} · click to leave it out`);
+  const title = photo.reason ? `${file} · ${photo.reason}` : file;
   return (
     <figure className={`photo-card${dim ? ' is-dim' : ''}${leftOut ? ' is-out' : ''}`}>
-      <button type="button" className="photo-hit" onClick={() => onToggle(file)} disabled={busy} title={title} aria-pressed={leftOut} aria-label={title}>
+      <button type="button" className="photo-hit" onClick={() => onOpen(file)} title={title} aria-label={`Look at ${file}`}>
         <PhotoThumb photo={photo} />
         {item && item.flags.length > 0 && <span className={`photo-dot ${warn ? 'tone-warn' : 'tone-quiet'}`} aria-hidden />}
         {rank !== undefined && <span className="photo-rank num">{rank}</span>}

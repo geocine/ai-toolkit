@@ -30,6 +30,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/mode"
 	"github.com/geocine/aitoolkit/internal/notify"
 	"github.com/geocine/aitoolkit/internal/paths"
+	"github.com/geocine/aitoolkit/internal/photocheck"
 	"github.com/geocine/aitoolkit/internal/provision/sim"
 	"github.com/geocine/aitoolkit/internal/server"
 	"github.com/geocine/aitoolkit/internal/state"
@@ -67,6 +68,8 @@ func main() {
 	mode.Set(m)
 	if m == mode.StudioAPI {
 		studioapi.Enable()
+		// no Python here: the face check (a photo_faces job) cannot run
+		photocheck.FacesAvailable = false
 	}
 	hostSet := false
 	flag.Visit(func(f *flag.Flag) { hostSet = hostSet || f.Name == "host" })

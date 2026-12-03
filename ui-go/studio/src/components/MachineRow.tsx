@@ -1,5 +1,6 @@
-import { Ellipsis, ExternalLink, KeyRound, Link2, Play, ScrollText, Square, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ExternalLink, KeyRound, Link2, Play, ScrollText, Square, Trash2 } from 'lucide-react';
+import { Menu } from './Menu';
+import { useEffect, useState } from 'react';
 import type { Server } from '../lib/api';
 import { copyText, perHour, pillState, providerNames, stateLabel, type Tracked } from '../lib/machines';
 import { forget, link, logs, patchMachine, start, stop, terminate } from '../lib/provision';
@@ -276,13 +277,12 @@ export function MachineRow({
         >
           {live && m.problem === 'never_listed' ? (
             <p>
-              <strong>{m.name}</strong> is removed from this list. If {label} made it after all, it keeps running and billing there and this server stops
-              watching for it. Check the provider console first.
+              <strong>{m.name}</strong> is removed from this list. If {label} made it after all, it keeps running and billing there and this server stops watching for it. Check the provider console
+              first.
             </p>
           ) : live ? (
             <p>
-              <strong>{m.name}</strong> is removed from this list, but it keeps running and billing at {label}. Terminate it first unless you will manage it in
-              the provider console.
+              <strong>{m.name}</strong> is removed from this list, but it keeps running and billing at {label}. Terminate it first unless you will manage it in the provider console.
             </p>
           ) : (
             <p>
@@ -326,34 +326,5 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
       <ErrorNote error={error} />
       {!error && <pre className="log">{data ? data.text || 'Nothing logged yet.' : 'Loading…'}</pre>}
     </Dialog>
-  );
-}
-
-/** A small "…" menu; Escape or a click outside closes it. */
-function Menu({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-  return (
-    <div className="menu" ref={box}>
-      <button className="btn btn-sm btn-ghost btn-icon" aria-label={label} title="More" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <Ellipsis />
-      </button>
-      {open && (
-        <div className="menu-pop" role="menu" onClick={() => setOpen(false)}>
-          {children}
-        </div>
-      )}
-    </div>
   );
 }

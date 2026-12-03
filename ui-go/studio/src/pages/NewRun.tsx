@@ -1,24 +1,13 @@
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Rocket, SlidersHorizontal, Sparkles, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import YAML from 'yaml';
 import { CompareDialog } from '../components/CompareDialog';
 import { Confirm } from '../components/Dialog';
 import { Dropzone } from '../components/Dropzone';
-import { FaceCheck } from '../components/FaceCheck';
-import {
-  DecidePairs,
-  PhotoGrid,
-  PhotoMenu,
-  PhotoSummary,
-  PhotoThumb,
-  groupKey,
-  partnerOf,
-  suggested,
-  type GridPhoto,
-  type PhotoAction,
-  type PhotoFilter,
-} from '../components/PhotoGrid';
-import { FaceCropOffer, Readiness } from '../components/Readiness';
+import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
+import { BulkCaptions } from '../components/BulkCaptions';
+import { DecidePairs, PhotoGrid, PhotoMenu, PhotoSummary, groupKey, partnerOf, suggested, type GridPhoto, type PhotoAction, type PhotoFilter } from '../components/PhotoGrid';
+import { Readiness } from '../components/Readiness';
 import { Callout, ErrorNote, NeedServer, PageHeader, Progress, useLoad } from '../components/ui';
 import {
   ApiError,
@@ -55,31 +44,17 @@ import { save, useStored } from '../lib/store';
 import { bytes } from '../lib/format';
 import { batches, prepareImages, trainable, type PrepNote } from '../lib/images';
 import { assess, assessFailure, checkPhotos, fixPhotos, photoSettings } from '../lib/photos';
-import type {
-  PhotoAssess,
-  PhotoDecision,
-  PhotoFix,
-  PhotoFixOp,
-  PhotoFlag,
-  PhotoGroup,
-  PhotoItem,
-  PhotoMetrics,
-  PhotoPick,
-  PhotoReview,
-  PhotoSettingsPatch,
-  UploadResult,
-} from '../lib/photoTypes';
+import type { PhotoAssess, PhotoDecision, PhotoFlag, PhotoGroup, PhotoItem, PhotoMetrics, PhotoPick, PhotoReview, UploadResult } from '../lib/photoTypes';
 import { PresetNotes } from './Presets';
 import { Select } from '../components/Select';
 
 const steps = ['Subject', 'Images', 'Captions', 'Settings', 'Launch'] as const;
 
-const joinServerPath = (folder: string, rel: string) => {
-  const sep = folder.includes('\\') && !folder.includes('/') ? '\\' : '/';
-  return folder.replace(/[\\/]+$/, '') + sep + rel.replace(/\//g, sep);
-};
-
-const datasetSafe = (s: string) => s.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+/, '');
+const datasetSafe = (s: string) =>
+  s
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^[._-]+/, '');
 
 interface Draft {
   step: number;
@@ -704,9 +679,7 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
         let sent = 0;
         for (const batch of batches(ordered)) {
           const size = batch.reduce((n, f) => n + f.size, 0);
-          const r = await upload<UploadResult>(server, `/v1/datasets/${encodeURIComponent(name)}/files?on_conflict=rename`, batch, (d, t) =>
-            setProgress((sent + (d / (t || 1)) * size) / total),
-          );
+          const r = await upload<UploadResult>(server, `/v1/datasets/${encodeURIComponent(name)}/files?on_conflict=rename`, batch, (d, t) => setProgress((sent + (d / (t || 1)) * size) / total));
           for (const x of r?.renamed ?? []) renamed.set(x.from, x.to);
           sent += size;
         }
@@ -715,7 +688,11 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
       // what was decided here follows the photos, under their stored names
       try {
         const keptNames = new Set(keptFiles.map(f => f.name));
-        const dec = Object.fromEntries(Object.entries(decisions).filter(([f]) => keptNames.has(f)).map(([f, d]) => [final(f), d]));
+        const dec = Object.fromEntries(
+          Object.entries(decisions)
+            .filter(([f]) => keptNames.has(f))
+            .map(([f, d]) => [final(f), d]),
+        );
         if (Object.keys(dec).length) await photoSettings(server, name, { decisions: dec });
         if (serverConvert.length) await fixPhotos(server, name, { ops: [{ op: 'convert', files: serverConvert.map(f => final(f.name)) }], apply: true });
       } catch (e) {
@@ -784,15 +761,12 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
       >
         <Dropzone onFiles={onFiles} />
       </div>
-      {turnedAway && dropBusy && (
-        <p className="quiet-note photo-note">{progress !== null ? 'Add more photos once the upload has finished.' : 'Add more photos once this check has finished.'}</p>
-      )}
+      {turnedAway && dropBusy && <p className="quiet-note photo-note">{progress !== null ? 'Add more photos once the upload has finished.' : 'Add more photos once this check has finished.'}</p>}
       {!local && !already && <p className="quiet-note photo-hint">10-30 photos of just them: close-ups and some full-length, from different days, outfits and places.</p>}
       <GoodPhotos />
       {skipped.length > 0 && (
         <Callout kind="warn">
-          {skipped.length} file{skipped.length === 1 ? '' : 's'} left out: the trainer reads JPEG, PNG and WebP, and neither this browser nor the server could convert{' '}
-          {skipped.slice(0, 3).join(', ')}
+          {skipped.length} file{skipped.length === 1 ? '' : 's'} left out: the trainer reads JPEG, PNG and WebP, and neither this browser nor the server could convert {skipped.slice(0, 3).join(', ')}
           {skipped.length > 3 ? ', …' : ''}. Export them as JPEG and add them again.
         </Callout>
       )}
@@ -839,30 +813,12 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
           {prep && <p className="quiet-note photo-note">{prep}</p>}
           <p className="quiet-note photo-note">Sunglasses, group photos, outfits and places are checked after captions or the face check.</p>
           {review && <Readiness review={review} />}
-          <PhotoGrid
-            photos={grid}
-            filter={filter}
-            onToggle={toggle}
-            onAction={onAction}
-            busy={measuring !== null}
-            groups={groups}
-            picking={!!pick}
-            canCompare={f => !!photoFor(f)}
-          />
+          <PhotoGrid photos={grid} filter={filter} onToggle={toggle} onAction={onAction} busy={measuring !== null} groups={groups} picking={!!pick} canCompare={f => !!photoFor(f)} />
           {review && <DecidePairs review={{ ...review, groups }} photos={grid} onToggle={toggle} onCompare={(x, y) => setCompare([x, y])} />}
         </>
       )}
-      {!local && (already || uploaded) && <StoredPhotos key={name} name={name} k={k} />}
-      {a && b && (
-        <CompareDialog
-          a={a}
-          b={b}
-          onClose={() => setCompare(null)}
-          onLeaveOut={f => setOut([f], true)}
-          onKeep={f => setOut([f], false)}
-          lockStored
-        />
-      )}
+      {!local && (already || uploaded) && <DatasetPhotos key={name} server={server} name={name} resolution={k.resolution} />}
+      {a && b && <CompareDialog a={a} b={b} onClose={() => setCompare(null)} onLeaveOut={f => setOut([f], true)} onKeep={f => setOut([f], false)} lockStored />}
       {progress !== null && (
         <div className="upload-progress">
           <Progress value={Math.round(progress * 100)} max={100} />
@@ -896,21 +852,13 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
 }
 
 /**
- * The photos already on the server (after upload, or a reused dataset):
- * the server's review, polled while photos are still being analysed. Every
- * change here is real: leaving out moves a photo into .set_aside/ (restore
- * puts it back), and decisions are stored with the dataset. The originals a
- * convert or a turn upright kept are listed apart: they are backups, which
- * Restore all leaves, and putting one back replaces the photo made from it.
- */
-/**
  * Training on a GPU server the studio created: the datasets kept on the
  * studio's own server (pages/Datasets.tsx) can be copied here and used, so
  * photos cropped and captioned there need no upload again.
  */
 function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) => void }) {
   const { servers } = useStudio();
-  const home = server.machine ? servers.find(s => s.id === server.machine!.control) ?? null : null;
+  const home = server.machine ? (servers.find(s => s.id === server.machine!.control) ?? null) : null;
   const list = useLoad(home, s => get<Items<Dataset>>(s, '/v1/datasets').then(r => r.items.filter(d => d.images > 0)), []);
   const [sending, setSending] = useState<{ name: string; done: number; total: number } | null>(null);
   const [clash, setClash] = useState<string | null>(null);
@@ -988,355 +936,7 @@ function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) =
   );
 }
 
-function StoredPhotos({ name, k }: { name: string; k: Knobs }) {
-  const server = useServer()!;
-  const resKey = k.resolution.join(',');
-  const detail = useLoad(server, s => get<DatasetDetail>(s, `/v1/datasets/${encodeURIComponent(name)}?limit=1`), [name]);
-  const [review, setReview] = useState<PhotoReview | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<PhotoFilter>(null);
-  const [pick, setPick] = useState<PhotoPick | null>(null);
-  const [undo, setUndo] = useState<string[] | null>(null); // .set_aside/ paths the last bulk action made
-  const [compare, setCompare] = useState<[string, string] | null>(null);
-  const seq = useRef(0);
-
-  // only the newest answer lands (a poll must not undo a fix)
-  const load = useCallback(
-    async (wait?: number) => {
-      const n = ++seq.current;
-      try {
-        const r = await checkPhotos(server, name, { resolution: k.resolution, wait_ms: wait });
-        if (n === seq.current) {
-          setReview(r);
-          setError(null);
-        }
-      } catch (e) {
-        if (n === seq.current) setError(e);
-      }
-    },
-    [server, name, resKey], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  useEffect(() => {
-    setPick(null);
-    load(3000);
-  }, [load]);
-  // photos still being analysed: ask again every 2 s
-  useEffect(() => {
-    if (!review || review.pending === 0) return;
-    const t = setTimeout(() => load(0), 2000);
-    return () => clearTimeout(t);
-  }, [review, load]);
-
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const fix = async (ops: PhotoFixOp[]): Promise<PhotoFix> => {
-    const r = await fixPhotos(server, name, { ops, apply: true, resolution: k.resolution });
-    ++seq.current;
-    setReview(r.review);
-    setPick(null);
-    return r;
-  };
-  const asideOf = (r: PhotoFix) => r.changes.filter(c => c.op === 'set_aside' && c.to).map(c => c.to!);
-  const settings = async (patch: PhotoSettingsPatch) => {
-    await photoSettings(server, name, patch);
-    await load(0);
-  };
-
-  if (!review) {
-    return (
-      <>
-        {!error && <p className="quiet-note photo-note">Checking the photos on the server…</p>}
-        {error instanceof ApiError && error.status === 404 ? null : <ErrorNote error={error} />}
-      </>
-    );
-  }
-
-  const path = detail.data?.path ?? '';
-  const src = (rel: string, thumb: boolean) => (path ? mediaUrl(server, joinServerPath(path, rel), thumb) : '');
-  const rank = new Map(pick?.kept.map((f, i) => [f, i + 1]) ?? []);
-  const why = new Map(pick?.left_out.map(l => [l.file, l.reason]) ?? []);
-  const photos: GridPhoto[] = review.items.map(it => ({
-    key: it.file,
-    file: it.file,
-    src: src(it.file, true),
-    full: src(it.file, false),
-    item: it,
-    leftOut: false,
-    rank: rank.get(it.file),
-    reason: why.get(it.file),
-    stored: true,
-  }));
-  // a photo left out from the compare dialog is in .set_aside/ now
-  const photoFor = (file: string): GridPhoto | undefined => {
-    const p = photos.find(x => x.file === file);
-    if (p) return p;
-    const s = review.set_aside.find(x => x.from === file);
-    return s && { key: s.file, file, src: src(s.file, true), full: src(s.file, false), leftOut: true, stored: true };
-  };
-  const restore = (file: string) => {
-    const s = review.set_aside.find(x => x.from === file || x.file === file);
-    return run(async () => {
-      await fix([{ op: 'restore', files: [s?.file ?? file] }]);
-    });
-  };
-  const leaveOut = (files: string[]) =>
-    run(async () => {
-      await fix([{ op: 'set_aside', files }]);
-      setUndo(null);
-    });
-  const onAction = (a: PhotoAction, file: string) => {
-    if (a === 'leave_out') leaveOut([file]);
-    else if (a === 'restore') restore(file);
-    else if (a === 'keep' || a === 'intended') run(() => settings({ decisions: { [file]: a } }));
-    else if (a === 'unkeep' || a === 'unintend') run(() => settings({ decisions: { [file]: null } }));
-    else if (a === 'reference') run(() => settings({ reference: file }));
-    else if (a === 'compare') {
-      const other = partnerOf(review.items.find(i => i.file === file), review.groups);
-      if (other) setCompare([file, other]);
-    }
-  };
-  const bulk = (ops: PhotoFixOp[]) =>
-    run(async () => {
-      const r = await fix(ops);
-      const moved = asideOf(r);
-      setUndo(moved.length ? moved : null);
-    });
-  const onSuggested = () => {
-    const s = suggested(photos);
-    if (s.flags.length) bulk([{ op: 'set_aside_flagged', flags: s.flags }]);
-  };
-  const onPick = (n: number) =>
-    run(async () => {
-      const r = await checkPhotos(server, name, { resolution: k.resolution, pick: n, wait_ms: 0 });
-      ++seq.current;
-      setReview(r);
-      setPick(r.pick ?? null);
-    });
-  const keepPick = () => pick && bulk([{ op: 'keep_best', n: pick.n }]);
-  const onUndo = () =>
-    undo &&
-    run(async () => {
-      await fix([{ op: 'restore', files: undo }]);
-      setUndo(null);
-    });
-
-  const person = review.kind === 'person';
-  const originals = review.originals ?? []; // an older server lists them under set_aside
-  const a = compare && photoFor(compare[0]);
-  const b = compare && photoFor(compare[1]);
-  return (
-    <>
-      <div className="tally">
-        <p>
-          <strong className="num">{review.total}</strong> photos on the server
-          {review.pending > 0 && <span className="muted num"> · {review.pending} still being checked</span>}
-          {review.flagged > 0 && (
-            <>
-              {' · '}
-              <button type="button" className="link" onClick={() => setFilter(f => (f === 'flagged' ? null : 'flagged'))}>
-                {review.flagged} to look at
-              </button>
-            </>
-          )}
-        </p>
-      </div>
-      <FaceCheck server={server} dataset={name} review={review} onChange={() => load(0)} />
-      <PhotoSummary
-        review={review}
-        photos={photos}
-        filter={filter}
-        setFilter={setFilter}
-        onSuggested={onSuggested}
-        onPick={onPick}
-        undo={undo ? onUndo : undefined}
-        busy={busy}
-        pick={pick}
-        onKeepPick={keepPick}
-        onCancelPick={() => setPick(null)}
-      />
-      <p className="quiet-note photo-note">Sunglasses, group photos, outfits and places are checked after captions or the face check.</p>
-      <Readiness review={review} onOp={op => (op.op === 'keep_best' ? onPick(op.n ?? 25) : bulk([op]))} busy={busy} />
-      {person && (
-        <FaceCropOffer
-          review={review}
-          onPreview={() => fixPhotos(server, name, { ops: [{ op: 'face_crops' }], resolution: k.resolution })}
-          onApply={async () => {
-            await fix([{ op: 'face_crops' }]);
-          }}
-          onRemove={async () => {
-            await fix([{ op: 'remove_face_crops' }]);
-          }}
-        />
-      )}
-      <ErrorNote error={error} />
-      {photos.length > 0 && <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} groups={review.groups} picking={!!pick} />}
-      <DecidePairs review={review} photos={photos} onToggle={f => leaveOut([f])} onCompare={(x, y) => setCompare([x, y])} busy={busy} />
-      {review.set_aside.length > 0 && (
-        <details className="photo-aside">
-          <summary>Left out ({review.set_aside.length})</summary>
-          <p className="quiet-note">In the dataset's .set_aside folder: the trainer and the captioner skip it, and nothing is deleted.</p>
-          <ul className="photo-aside-list">
-            {review.set_aside.map(s => (
-              <li key={s.file}>
-                <PhotoThumb photo={{ key: s.file, file: s.from, src: src(s.file, true), leftOut: true, stored: true }} />
-                <span className="mono photo-aside-name" title={s.file}>
-                  {s.from}
-                </span>
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => restore(s.file)}>
-                  Restore
-                </button>
-              </li>
-            ))}
-          </ul>
-          {review.set_aside.length > 1 && (
-            <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => run(async () => void (await fix([{ op: 'restore', all: true }])))}>
-              Restore all
-            </button>
-          )}
-        </details>
-      )}
-      {originals.length > 0 && (
-        <details className="photo-aside">
-          <summary>Originals kept ({originals.length})</summary>
-          <p className="quiet-note">
-            The files a convert or a turn upright replaced, kept in the .set_aside folder as a backup. They are not left out, so Restore all leaves them. Put back swaps one in for
-            the photo made from it.
-          </p>
-          <ul className="photo-aside-list">
-            {originals.map(o => (
-              <li key={o.file}>
-                <PhotoThumb photo={{ key: o.file, file: o.from, src: src(o.file, true), leftOut: true, stored: true }} />
-                <span className="photo-aside-name" title={o.file}>
-                  <span className="mono">{o.from}</span>
-                  <span className="muted"> · original of {o.of}</span>
-                </span>
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => restore(o.file)}>
-                  Put back
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {a && b && <CompareDialog a={a} b={b} onClose={() => setCompare(null)} onLeaveOut={f => leaveOut([f])} onKeep={restore} />}
-    </>
-  );
-}
-
 // ---- 3. captions ----
-
-type BulkOp = 'prefix' | 'suffix' | 'replace';
-const bulkLabels: Record<BulkOp, string> = { prefix: 'Add to the start', suffix: 'Add to the end', replace: 'Find and replace' };
-
-/**
- * Edits every caption at once (or only the ones shown, when a filter is on)
- * through captions/fix: a preview first, then Apply. Prefix and suffix are
- * added once, so applying twice changes nothing. No regex here; the API has it.
- */
-function BulkCaptions({
-  server,
-  dataset,
-  trigger,
-  files,
-  locked,
-  onApplied,
-}: {
-  server: Server;
-  dataset: string;
-  trigger: string;
-  files: string[] | null;
-  locked: boolean;
-  onApplied: () => void;
-}) {
-  const [op, setOp] = useState<BulkOp>('prefix');
-  const [text, setText] = useState('');
-  const [find, setFind] = useState('');
-  const [preview, setPreview] = useState<CaptionFix | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const ops = op === 'replace' ? [{ op, find, with: text }] : [{ op, text }];
-  const ready = op === 'replace' ? find !== '' : text.trim() !== '';
-  const send = (apply: boolean) =>
-    post<CaptionFix>(server, `/v1/datasets/${encodeURIComponent(dataset)}/captions/fix`, { ops, trigger, apply, ...(files ? { files } : {}) });
-  const run = async (apply: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await send(apply);
-      if (apply) {
-        setPreview(null);
-        setText('');
-        setFind('');
-        onApplied();
-      } else setPreview(r);
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  // a changed edit needs a fresh preview
-  useEffect(() => setPreview(null), [op, text, find, files?.join('\u0000')]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return (
-    <details className="bulk-captions">
-      <summary>Edit {files ? `the ${files.length} shown captions` : 'all captions'} at once</summary>
-      <div className="bulk-row">
-        <Select value={op} onChange={e => setOp(e.target.value as BulkOp)} aria-label="Edit">
-          {(Object.keys(bulkLabels) as BulkOp[]).map(o => (
-            <option key={o} value={o}>
-              {bulkLabels[o]}
-            </option>
-          ))}
-        </Select>
-        {op === 'replace' && <input value={find} onChange={e => setFind(e.target.value)} placeholder="Find" aria-label="Find" spellCheck={false} />}
-        <input
-          value={text}
-          onChange={e => setText(e.target.value)}
-          placeholder={op === 'replace' ? 'Replace with (empty removes it)' : op === 'prefix' ? 'e.g. photo of [trigger],' : 'e.g. , film grain'}
-          aria-label={op === 'replace' ? 'Replace with' : 'Text'}
-          spellCheck={false}
-        />
-        <button className="btn btn-sm" disabled={!ready || busy || locked} onClick={() => run(false)}>
-          Preview
-        </button>
-      </div>
-      {preview && (
-        <div className="bulk-preview">
-          {preview.changes.length === 0 ? (
-            <p className="quiet-note">Nothing would change.</p>
-          ) : (
-            <>
-              <ul>
-                {preview.changes.slice(0, 3).map(c => (
-                  <li key={c.file}>
-                    <span className="muted mono">{c.file}</span>
-                    <span className="bulk-before">{c.before ?? ''}</span>
-                    <span className="bulk-after">{c.after}</span>
-                  </li>
-                ))}
-              </ul>
-              <button className="btn btn-sm btn-primary" disabled={busy || locked} onClick={() => run(true)}>
-                {busy ? 'Saving…' : `Apply to ${preview.changes.length} caption${preview.changes.length === 1 ? '' : 's'}`}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      <ErrorNote error={error} />
-    </details>
-  );
-}
 
 function StepCaptions({ preset, k, dataset, next, back }: { preset: Preset; k: Knobs; dataset: string; next: () => void; back: () => void }) {
   const server = useServer()!;
@@ -1365,11 +965,7 @@ function StepCaptions({ preset, k, dataset, next, back }: { preset: Preset; k: K
   const [only, setOnly] = useState<{ flag: PhotoFlag; files: Set<string> } | null>(null);
   const [askOut, setAskOut] = useState<{ what: string; files: string[] } | null>(null);
   // nothing left flagged: the filter lets everything through again
-  const shown = only
-    ? items.filter(i => only.files.has(i.file))
-    : onlyFlagged && (check.data?.flagged ?? 0) > 0
-      ? items.filter(i => (flagsOf.get(i.file) ?? []).length > 0)
-      : items;
+  const shown = only ? items.filter(i => only.files.has(i.file)) : onlyFlagged && (check.data?.flagged ?? 0) > 0 ? items.filter(i => (flagsOf.get(i.file) ?? []).length > 0) : items;
   const triggerIssues = (check.data?.counts.no_trigger ?? 0) + (check.data?.counts.trigger_case ?? 0);
 
   const fixTriggers = async () => {
@@ -1492,14 +1088,7 @@ function StepCaptions({ preset, k, dataset, next, back }: { preset: Preset; k: K
         )}
       </div>
       {items.length - missing.length > 0 && (
-        <BulkCaptions
-          server={server}
-          dataset={dataset}
-          trigger={k.trigger}
-          files={shown.length < items.length ? shown.map(i => i.file) : null}
-          locked={busy || running}
-          onApplied={detail.reload}
-        />
+        <BulkCaptions server={server} dataset={dataset} trigger={k.trigger} files={shown.length < items.length ? shown.map(i => i.file) : null} locked={busy || running} onApplied={detail.reload} />
       )}
       {check.data && check.data.flagged > 0 && (
         <p className="flag-summary">
@@ -1531,8 +1120,7 @@ function StepCaptions({ preset, k, dataset, next, back }: { preset: Preset; k: K
           onConfirm={() => leaveOut(askOut.files)}
           onClose={() => setAskOut(null)}
         >
-          Their captions mention {askOut.what}. The photos and their captions move to the dataset's .set_aside folder, which the trainer skips. Nothing is deleted:
-          the Images step puts them back.
+          Their captions mention {askOut.what}. The photos and their captions move to the dataset's .set_aside folder, which the trainer skips. Nothing is deleted: the Images step puts them back.
         </Confirm>
       )}
       <ErrorNote error={error || detail.error} />
@@ -1680,7 +1268,15 @@ function AutoCaption({ dataset, template, job, onChange }: { dataset: string; te
             <div className="auto-caption-grid">
               <label className="field">
                 <span>Captioner</span>
-                <Select value={name} onChange={e => choose(cat.data!.captioners.find(x => x.name === e.target.value)!, !!template)}>
+                <Select
+                  value={name}
+                  onChange={e =>
+                    choose(
+                      cat.data!.captioners.find(x => x.name === e.target.value)!,
+                      !!template,
+                    )
+                  }
+                >
                   {cat.data!.captioners.map(x => (
                     <option key={x.name} value={x.name}>
                       {x.label} · {x.group}
@@ -1857,9 +1453,7 @@ function StepSettings({
   const saves = Math.floor(k.steps / Math.max(1, k.saveEvery));
   // a preset's own resolution is offered even when it is not a standard choice
   const own = preset.defaults.resolution;
-  const choices = resolutionChoices.some(r => r.value.join() === own.join())
-    ? resolutionChoices
-    : [{ label: own.join(' + '), value: own }, ...resolutionChoices];
+  const choices = resolutionChoices.some(r => r.value.join() === own.join()) ? resolutionChoices : [{ label: own.join(' + '), value: own }, ...resolutionChoices];
   const lokr = String(config.config.process[0]?.network?.type ?? '').toLowerCase() === 'lokr';
   return (
     <WizardStep title="Settings" description={`Starting from ${preset.name}. The knobs you usually change per run are here; every other ai-toolkit setting is in All settings.`}>
@@ -2056,8 +1650,7 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
             <div>
               <dt>Training</dt>
               <dd className="num">
-                {k.steps} steps <span className="muted">· save every</span> {k.saveEvery} <span className="muted">·</span> {k.optimizer}{' '}
-                <span className="muted">·</span> {k.resolution.join('+')}px
+                {k.steps} steps <span className="muted">· save every</span> {k.saveEvery} <span className="muted">·</span> {k.optimizer} <span className="muted">·</span> {k.resolution.join('+')}px
               </dd>
             </div>
             <div>
