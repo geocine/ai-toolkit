@@ -176,22 +176,22 @@ export function NextStep(p: NextStepProps) {
             </p>
           )}
         </div>
-        {(step.acts.length > 0 || step.skip) && (
-          <div className="next-acts">
-            {step.skip && (
-              <button type="button" className="btn btn-ghost" onClick={() => p.onSkip(step.id)}>
-                {step.stage === 1 ? 'Train without' : 'Skip'}
-              </button>
-            )}
-            {step.acts.map(a => (
-              <button key={a.label} type="button" className={a.primary ? 'btn btn-primary' : 'btn'} onClick={a.run}>
-                {a.icon}
-                {a.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
+      {(step.acts.length > 0 || step.skip) && (
+        <div className="next-acts">
+          {step.skip && (
+            <button type="button" className="btn btn-ghost" onClick={() => p.onSkip(step.id)}>
+              {step.stage === 1 ? 'Train without' : 'Skip'}
+            </button>
+          )}
+          {step.acts.map(a => (
+            <button key={a.label} type="button" className={a.primary ? 'btn btn-primary' : 'btn'} onClick={a.run}>
+              {a.icon}
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

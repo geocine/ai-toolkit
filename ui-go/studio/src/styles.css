@@ -7759,7 +7759,8 @@ a.runs-row:hover {
 
 .next-step {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px 20px;
   padding: 16px 18px;
   margin: 4px 0 16px;
 }
@@ -7853,7 +7854,32 @@ a.runs-row:hover {
 .next-acts {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+/* the actions sit top right, level with the stages; under the text when narrow */
+.next-stages,
+.next-body {
+  grid-column: 1;
+}
+
+.next-step > .next-acts {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+@media (max-width: 720px) {
+  .next-step {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .next-step > .next-acts {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
 }
 
 .next-spin {
