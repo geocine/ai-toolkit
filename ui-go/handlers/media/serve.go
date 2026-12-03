@@ -14,17 +14,27 @@ import (
 	"github.com/geocine/aitoolkit/internal/thumbs"
 )
 
-// Mirrors serveFile() in ui/cron/fileServer.ts, which serves these routes in
-// production (the Next routes under api/{img,files,audio/art} are its
-// fallback). /api/img/ serves media inline with ETag revalidation,
-// /api/files/ is a forced download, /api/audio/art/ is the audio file's thumb
-// (embedded cover / waveform) served like an image.
+// Media under the allowed roots: /v1/media/img/ serves it inline with ETag
+// revalidation, /v1/media/files/ is a forced download, /v1/media/art/ is an
+// audio file's thumb (embedded cover / waveform) served like an image. The
+// /api/img, /api/files and /api/audio/art paths are the same routes under
+// their old names, kept while GPU servers on older images are still around.
 
 const (
-	prefixImg   = "/api/img/"
-	prefixFiles = "/api/files/"
-	prefixArt   = "/api/audio/art/"
+	prefixImg   = "/v1/media/img/"
+	prefixFiles = "/v1/media/files/"
+	prefixArt   = "/v1/media/art/"
+
+	legacyImg   = "/api/img/"
+	legacyFiles = "/api/files/"
+	legacyArt   = "/api/audio/art/"
 )
+
+// servePrefixes are the media prefixes, longest first, with the kind each serves.
+var servePrefixes = []struct{ prefix, kind string }{
+	{prefixFiles, prefixFiles}, {prefixImg, prefixImg}, {prefixArt, prefixArt},
+	{legacyFiles, prefixFiles}, {legacyImg, prefixImg}, {legacyArt, prefixArt},
+}
 
 var contentTypes = map[string]string{
 	".jpg":         "image/jpeg",
@@ -83,9 +93,10 @@ func requestedPath(r *http.Request, prefix string) (string, error) {
 	return strings.Join(segs, "/"), nil
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, prefix string) {
-	isArt := prefix == prefixArt
-	isImg := prefix == prefixImg || isArt
+// serveFile serves the media after prefix; kind is the v1 prefix of what it is.
+func serveFile(w http.ResponseWriter, r *http.Request, prefix, kind string) {
+	isArt := kind == prefixArt
+	isImg := kind == prefixImg || isArt
 
 	filePath, err := requestedPath(r, prefix)
 	if err != nil {

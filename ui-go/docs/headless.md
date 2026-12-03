@@ -1,18 +1,20 @@
 # Headless server
 
-The Go server is a headless training node. Apps (a custom UI, a desktop app,
-scripts) and agents (over MCP) connect to it directly; the UI it serves at `/`
-is only a management console for stepping in.
+The Go server is a headless training node. The studio, apps (a custom UI, a
+desktop app, scripts) and agents (over MCP) connect to it directly.
 
 It speaks two HTTP surfaces on the same port:
 
 | Surface | Purpose | Contract |
 |---|---|---|
-| `/api/*` | Upstream-compatible API (the Next.js UI's) | Exactly upstream's behavior, checked by `parity/` and `scripts/parity.sh` |
-| `/v1/*` | App API for clients and agents | This document; stable, versioned, structured errors |
+| `/v1/*` | App API for the studio, clients and agents | This document; stable, versioned, structured errors |
 | `/mcp` | MCP server in code mode | Two tools over `/v1` (below) |
 
-`/api/*` keeps upstream's quirks on purpose. New clients use `/v1`.
+Upstream's own `/api/*` is not served: standalone mode runs upstream's
+Next.js app for that (docs/deploy.md). A few names moved to `/v1` (media,
+inference, uploads, scripts) still answer under their old `/api/...` paths
+for GPU servers on older images, which the studio API's relay reaches by
+those names; they go once those servers are gone.
 
 ## Fork state
 
@@ -51,13 +53,13 @@ never extended. Tables (owned by `internal/state`, embedded migrations):
 
 ## Auth
 
-`Authorization: Bearer <token>` on `/v1/*`, `/mcp` and the upstream `/api/*`
-routes. A token is either `AI_TOOLKIT_AUTH` (admin, like upstream) or a named
+`Authorization: Bearer <token>` on `/v1/*`, `/mcp` and the old `/api/*`
+names. A token is either `AI_TOOLKIT_AUTH` (admin, like upstream) or a named
 API key (`aitk_<32 base62>`, created via `POST /v1/keys`). If neither
 `AI_TOOLKIT_AUTH` is set nor any key was ever created, the server is open
 (upstream's behavior). Once a key exists auth stays on, even after every key
-is revoked. Media GETs under `/api/img|files|audio/art` stay public like
-upstream. `GET /v1/health` is always public. A signed link (below) stands in
+is revoked. Media GETs under `/v1/media/img|files|art/` (and their old names
+`/api/img|files|audio/art/`) stay public, as upstream's are. `GET /v1/health` is always public. A signed link (below) stands in
 for the token on the one GET it was signed for.
 
 ### Signed links
@@ -70,7 +72,7 @@ A `GET`/`HEAD` of exactly that URL is served without a bearer token until
 `expires_at`; any change to the path or query, another method, or an expired
 link answers 401. Links may only point at downloads:
 `/v1/files/content?...` (add `download=1` for an attachment), `/v1/jobs/{id}/bundle?...`, `/v1/bundles/content?...`
-and the media routes `/api/img|files|audio/art/...`. `ttl_s` defaults to 3600
+and the media routes `/v1/media/img|files|art/...` (or their old names). `ttl_s` defaults to 3600
 (60 to 604800). Browsers use them for multi-GB downloads (`<a href>`, no blob
 in memory); agents use them to hand files to people. Links cannot be revoked
 one by one; they expire.
@@ -79,7 +81,8 @@ one by one; they expire.
 
 ### System
 - `GET /v1/health` → `{ok, version, upstream_version, started_at, mode}`;
-  `mode` is `"server"` (`AITK_MODE=standalone`), `"studio"`, `"worker"`, or
+  `mode` is `"studio"`, `"worker"` (`"server"` on servers from before
+  standalone left this binary), or
   `"studio-api"` when the server runs with `AITK_MODE=studio-api` /
   `--studio-api` / `AITK_STUDIO_API=1`
 - `GET /v1/system` → `{gpus: [...], cpu: {...}, disks: [{path, free, total}], toolkit_root}`
@@ -395,7 +398,7 @@ runs as a job of type `inference`: `POST /v1/jobs {name: "inference_engine_gpu0"
 gpu_ids: "0", type: "inference", config: {job: "extension", config: {name,
 process: [{type: "InferenceEngine", device: "cuda", engine: {dtype: "bf16"}}]}}}`
 then `POST /v1/jobs/{id}/start` (the worker fills in the engine's folder).
-The same engine is reachable under `/api/inference/*` (upstream's UI) and:
+The engine is reachable under:
 - `GET /v1/inference/status | health | models | queue` (`?job=` picks an engine when several run)
 - `POST /v1/inference/generate {model, sample, wait?}`: a binary frame stream
   (upstream's `ui/src/utils/engineStream.ts` reads it), or JSON when done with
@@ -689,9 +692,8 @@ Sinks (URLs hold their secret: write-only, shown redacted):
 | `pushover://<api token>@<user key>`, optionally `/<device>` | a message with the link as its URL and the image attached; failures at high priority |
 | any other `https://...` (`webhook+` forces it) | JSON `{kind, level, title, body, url, job_id, job_name, at, server, image_jpeg_base64?}` |
 
-Links open the run in the studio (`<studio>/#/runs/<id>`) or, without one, in
-the console (`<public>/#/jobs/<id>`); lifecycle messages open
-`<studio>/#/lifecycle`. The public URL is `AITK_PUBLIC_URL`, else RunPod's
+Links open the run in the studio (`<studio>/#/runs/<id>`), and lifecycle
+messages `<studio>/#/lifecycle`; without a known studio a message has no link. The public URL is `AITK_PUBLIC_URL`, else RunPod's
 proxy URL (`https://<pod id>-8675.proxy.runpod.net`) or Vast.ai's mapped port;
 the studio is `AITK_STUDIO_URL`, else `<public>/studio/` when this server
 serves it. Delivery is queued per sink and never blocks the server: 5

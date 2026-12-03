@@ -32,8 +32,9 @@ const (
 )
 
 // GoLayerSizes are the layers ui-go/docker/Dockerfile adds above the base:
-// aitk-server, web/dist, studio/dist, start-go.sh and the start.sh edit.
-var GoLayerSizes = []int64{24_812_345, 1_203_456, 2_345_678, 1_024, 8_192}
+// aitk-server, studio/dist, start-go.sh with the Next.js patch, and the
+// start.sh edit with the patched UI rebuild.
+var GoLayerSizes = []int64{24_812_345, 2_345_678, 9_216, 1_203_456}
 
 func read(name string) []byte {
 	b, err := testdata.ReadFile("testdata/" + name)
@@ -125,10 +126,9 @@ func goConfig(labels map[string]string, env map[string]string, created string) [
 	history := cfg["history"].([]any)
 	for _, h := range []string{
 		"COPY /out/aitk-server /app/ai-toolkit/ui-go/aitk-server # buildkit",
-		"COPY /web/dist /app/ai-toolkit/ui-go/web/dist # buildkit",
 		"COPY /studio/dist /app/ai-toolkit/ui-go/studio/dist # buildkit",
-		"COPY ui-go/docker/start-go.sh /tmp/start-go.sh # buildkit",
-		"RUN /bin/sh -c sed -i 's/\\r$//' /start.sh /tmp/start-go.sh # buildkit",
+		"COPY ui-go/docker/start-go.sh ui-go/docker/nextjs-encoded-paths.patch /tmp/ui-go/ # buildkit",
+		"RUN /bin/sh -c sed -i 's/\\r$//' /start.sh /tmp/ui-go/start-go.sh # buildkit",
 	} {
 		history = append(history, map[string]any{"created": created, "created_by": h, "comment": "buildkit.dockerfile.v0"})
 	}

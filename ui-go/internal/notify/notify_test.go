@@ -404,7 +404,7 @@ func TestComposeJobEvents(t *testing.T) {
 		t.Fatalf("%d messages", len(msgs))
 	}
 	done := msgs[0]
-	if done["title"] != "lora: completed" || done["url"] != "https://srv.example/#/jobs/"+j.ID ||
+	if done["title"] != "lora: completed" || done["url"] != "" || // no studio here: no link
 		!strings.Contains(done["body"].(string), "Step 20/20.") || !strings.Contains(done["body"].(string), "only on this server") {
 		t.Fatalf("%v", done)
 	}

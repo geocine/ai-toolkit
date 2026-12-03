@@ -66,17 +66,14 @@ func upstreamVersion() *string {
 	return nil
 }
 
-// mode is "studio-api" on the no-GPU studio API (internal/studioapi),
-// "worker" or "studio" for those AITK_MODEs, else "server" (standalone).
+// mode is "studio-api" on the no-GPU studio API (internal/studioapi), else
+// this server's AITK_MODE: "worker" or "studio". ("server" is what servers
+// from before standalone left this binary reported; clients still read it.)
 func mode() string {
 	if studioapi.Enabled() {
 		return "studio-api"
 	}
-	switch m := srvmode.Current(); m {
-	case srvmode.Worker, srvmode.Studio:
-		return string(m)
-	}
-	return "server"
+	return string(srvmode.Current())
 }
 
 func health(w http.ResponseWriter, r *http.Request) {

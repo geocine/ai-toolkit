@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/geocine/aitoolkit/internal/httpx"
-	"github.com/geocine/aitoolkit/internal/safepath"
 )
 
 var mediaExtRe = regexp.MustCompile(`(?i)\.(jpg|jpeg|png|bmp|gif|tiff|webp|mp4|mp3|wav|flac|ogg)$`)
@@ -22,60 +21,6 @@ var mediaExtRe = regexp.MustCompile(`(?i)\.(jpg|jpeg|png|bmp|gif|tiff|webp|mp4|m
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-// unlink removes a file; like fs.unlink it refuses directories.
-func unlink(p string) error {
-	if st, err := os.Lstat(p); err == nil && st.IsDir() {
-		return errors.New("EISDIR: illegal operation on a directory, unlink '" + p + "'")
-	}
-	return os.Remove(p)
-}
-
-// imgDelete is POST /api/img/delete: remove a dataset/training media file and its .txt caption.
-func imgDelete(w http.ResponseWriter, r *http.Request) {
-	fail := func(err error) {
-		log.Printf("POST /api/img/delete: %v", err)
-		httpx.Error(w, http.StatusInternalServerError, "Failed to create dataset")
-	}
-	body, isNull, err := readBody(r)
-	if err != nil || isNull {
-		fail(errors.Join(err, errors.New("invalid body")))
-		return
-	}
-	rt, err := roots(r.Context())
-	if err != nil {
-		fail(err)
-		return
-	}
-	imgPath, ok := str(body, "imgPath")
-	if !ok {
-		fail(errors.New("imgPath must be a string"))
-		return
-	}
-	if !strings.HasPrefix(imgPath, rt.Datasets) && !strings.HasPrefix(imgPath, rt.Training) {
-		httpx.Error(w, http.StatusBadRequest, "Invalid image path")
-		return
-	}
-	if !mediaExtRe.MatchString(strings.ToLower(imgPath)) {
-		httpx.Error(w, http.StatusBadRequest, "Not an image")
-		return
-	}
-	if !exists(imgPath) {
-		httpx.OK(w, map[string]bool{"success": true})
-		return
-	}
-	if err := unlink(imgPath); err != nil {
-		fail(err)
-		return
-	}
-	if captionPath := stripExt(imgPath) + ".txt"; exists(captionPath) {
-		if err := unlink(captionPath); err != nil {
-			fail(err)
-			return
-		}
-	}
-	httpx.OK(w, map[string]bool{"success": true})
 }
 
 // imgUpload is POST /api/img/upload: save multipart `files` under <DATA_ROOT>/images
@@ -163,54 +108,4 @@ func writeStream(dest string, src io.Reader) error {
 		return err
 	}
 	return f.Close()
-}
-
-// filesDelete is POST /api/files/delete: remove one file under the datasets or training root.
-func filesDelete(w http.ResponseWriter, r *http.Request) {
-	internal := func(err error) {
-		log.Printf("Error deleting file: %v", err)
-		textPlain(w, http.StatusInternalServerError, "Internal Server Error")
-	}
-	body, isNull, err := readBody(r)
-	if err != nil || isNull {
-		internal(errors.Join(err, errors.New("invalid body")))
-		return
-	}
-	filePath, ok := str(body, "filePath")
-	if !ok || filePath == "" {
-		textPlain(w, http.StatusBadRequest, "filePath is required")
-		return
-	}
-	decoded, err := decodeURIComponent(filePath)
-	if err != nil {
-		internal(err)
-		return
-	}
-	rt, err := roots(r.Context())
-	if err != nil {
-		internal(err)
-		return
-	}
-	allowed := []string{rt.Datasets, rt.Training}
-	resolved := safepath.Resolve(decoded, allowed)
-	if resolved == "" {
-		log.Printf("Access denied: %s not in %s", decoded, strings.Join(allowed, ", "))
-		textPlain(w, http.StatusForbidden, "Access denied")
-		return
-	}
-	st, err := os.Stat(resolved)
-	if err != nil {
-		log.Printf("File not found: %s", resolved)
-		textPlain(w, http.StatusNotFound, "File not found")
-		return
-	}
-	if !st.Mode().IsRegular() {
-		textPlain(w, http.StatusBadRequest, "Not a file")
-		return
-	}
-	if err := os.Remove(resolved); err != nil {
-		internal(err)
-		return
-	}
-	httpx.OK(w, map[string]bool{"success": true})
 }

@@ -18,6 +18,12 @@ var notOps = map[string]string{
 
 	"GET /v1/fleet/tunnel": "a worker's own connection to this server (a WebSocket with its handshake), never a client call",
 
+	"GET /v1/media/img/{path...}":           "what <img> tags load without a token; agents read the same files with files.readText or hand them on with files.link",
+	"GET /v1/media/files/{path...}":         "a browser download; agents use files.link (or files.readText) on the same file",
+	"GET /v1/media/art/{path...}":           "an audio file's cover for an <img> tag; agents read the audio itself with files.link",
+	"GET /v1/inference/stream/{request_id}": "a generation's progress stream never ends inside one sandboxed call; inference.generate with wait: true returns the result",
+	"POST /v1/loras/upload":                 "the studio's chunked, resumable browser upload of a LoRA file; agents put one on the server with files.fetch from a URL",
+
 	"GET /v1/auth/session":         "browser sign-in to the studio (a session cookie); agents use bearer credentials",
 	"POST /v1/auth/login":          "browser sign-in to the studio (a session cookie); agents use bearer credentials",
 	"POST /v1/auth/logout":         "browser sign-in to the studio (a session cookie); agents use bearer credentials",

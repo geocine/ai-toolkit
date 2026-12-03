@@ -9,7 +9,8 @@ func TestFromEnv(t *testing.T) {
 		want      Mode
 		err       bool
 	}{
-		{"", false, Standalone, false},
+		{"", false, Studio, false},
+		{"standalone", false, "", true},
 		{"", true, StudioAPI, false},
 		{"worker", false, Worker, false},
 		{" Studio ", false, Studio, false},
@@ -38,7 +39,7 @@ func TestGPUImageRefusesStudioAPI(t *testing.T) {
 			t.Errorf("AITK_MODE=%q studioAPI=%v accepted on the GPU image", tc.env, tc.studioAPI)
 		}
 	}
-	for _, m := range []string{"worker", "standalone", "studio"} {
+	for _, m := range []string{"worker", "studio"} {
 		t.Setenv("AITK_MODE", m)
 		if got, err := FromEnv(false); err != nil || string(got) != m {
 			t.Errorf("%s on the GPU image: %q, %v", m, got, err)
@@ -47,14 +48,13 @@ func TestGPUImageRefusesStudioAPI(t *testing.T) {
 }
 
 func TestSurfaces(t *testing.T) {
-	type s struct{ console, studio, mcp, trainer bool }
+	type s struct{ studio, mcp, trainer bool }
 	for m, want := range map[Mode]s{
-		Worker:     {false, false, false, true},
-		Standalone: {true, false, true, true},
-		Studio:     {false, true, true, true},
-		StudioAPI:  {false, true, true, false},
+		Worker:    {false, false, true},
+		Studio:    {true, true, true},
+		StudioAPI: {true, true, false},
 	} {
-		if got := (s{m.Console(), m.StudioUI(), m.MCP(), m.Trainer()}); got != want {
+		if got := (s{m.StudioUI(), m.MCP(), m.Trainer()}); got != want {
 			t.Errorf("%s: %+v, want %+v", m, got, want)
 		}
 	}

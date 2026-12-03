@@ -1,7 +1,6 @@
 package media
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -333,87 +331,6 @@ func postJSON(t *testing.T, f *fixture, path string, body any) (*http.Response, 
 	return resp, strings.TrimSpace(string(out))
 }
 
-func TestCaptionRoutes(t *testing.T) {
-	f := setup(t)
-	img := filepath.Join(f.ds, "set 1", "plain.png")
-
-	_, body := postJSON(t, f, "/api/caption/get", map[string]any{"imgPath": img})
-	if body != "a caption" {
-		t.Fatalf("get: %q", body)
-	}
-	_, body = postJSON(t, f, "/api/caption/get", map[string]any{"imgPath": filepath.Join(f.ds, "set 1", "a..b.png")})
-	if body != "" {
-		t.Fatalf("missing caption: %q", body)
-	}
-	resp, body := postJSON(t, f, "/api/caption/get", map[string]any{"imgPath": filepath.Join(f.root, "outside-secret.png")})
-	if resp.StatusCode != 403 || body != "Access denied" {
-		t.Fatalf("denied: %d %q", resp.StatusCode, body)
-	}
-
-	resp, body = postJSON(t, f, "/api/img/caption", map[string]any{"imgPath": img, "caption": "new", "ext": ".caption"})
-	if resp.StatusCode != 200 || body != `{"success":true}` {
-		t.Fatalf("set caption: %d %q", resp.StatusCode, body)
-	}
-	if b, _ := os.ReadFile(filepath.Join(f.ds, "set 1", "plain.caption")); string(b) != "new" {
-		t.Fatalf("caption file: %q", b)
-	}
-	resp, body = postJSON(t, f, "/api/img/caption", map[string]any{"imgPath": filepath.Join(f.root, "x.png"), "caption": "x"})
-	if resp.StatusCode != 400 || body != `{"error":"Invalid image path"}` {
-		t.Fatalf("invalid: %d %q", resp.StatusCode, body)
-	}
-	// a sibling folder that only shares the datasets root's prefix, and an ext that is a path
-	resp, _ = postJSON(t, f, "/api/img/caption", map[string]any{"imgPath": f.ds + "-other/x.png", "caption": "x"})
-	if resp.StatusCode != 400 {
-		t.Fatalf("prefix sibling: %d", resp.StatusCode)
-	}
-	for _, ext := range []string{"/../../escape", "x/../../y", "../x", `txt\..\x`} {
-		resp, _ = postJSON(t, f, "/api/img/caption", map[string]any{"imgPath": img, "caption": "x", "ext": ext})
-		if resp.StatusCode == 200 {
-			t.Fatalf("ext %q accepted", ext)
-		}
-	}
-
-	resp, body = postJSON(t, f, "/api/caption/getBatch", map[string]any{
-		"imgPaths": []any{img, filepath.Join(f.root, "outside-secret.png"), 5}, "ext": "caption",
-	})
-	var got struct{ Captions map[string]string }
-	json.Unmarshal([]byte(body), &got)
-	if resp.StatusCode != 200 || len(got.Captions) != 1 || got.Captions[img] != "new" {
-		t.Fatalf("batch: %d %q", resp.StatusCode, body)
-	}
-	resp, body = postJSON(t, f, "/api/caption/getBatch", map[string]any{"imgPaths": "nope"})
-	if resp.StatusCode != 400 || body != `{"error":"imgPaths must be an array"}` {
-		t.Fatalf("batch bad: %d %q", resp.StatusCode, body)
-	}
-}
-
-func TestDeleteRoutes(t *testing.T) {
-	f := setup(t)
-	img := filepath.Join(f.ds, "set 1", "plain.png")
-	resp, body := postJSON(t, f, "/api/img/delete", map[string]any{"imgPath": filepath.Join(f.ds, "set 1", "plain.txt")})
-	if resp.StatusCode != 400 || body != `{"error":"Not an image"}` {
-		t.Fatalf("not image: %d %q", resp.StatusCode, body)
-	}
-	resp, body = postJSON(t, f, "/api/img/delete", map[string]any{"imgPath": img})
-	if resp.StatusCode != 200 || exists(img) || exists(filepath.Join(f.ds, "set 1", "plain.txt")) {
-		t.Fatalf("delete: %d %q", resp.StatusCode, body)
-	}
-
-	model := filepath.Join(f.out, "job", "model.safetensors")
-	resp, body = postJSON(t, f, "/api/files/delete", map[string]any{"filePath": encodeURIComponent(model)})
-	if resp.StatusCode != 200 || exists(model) {
-		t.Fatalf("files delete: %d %q", resp.StatusCode, body)
-	}
-	resp, body = postJSON(t, f, "/api/files/delete", map[string]any{"filePath": filepath.Join(f.root, "outside-secret.png")})
-	if resp.StatusCode != 403 || body != "Access denied" {
-		t.Fatalf("files delete denied: %d %q", resp.StatusCode, body)
-	}
-	resp, body = postJSON(t, f, "/api/files/delete", map[string]any{})
-	if resp.StatusCode != 400 || body != "filePath is required" {
-		t.Fatalf("files delete missing: %d %q", resp.StatusCode, body)
-	}
-}
-
 func TestUpload(t *testing.T) {
 	f := setup(t)
 	var buf bytes.Buffer
@@ -423,7 +340,7 @@ func TestUpload(t *testing.T) {
 		w.Write([]byte("data-" + name))
 	}
 	mw.Close()
-	resp, err := http.Post(f.srv.URL+"/api/img/upload", mw.FormDataContentType(), &buf)
+	resp, err := http.Post(f.srv.URL+"/v1/media/upload", mw.FormDataContentType(), &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,63 +362,10 @@ func TestUpload(t *testing.T) {
 	mw = multipart.NewWriter(&buf)
 	mw.WriteField("other", "x")
 	mw.Close()
-	resp, _ = http.Post(f.srv.URL+"/api/img/upload", mw.FormDataContentType(), &buf)
+	resp, _ = http.Post(f.srv.URL+"/v1/media/upload", mw.FormDataContentType(), &buf)
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Fatalf("no files: %d", resp.StatusCode)
-	}
-}
-
-func zipNames(t *testing.T, p string) []string {
-	t.Helper()
-	zr, err := zip.OpenReader(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zr.Close()
-	var names []string
-	for _, f := range zr.File {
-		names = append(names, f.Name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-func TestZip(t *testing.T) {
-	f := setup(t)
-	resp, body := postJSON(t, f, "/api/zip", map[string]any{"zipTarget": "dataset_captions", "datasetName": "set 1"})
-	var got zipResult
-	json.Unmarshal([]byte(body), &got)
-	if resp.StatusCode != 200 || got.FileName != "set 1_captions.zip" {
-		t.Fatalf("captions zip: %d %q", resp.StatusCode, body)
-	}
-	if names := zipNames(t, got.ZipPath); strings.Join(names, ",") != "set 1/plain.txt" {
-		t.Fatalf("captions entries: %v", names)
-	}
-
-	resp, body = postJSON(t, f, "/api/zip", map[string]any{"zipTarget": "dataset", "datasetName": "../nope"})
-	if resp.StatusCode != 404 || body != `{"error":"Dataset '../nope' not found"}` {
-		t.Fatalf("missing dataset: %d %q", resp.StatusCode, body)
-	}
-
-	for _, name := range []string{"..", "."} {
-		resp, _ = postJSON(t, f, "/api/zip", map[string]any{"zipTarget": "dataset", "datasetName": name})
-		if resp.StatusCode != 404 {
-			t.Fatalf("dataset %q: %d", name, resp.StatusCode)
-		}
-	}
-
-	resp, body = postJSON(t, f, "/api/zip", map[string]any{"jobName": "job"})
-	json.Unmarshal([]byte(body), &got)
-	if resp.StatusCode != 200 || got.FileName != "samples.zip" {
-		t.Fatalf("samples zip: %d %q", resp.StatusCode, body)
-	}
-	if names := zipNames(t, got.ZipPath); strings.Join(names, ",") != "samples/s_0001.jpg" {
-		t.Fatalf("samples entries: %v", names)
-	}
-	resp, body = postJSON(t, f, "/api/zip", map[string]any{})
-	if resp.StatusCode != 400 || body != `{"error":"jobName is required"}` {
-		t.Fatalf("no job: %d %q", resp.StatusCode, body)
 	}
 }
 
@@ -519,14 +383,6 @@ func TestJSHelpers(t *testing.T) {
 	}
 	if got := stripExt("/a/b.c/file.tar.gz"); got != "/a/b.c/file.tar" {
 		t.Errorf("stripExt = %q", got)
-	}
-	for in, want := range map[any]string{nil: "txt", "": "txt", "..json": "json", " ": "txt"} {
-		if got, err := captionExt(in); err != nil || got != want {
-			t.Errorf("captionExt(%v) = %q %v", in, got, err)
-		}
-	}
-	if _, err := captionExt(true); err == nil {
-		t.Error("captionExt(true) should throw")
 	}
 	if got := encodeURIComponent("a b/c'(é)"); got != "a%20b%2Fc'(%C3%A9)" {
 		t.Errorf("encodeURIComponent = %q", got)

@@ -10,7 +10,7 @@ import (
 func TestHealthMode(t *testing.T) {
 	e := setup(t)
 	t.Cleanup(studioapi.SetForTest(false))
-	if m := e.call(t, "GET", "/v1/health", nil).json(t); m["mode"] != "server" {
+	if m := e.call(t, "GET", "/v1/health", nil).json(t); m["mode"] != "studio" {
 		t.Fatalf("default mode: %v", m)
 	}
 	studioapi.SetForTest(true)

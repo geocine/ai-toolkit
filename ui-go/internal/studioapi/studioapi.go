@@ -168,9 +168,12 @@ var refusedRoots = []string{"/v1/lifecycle"}
 // only what is known to need the trainer; unknown paths fall through to the
 // mux's not_found.
 func Allowed(method, path string) bool {
-	// dataset photos and their thumbnails (public media reads)
-	if strings.HasPrefix(path, "/api/img/") && (method == http.MethodGet || method == http.MethodHead) {
+	// dataset photos and their thumbnails (public media reads; /api/img is the old name)
+	if (strings.HasPrefix(path, "/v1/media/img/") || strings.HasPrefix(path, "/api/img/")) && (method == http.MethodGet || method == http.MethodHead) {
 		return true
+	}
+	if strings.HasPrefix(path, "/v1/media/") {
+		return false
 	}
 	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/v1/system/") || underAny(path, refusedRoots) {
 		return false

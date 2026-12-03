@@ -92,7 +92,7 @@ func TestInspectGoImage(t *testing.T) {
 	if !img.GoServer || img.Revision != registrymock.Revision {
 		t.Fatalf("go server %v revision %q", img.GoServer, img.Revision)
 	}
-	if img.Layers != 35 || img.LargestLayer != 2_798_692_972 {
+	if img.Layers != 34 || img.LargestLayer != 2_798_692_972 {
 		t.Fatalf("layers %d largest %d", img.Layers, img.LargestLayer)
 	}
 	if img.UnpackedSource != "label" || img.UnpackedBytes < 13_689_223_168 || img.UnpackedBytes > 13_689_223_168+100_000_000 {

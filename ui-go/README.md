@@ -1,29 +1,28 @@
 # ai-toolkit Go server
 
-A Go port of the ai-toolkit UI backend: the HTTP API of upstream's Next.js UI
-(`ui/src/app/api`) and its job queue worker (`ui/cron`), working against the
-same database, job folders and Python entry point (`run.py`).
-
-The frontend lives in `web/` and is served by the Go server at `/`. What is
-there now is a placeholder (API status, GPUs, jobs); replace the folder with
-the real UI and keep `npm run build` emitting `web/dist/`.
+The fork's server: the `/v1` API, `/mcp`, the studio (`studio/`, served at
+`/studio/`) and a job queue worker in place of upstream's (`ui/cron`), working
+against upstream's database, job folders and Python entry point (`run.py`).
+It does not serve upstream's `/api`: standalone mode runs upstream's own
+Next.js app for that (docs/deploy.md, Modes).
 
 ## How this fork stays rebase-friendly
 
 Everything the fork adds lives under `ui-go/`. No upstream file is modified,
 so rebasing onto upstream never conflicts and every Python-side change
-(models, trainers, extensions) arrives untouched.
+(models, trainers, extensions) arrives untouched. The one change to upstream's
+app, the encoded-path fix standalone runs with, is a patch the image applies
+(`docker/nextjs-encoded-paths.patch`), not an edit to `ui/`.
 
 The Go side depends on upstream only through these contracts, and each one is
 checked automatically:
 
 | Upstream contract | Where it lives | How drift is caught |
 |---|---|---|
-| HTTP API (paths, methods) | `ui/src/app/api/**/route.ts` | `go test ./parity/` (`TestRouteCoverage`) |
 | Database schema | `ui/prisma/schema.prisma` | `go test ./parity/` (`TestSchemaDrift`), plus a schema check at startup |
-| Response bodies and behavior | the Next routes | `ui-go/scripts/parity.sh` (both servers, same requests, JSON diff) |
-| Job launch | `ui/cron/actions/startJob.ts`, `run.py`, `.job_config.json` | parity run + a real job |
-| Docker image | `docker/Dockerfile`, `docker/start.sh` | the fork image is built *on top of* upstream's; the build fails if `start.sh` changes shape |
+| Job editor | `ui/src/app/jobs/new/*` (compiled into the studio) | `go test ./parity/` (`TestEditor*`) |
+| Job launch | `ui/cron/actions/startJob.ts`, `run.py`, `.job_config.json` | a real job |
+| Docker image | `docker/Dockerfile`, `docker/start.sh` | the fork image is built *on top of* upstream's; the build fails if `start.sh` changes shape or the Next.js patch no longer applies |
 
 The schema is owned by upstream: the Go server never creates or alters tables.
 Create or migrate the database with upstream's Prisma CLI (`npx prisma db push`
@@ -39,33 +38,31 @@ git rebase main               # from the go-react branch; no conflicts expected
 cd ui-go
 go build ./... && go vet ./...
 go generate ./internal/hostfit # refresh the built-in model list (studio's "What will you train?")
-go test ./...                 # route coverage + schema drift fail on anything new upstream
-../ui-go/scripts/parity.sh    # optional: diff live responses against upstream's server
+go test ./...                 # schema drift and job-editor parity fail on anything new upstream
+git apply --check docker/nextjs-encoded-paths.patch --directory=.. # still applies to upstream's ui/?
 ```
 
 `go test ./cmd/modelsgen` fails while the built-in model list differs from
 upstream's; `go generate ./internal/hostfit` rewrites it. A new model has no
 VRAM data until it gets a row in `internal/hostfit/vram.go`.
 
-When `go test ./parity/` fails, it names the route or column to port. Mirror
-the upstream file next to the matching Go package (`handlers/<group>`), then
-rerun the tests.
+When `go test ./parity/` fails, it names the column or editor field to port.
 
 ## Layout
 
 ```
-main.go                 flags, startup, static frontend (optional)
+main.go                 flags, startup, the studio at /studio/
 internal/server         route table (every handler package)
 internal/store          SQLite access in Prisma's storage format (DateTime = ms, Boolean = 0/1)
 internal/worker         queue loop and job launch (detached; Windows uses a relay like upstream)
 internal/settings       cached settings (DATASETS_FOLDER, TRAINING_FOLDER, ...)
 internal/httpx          JSON helpers, route registry, auth middleware
 internal/{paths,safepath,proc,apicache,engines,jsonx}
-handlers/<group>        one package per upstream route group
-web/                    frontend (Vite + React placeholder), built to web/dist
+handlers/v1*            the /v1 API; handlers/{media,inference,datasets,system} the few routes ported from upstream's API
+studio/                 the studio (Vite + React), built to studio/dist
 parity/                 drift tests against upstream's files
-docker/                 image layer over upstream's image; compose.local.yml for local tests
-scripts/                build_and_push.sh (offline tests in scripts/testdata/), parity.sh, failover_test.py
+docker/                 image layer over upstream's image (start-go.sh, the Next.js patch); compose files
+scripts/                build_and_push.sh (offline tests in scripts/testdata/), release.sh, failover_test.py
 ```
 
 ## Running locally
@@ -73,28 +70,25 @@ scripts/                build_and_push.sh (offline tests in scripts/testdata/), 
 ```bash
 cd ui && npx prisma db push && cd ..   # once: create/migrate aitk_db.db with upstream's schema
 cd ui-go
-(cd web && npm ci && npm run build)    # frontend -> web/dist, served at /
-go run . --port 8675                   # API + frontend on :8675, queue worker included
+(cd studio && npm ci && npm run build) # studio -> studio/dist, served at /studio/
+go run . --port 8675                   # /v1, /mcp and the studio on :8675, queue worker included
 ```
 
-That is `AITK_MODE=standalone`, the binary's default. `AITK_MODE=studio` serves
-the studio (`studio/dist`) instead of the console, and `AITK_MODE=worker` is a
-GPU server managed by a studio API through its tunnel (docs/deploy.md, Modes).
+That is `AITK_MODE=studio`, the binary's default. `AITK_MODE=worker` is a GPU
+server managed by a studio API through its tunnel (docs/deploy.md, Modes).
+`standalone` is upstream's own app, which only the image starts.
 
 No GPU or checkout? `go run . --studio-api` runs the studio API, which only
 creates and tracks GPU servers, with its own databases and the studio at
 `/studio/`: see [docs/studio-api.md](docs/studio-api.md).
 
-For frontend work, run `npm run dev` in `web/` (Vite on :5173, `/api` proxied
-to the Go server on :8675, or `AITK_API`).
+For studio work, run `npm run dev` in `studio/` (studio/README.md).
 
-Flags: `--port` (env `PORT`, default 8675), `--host`, `--ui-dir` (env
-`AI_TOOLKIT_UI_DIR`, a built frontend to serve at `/`, default `ui-go/web/dist`
-when present), `--no-worker` (when the Next worker is running instead; run
-only one worker per database).
+Flags: `--port` (env `PORT`, default 8675), `--host`, `--no-worker` (when
+upstream's worker is running instead; run only one worker per database).
 
-Env, same as upstream: `AI_TOOLKIT_AUTH` (bearer token for `/api/*` except
-media routes), `MODELS_PATH`, `AI_TOOLKIT_DB_JOURNAL_MODE`, plus
+Env, same as upstream: `AI_TOOLKIT_AUTH` (bearer token for `/v1` and `/mcp`;
+media reads stay public), `MODELS_PATH`, `AI_TOOLKIT_DB_JOURNAL_MODE`, plus
 `AI_TOOLKIT_ROOT` to point at a checkout other than `..`.
 
 ## Docker

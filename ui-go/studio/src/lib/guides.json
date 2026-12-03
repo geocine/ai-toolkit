@@ -13,9 +13,9 @@
       },
       {
         "name": "AITK_MODE",
-        "value": "standalone",
+        "value": "studio",
         "secret": false,
-        "note": "An ordinary ai-toolkit server you open directly (console at /, /v1, /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins."
+        "note": "The studio and the trainer on one server you open directly (/studio/, /v1, /mcp). standalone runs upstream's own app instead (its own web UI and API, no studio or /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins."
       },
       {
         "name": "AITK_CORS_ORIGINS",
@@ -25,7 +25,7 @@
       }
     ],
     "env_block": "",
-    "docker_options": "-p 8675:8675 -e AI_TOOLKIT_AUTH=<a long random token> -e AITK_MODE=standalone -e AITK_CORS_ORIGINS=<your studio origin>",
+    "docker_options": "-p 8675:8675 -e AI_TOOLKIT_AUTH=<a long random token> -e AITK_MODE=studio -e AITK_CORS_ORIGINS=<your studio origin>",
     "fields": [
       {
         "label": "Template Type",
@@ -91,9 +91,9 @@
       },
       {
         "name": "AITK_MODE",
-        "value": "standalone",
+        "value": "studio",
         "secret": false,
-        "note": "An ordinary ai-toolkit server you open directly (console at /, /v1, /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins."
+        "note": "The studio and the trainer on one server you open directly (/studio/, /v1, /mcp). standalone runs upstream's own app instead (its own web UI and API, no studio or /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins."
       },
       {
         "name": "AITK_CORS_ORIGINS",
@@ -108,7 +108,7 @@
         "note": "Optional, for gated base models: save your Hugging Face token as the RunPod secret hf_token first."
       }
     ],
-    "env_block": "AI_TOOLKIT_AUTH=<a long random token>\nAITK_MODE=standalone\nAITK_CORS_ORIGINS=<your studio origin>",
+    "env_block": "AI_TOOLKIT_AUTH=<a long random token>\nAITK_MODE=studio\nAITK_CORS_ORIGINS=<your studio origin>",
     "docker_options": "",
     "fields": [
       {
@@ -177,9 +177,9 @@
       },
       {
         "name": "AITK_MODE",
-        "value": "standalone",
+        "value": "studio",
         "secret": false,
-        "note": "An ordinary ai-toolkit server you open directly (console at /, /v1, /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins. Keep it in the template, never under Account → Environment Variables."
+        "note": "The studio and the trainer on one server you open directly (/studio/, /v1, /mcp). standalone runs upstream's own app instead (its own web UI and API, no studio or /mcp). Servers the studio creates are workers: the studio sets their own AITK_MODE, which wins. Keep it in the template, never under Account → Environment Variables."
       },
       {
         "name": "AITK_CORS_ORIGINS",
@@ -195,7 +195,7 @@
       }
     ],
     "env_block": "",
-    "docker_options": "-p 8675:8675 -e OPEN_BUTTON_PORT=8675 -e AITK_MODE=standalone -e AITK_CORS_ORIGINS=<your studio origin>",
+    "docker_options": "-p 8675:8675 -e OPEN_BUTTON_PORT=8675 -e AITK_MODE=studio -e AITK_CORS_ORIGINS=<your studio origin>",
     "fields": [
       {
         "label": "Template Name",
@@ -233,7 +233,7 @@
       "Open Templates (cloud.vast.ai/templates/), click + New and stay on the Config tab.",
       "Fill in the fields above and paste the docker options into Docker Options.",
       "Click Create & Use, pick an offer and click RENT. The Extra Filters above keep the offers to hosts with a driver for CUDA 13.0 or newer (580+) and an RTX 30-series, A100 or newer GPU. On an older host the image fails, and the rental still bills.",
-      "When the instance shows running, open IP Port Info: the line ending in -> 8675/tcp gives the URL http://<ip>:<port>. It is plain http only, so the token crosses the internet unencrypted, and a studio served over https cannot call it directly: open the console it serves at /, or create the server from your studio instead, which reaches it through an encrypted tunnel.",
+      "When the instance shows running, open IP Port Info: the line ending in -> 8675/tcp gives the URL http://<ip>:<port>. It is plain http only, so the token crosses the internet unencrypted, and a studio served over https cannot call it directly: open the studio it serves at /studio/ (with AITK_MODE=studio), or create the server from your studio instead, which reaches it through an encrypted tunnel.",
       "When it shows running, copy its URL and add it on the Servers page with the same token."
     ],
     "url_pattern": "http://<ip>:<port>",

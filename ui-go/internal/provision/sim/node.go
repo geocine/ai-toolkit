@@ -61,7 +61,7 @@ func factory(inner http.Handler, clock mockkit.Clock) mockkit.NodeFactory {
 //     server) refuses cross-site writes with httpx.CORS's 403;
 //   - 503 "starting" for AppDelay after the node starts;
 //   - /api/, /v1/ and /mcp need Bearer Env["AI_TOOLKIT_AUTH"], except GET and
-//     HEAD under /api/img/, /api/files/, /api/audio/art/ and /v1/health, and
+//     HEAD under the media reads (/v1/media/…, and their old /api names) and /v1/health, and
 //     a signed link (internal/links) on the GET it was signed for; every
 //     other path (the SPA) is public;
 //   - Authorization is stripped before inner, which runs below Auth. On /mcp
@@ -224,7 +224,7 @@ func bearer(r *http.Request) string {
 // internal/httpx (Auth and CORS), with the origins from the instance env
 // instead of this process's.
 var (
-	publicRoutes = []string{"/api/img/", "/api/files/", "/api/audio/art/", "/v1/health"}
+	publicRoutes = []string{"/v1/media/img/", "/v1/media/files/", "/v1/media/art/", "/api/img/", "/api/files/", "/api/audio/art/", "/v1/health"}
 	guarded      = []string{"/api/", "/v1/", "/mcp"}
 )
 

@@ -312,6 +312,12 @@ var Ops = []Op{
 		Params: []Param{opt("job", "string", "query", "")}},
 	{Group: "inference", Name: "deleteOutputs", Method: "POST", Path: "/v1/inference/outputs/delete", Result: "object", Doc: "Delete generated files.",
 		Params: []Param{p("paths", "string[]", "body", "the result paths")}},
+	{Group: "inference", Name: "runScript", Method: "POST", Path: "/v1/scripts", Result: "{ ok: boolean; exitCode: number | null; stdout: string; stderr: string; result: unknown; timedOut: boolean; error?: string }",
+		Doc: "Run one of the toolkit's ui_scripts/*.py (the job editor's prompt tools, e.g. upsample_ideogram4_caption.py) and wait for it; result is the JSON it printed last.",
+		Params: []Param{p("script", "string", "body", "the file name under ui_scripts/, e.g. upsample_ideogram4_caption.py"), opt("args", "string[] | Record<string, unknown>", "body", "its arguments")}},
+	{Group: "files", Name: "uploadImages", Method: "POST", Path: "/v1/media/upload", Result: "{ files: string[] }", Mode: ModeMultipart,
+		Doc: "Store images for a job's inputs (control images, sample references) under data/images, as the job editor's upload does; files lists their paths on this server.",
+		Params: []Param{p("files", "{ name: string; base64: string }[]", "body", "")}},
 
 	// portable jobs
 	{Group: "portable", Name: "list", Method: "GET", Path: "/v1/portable/jobs", Result: "Items<PortableJob>",

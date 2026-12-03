@@ -56,7 +56,6 @@ func main() {
 	}
 	port := flag.Int("port", defaultPort, "port to listen on (env PORT)")
 	host := flag.String("host", "0.0.0.0", "address to listen on")
-	uiDir := flag.String("ui-dir", os.Getenv("AI_TOOLKIT_UI_DIR"), "static frontend to serve at / (env AI_TOOLKIT_UI_DIR; default ui-go/web/dist when present)")
 	noWorker := flag.Bool("no-worker", false, "do not run the job queue worker (e.g. while the Next worker runs)")
 	studioAPIFlag := flag.Bool("studio-api", false, "studio API mode: no GPU or trainer; creates and tracks GPU servers (env AITK_STUDIO_API=1)")
 	dataDir := flag.String("data-dir", "", "studio API mode: where the databases live (env AITK_STUDIO_API_DIR; default <user config dir>/aitk-studio-api)")
@@ -116,13 +115,8 @@ func main() {
 	mux := server.NewMux()
 	switch {
 	case m.StudioUI():
-		// no console: the studio is this server's UI
+		// the studio is this server's UI
 		mux.Handle("/", studioAPIRoot())
-	case m.Console():
-		if dir := resolveUIDir(*uiDir); dir != "" {
-			log.Printf("Serving frontend from %s", dir)
-			mux.Handle("/", spa(dir))
-		}
 	default:
 		mux.Handle("/", workerRoot())
 	}
@@ -214,17 +208,6 @@ func main() {
 	}
 }
 
-func resolveUIDir(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	def := filepath.Join(paths.ToolkitRoot, "ui-go", "web", "dist")
-	if st, err := os.Stat(filepath.Join(def, "index.html")); err == nil && !st.IsDir() {
-		return def
-	}
-	return ""
-}
-
 // resolveStudioDir is the first of AITK_STUDIO_DIR (when set, the only
 // candidate), studio/dist next to the executable (`go build` in ui-go/) and
 // <root>/ui-go/studio/dist that holds a build.
@@ -305,8 +288,8 @@ func openStudioAPI(dataDir string) (string, error) {
 	return dir, nil
 }
 
-// studioAPIRoot stands in for the console at / on the studio API: the exact
-// path / goes to the studio, anything else is a miss.
+// studioAPIRoot answers / where the studio is the UI (studio, studio-api):
+// the exact path / goes to the studio, anything else is a miss.
 // workerRoot answers / on a worker: it has no UI of its own.
 func workerRoot() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,7 +317,7 @@ func withoutMCP(next http.Handler) http.Handler {
 func workerTunnel() (*tunnel.Client, error) {
 	raw := os.Getenv("AITK_STUDIO_API_URL")
 	if strings.TrimSpace(raw) == "" {
-		return nil, errors.New("AITK_MODE=worker needs AITK_STUDIO_API_URL, the studio API that manages this server; to run it on its own, set AITK_MODE=standalone")
+		return nil, errors.New("AITK_MODE=worker needs AITK_STUDIO_API_URL, the studio API that manages this server; to run it on its own, set AITK_MODE=studio")
 	}
 	if _, err := tunnel.CheckURL(raw); err != nil {
 		return nil, err

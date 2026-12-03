@@ -54,42 +54,7 @@ func decodeURIComponent(s string) (string, error) {
 	return out, nil
 }
 
-// captionExt is upstream's `((ext || "txt") as string).replace(/^\.+/, "").trim() || "txt"`.
-// A truthy non-string ext throws in upstream (no .replace), reported as an error.
-func captionExt(ext any) (string, error) {
-	if !truthy(ext) {
-		return "txt", nil
-	}
-	s, ok := ext.(string)
-	if !ok {
-		return "", errors.New("ext.replace is not a function")
-	}
-	s = strings.TrimSpace(strings.TrimLeft(s, "."))
-	if s == "" {
-		return "txt", nil
-	}
-	// an extension, not a path: "txt", "json", "caption.txt" (no separators, no "..")
-	if !captionExtRe.MatchString(s) {
-		return "", errors.New("invalid caption extension")
-	}
-	return s, nil
-}
-
 var captionExtRe = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
-
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case float64:
-		return x != 0 && !math.IsNaN(x)
-	}
-	return true
-}
 
 var extRe = regexp.MustCompile(`\.[^/.]+$`)
 

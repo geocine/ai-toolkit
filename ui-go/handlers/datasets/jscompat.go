@@ -1,21 +1,14 @@
 package datasets
 
 import (
-	"github.com/geocine/aitoolkit/internal/collation"
 	"math"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
 // Helpers reproducing the JavaScript semantics the upstream routes rely on.
-
-// localeCompare is String.prototype.localeCompare under Node's ICU, which
-// upstream uses to sort file lists.
-func localeCompare(a, b string) int { return collation.Compare(a, b) }
 
 // replaceUTF16 replaces every UTF-16 code unit of s for which keep is false
 // with repl, like a JS /[^...]/g replace: a character outside the BMP counts twice.
@@ -82,31 +75,4 @@ func jsNumber(raw string, present bool) (float64, bool) {
 // isSafeInteger is Number.isSafeInteger.
 func isSafeInteger(f float64) bool {
 	return !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Trunc(f) && math.Abs(f) <= 1<<53-1
-}
-
-// jsResolve is path.resolve(root, name) for an absolute root.
-func jsResolve(root, name string) string {
-	p := filepath.FromSlash(name)
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
-	}
-	if runtime.GOOS == "windows" {
-		if filepath.VolumeName(p) != "" { // drive-relative, e.g. "D:foo"
-			if abs, err := filepath.Abs(p); err == nil {
-				return abs
-			}
-			return filepath.Clean(p)
-		}
-		if strings.HasPrefix(p, `\`) { // rooted on root's drive
-			return filepath.Clean(filepath.VolumeName(root) + p)
-		}
-	}
-	return filepath.Join(root, p)
-}
-
-// directChild resolves name against root and reports whether it is a direct
-// child of root (upstream's check: rejects "..", absolute paths and root itself).
-func directChild(root, name string) (string, bool) {
-	p := jsResolve(root, name)
-	return p, filepath.Dir(p) == root && p != root
 }

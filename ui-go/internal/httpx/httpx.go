@@ -77,13 +77,13 @@ func Routes() []string {
 }
 
 // Public routes are fetched by plain <img>/<audio> tags, which cannot send
-// the bearer token. Only reads are public: the writes under the same
-// prefixes (POST /api/img/caption, /api/img/upload, /api/img/delete,
-// /api/files/delete) need the token like any other route.
-var publicRoutes = []string{"/api/img/", "/api/files/", "/api/audio/art/", "/v1/health"}
+// the bearer token. Only reads are public: POST /v1/media/upload needs the
+// token like any other route. /api/img, /api/files and /api/audio/art are the
+// media reads' old names, still answered for GPU servers on older images.
+var publicRoutes = []string{"/v1/media/img/", "/v1/media/files/", "/v1/media/art/", "/api/img/", "/api/files/", "/api/audio/art/", "/v1/health"}
 
 // guarded are the path prefixes that need a token when auth is on.
-var guarded = []string{"/api/", "/v1/", "/mcp"}
+var guarded = []string{"/api/", "/v1/", "/mcp"} // /api/: the old media names
 
 // relayRoute matches a GPU server relayed through this one
 // (/v1/machines/{id}/relay/{inner}); group 1 is the inner path.

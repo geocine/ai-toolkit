@@ -6,15 +6,11 @@ import (
 
 	"github.com/geocine/aitoolkit/handlers/datasets"
 	"github.com/geocine/aitoolkit/handlers/inference"
-	"github.com/geocine/aitoolkit/handlers/jobfiles"
-	"github.com/geocine/aitoolkit/handlers/jobs"
 	"github.com/geocine/aitoolkit/handlers/media"
-	"github.com/geocine/aitoolkit/handlers/queue"
-	"github.com/geocine/aitoolkit/handlers/settings"
 	"github.com/geocine/aitoolkit/handlers/system"
 	"github.com/geocine/aitoolkit/handlers/v1"
-	"github.com/geocine/aitoolkit/handlers/v1images"
 	"github.com/geocine/aitoolkit/handlers/v1auth"
+	"github.com/geocine/aitoolkit/handlers/v1images"
 	"github.com/geocine/aitoolkit/handlers/v1machines"
 	"github.com/geocine/aitoolkit/handlers/v1portable"
 	"github.com/geocine/aitoolkit/handlers/v1recommend"
@@ -25,14 +21,11 @@ import (
 	"github.com/geocine/aitoolkit/internal/mcpserver"
 )
 
-// NewMux registers every route: the upstream-compatible /api (parity-checked
-// against upstream), then the headless /v1 and /mcp (docs/headless.md).
+// NewMux registers every route: /v1 and /mcp (docs/headless.md). The few
+// media, inference, upload and script handlers ported from upstream's API
+// live in their own packages but answer under /v1 too.
 func NewMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	jobs.Register(mux)
-	jobfiles.Register(mux)
-	queue.Register(mux)
-	settings.Register(mux)
 	media.Register(mux)
 	datasets.Register(mux)
 	system.Register(mux)

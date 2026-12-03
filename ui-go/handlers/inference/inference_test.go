@@ -121,7 +121,7 @@ func TestForwardStreams(t *testing.T) {
 
 func TestForwardUnreachable(t *testing.T) {
 	rec := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/api/inference/x", nil)
+	r := httptest.NewRequest("GET", "/v1/inference/status", nil)
 	Forward(rec, r, &engines.Endpoint{Host: "127.0.0.1", Port: 1, Token: "t"}, "x", "")
 	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "engine unreachable: ") {
 		t.Errorf("got %d %s", rec.Code, rec.Body.String())
@@ -189,14 +189,14 @@ func TestStatusAndNoEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := serve("GET", "/api/inference/status", "")
+	rec := serve("GET", "/v1/inference/status", "")
 	want := `{"running":false,"engine":{"jobId":"` + job.ID + `","jobName":"engine1","gpuIds":"0","status":"running","ready":false},` +
 		`"engines":[{"jobId":"` + job.ID + `","jobName":"engine1","gpuIds":"0","status":"running","ready":false}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("status\n got %s\nwant %s", got, want)
 	}
 
-	rec = serve("POST", "/api/inference/generate", `{}`)
+	rec = serve("POST", "/v1/inference/generate", `{}`)
 	if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"no inference engine is running","engine":{"status":"running"}}` {
 		t.Errorf("no engine: %d %s", rec.Code, rec.Body.String())
 	}
@@ -213,15 +213,15 @@ func TestStatusAndNoEngine(t *testing.T) {
 		"job_folder": folder, "output_folder": folder, "started_at": 1, "extra": "kept"})
 	os.WriteFile(filepath.Join(folder, "engine.json"), raw, 0o644)
 
-	rec = serve("GET", "/api/inference/status?job="+job.ID, "")
+	rec = serve("GET", "/v1/inference/status?job="+job.ID, "")
 	if !strings.Contains(rec.Body.String(), `"running":true`) || !strings.Contains(rec.Body.String(), `"ready":true`) {
 		t.Errorf("status with endpoint: %s", rec.Body.String())
 	}
 	if _, err := engines.List(ctx, true); err != nil { // refresh the 2s cache
 		t.Fatal(err)
 	}
-	rec = serve("GET", "/api/inference/models/list?z=1&job="+job.ID+"&a=2", "")
-	if got := rec.Body.String(); got != "/models/list?z=1&a=2 token=tkn" {
+	rec = serve("GET", "/v1/inference/models?z=1&job="+job.ID+"&a=2", "")
+	if got := rec.Body.String(); got != "/models?z=1&a=2 token=tkn" {
 		t.Errorf("proxied = %q", got)
 	}
 }
@@ -244,7 +244,7 @@ func TestOutputsDelete(t *testing.T) {
 	os.WriteFile(outside, []byte("x"), 0o644)
 
 	body, _ := json.Marshal(map[string]any{"paths": []string{img, top, outside}})
-	rec := serve("POST", "/api/inference/outputs/delete", string(body))
+	rec := serve("POST", "/v1/inference/outputs/delete", string(body))
 	var res struct{ Deleted, Refused []string }
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		t.Fatal(rec.Body.String())
@@ -263,14 +263,14 @@ func TestOutputsDelete(t *testing.T) {
 	}
 
 	// a bad body is treated as {} -> nothing to do
-	rec = serve("POST", "/api/inference/outputs/delete", "not json")
+	rec = serve("POST", "/v1/inference/outputs/delete", "not json")
 	if strings.TrimSpace(rec.Body.String()) != `{"deleted":[],"refused":[]}` {
 		t.Errorf("bad body: %s", rec.Body.String())
 	}
 }
 
 func TestEmptyPathIs404(t *testing.T) {
-	if rec := serve("GET", "/api/inference/", ""); rec.Code != 404 {
+	if rec := serve("GET", "/v1/inference/", ""); rec.Code != 404 {
 		t.Errorf("empty path: %d", rec.Code)
 	}
 }

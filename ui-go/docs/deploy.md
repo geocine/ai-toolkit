@@ -2,9 +2,10 @@
 
 Production is **one image**, configured only through environment variables:
 `ghcr.io/geocine/aitoolkit-worker`. It contains upstream's whole toolkit (Python,
-CUDA, torch, extensions), the Go server on port **8675** (API, `/mcp`, events,
-management UI) and its job worker. Nothing else needs to run beside it: no
-compose, no database server, no sidecar.
+CUDA, torch, extensions, its Next.js app) and the Go server on port **8675**
+(`/v1`, `/mcp`, events, the studio) with its job worker. `AITK_MODE` starts one
+of them, never both. Nothing else needs to run beside it: no compose, no
+database server, no sidecar.
 
 A GPU server is treated as disposable. With a remote configured, every
 running job keeps its resumable state there, and the same image started on
@@ -16,20 +17,22 @@ another provider picks the job up and continues from the last checkpoint.
 
 | `AITK_MODE` | Runs | Agents talk to | Listens on |
 |---|---|---|---|
-| `worker` (image default) | The trainer only. No console, studio or `/mcp`. It dials `AITK_STUDIO_API_URL` and is managed from there. Every server the studio creates is one. | The studio API's `/mcp` | `127.0.0.1` only: reached through its tunnel |
-| `standalone` (binary default) | An ordinary server: console at `/`, `/v1`, `/mcp`. No studio. | This server's `/mcp` | `0.0.0.0:8675` |
-| `studio` | The studio and the trainer on one node. No console. | This server's `/mcp` | `0.0.0.0:8675` |
+| `worker` (image default) | The Go server and trainer only: no studio or `/mcp`. It dials `AITK_STUDIO_API_URL` and is managed from there. Every server the studio creates is one. | The studio API's `/mcp` | `127.0.0.1` only: reached through its tunnel |
+| `studio` (binary default) | The Go server: the studio at `/studio/`, `/v1`, `/mcp` and the trainer on one node. | This server's `/mcp` | `0.0.0.0:8675` |
+| `standalone` | Upstream's own app instead of the Go server: its Next.js UI, its `/api` and its job worker, with one fix (`ui-go/docker/nextjs-encoded-paths.patch`). No studio, `/v1` or `/mcp`, and none of the env below except upstream's own (`AI_TOOLKIT_AUTH`, `HF_TOKEN`). | — | `0.0.0.0:8675` |
 
 The studio without a trainer is its own image, `ghcr.io/geocine/aitoolkit-studio`
 (docs/studio-api.md): this image refuses `AITK_MODE=studio-api`. A server you
-start by hand needs `AITK_MODE=standalone` (or `studio`). A
-`worker` without `AITK_STUDIO_API_URL` refuses to start, and says so.
+start by hand needs `AITK_MODE=studio` (or `standalone`). A `worker` without
+`AITK_STUDIO_API_URL` refuses to start, and says so. Worker and studio share
+upstream's database and job folders with standalone, so a server switched
+between them keeps its jobs and datasets.
 
 ## Quick start
 
 ```bash
 docker run -d --gpus all -p 8675:8675 \
-  -e AITK_MODE=standalone \
+  -e AITK_MODE=studio \
   -e AI_TOOLKIT_AUTH=<long random token> \
   -e AITK_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com \
   -e AITK_S3_BUCKET=<bucket> \
@@ -39,11 +42,10 @@ docker run -d --gpus all -p 8675:8675 \
   ghcr.io/geocine/aitoolkit-worker:latest
 ```
 
-Then point a client at `http://<host>:8675` with `Authorization: Bearer <token>`:
-the `/v1` API (`/v1/openapi.json`), MCP at `/mcp`, or the console at `/`. With
-`AITK_MODE=studio` instead, the studio is at `/studio/` and there is no
-console. The studio installs on a phone home screen: open it there and choose
-"Add to Home Screen".
+Then open the studio at `http://<host>:8675/studio/` (`/` goes there), or
+point a client at the `/v1` API (`/v1/openapi.json`) or MCP at `/mcp` with
+`Authorization: Bearer <token>`. The studio installs on a phone home screen:
+open it there and choose "Add to Home Screen".
 
 ## Providers
 
@@ -51,9 +53,9 @@ The container needs a GPU, port 8675 exposed over HTTP, and the env vars.
 
 | Provider | How |
 |---|---|
-| RunPod | Template: container image above, *Expose HTTP Ports* `8675`, env vars in the template (with `AITK_MODE=standalone`). Reach it at `https://<pod id>-8675.proxy.runpod.net`. `PUBLIC_KEY` enables SSH (upstream's start script). Stop and terminate go through RunPod's API v2. |
-| Vast.ai | Image above; *Docker options* `-p 8675:8675 -e AITK_MODE=standalone -e ...`. Use the mapped port shown on the instance. |
-| QuickPod | Template: *Docker Image Path* above, *Docker Options* `-p 8675:8675 -e AITK_MODE=standalone -e AI_TOOLKIT_AUTH=... -e ...`. Use the URL under *Connect*, *Exposed Ports*. |
+| RunPod | Template: container image above, *Expose HTTP Ports* `8675`, env vars in the template (with `AITK_MODE=studio`). Reach it at `https://<pod id>-8675.proxy.runpod.net`. `PUBLIC_KEY` enables SSH (upstream's start script). Stop and terminate go through RunPod's API v2. |
+| Vast.ai | Image above; *Docker options* `-p 8675:8675 -e AITK_MODE=studio -e ...`. Use the mapped port shown on the instance. |
+| QuickPod | Template: *Docker Image Path* above, *Docker Options* `-p 8675:8675 -e AITK_MODE=studio -e AI_TOOLKIT_AUTH=... -e ...`. Use the URL under *Connect*, *Exposed Ports*. |
 | Lambda, any VM | `docker run` as in the quick start (NVIDIA Container Toolkit installed). |
 
 Or create one from the studio: docs/providers.md (step-by-step template
@@ -273,14 +275,14 @@ contacted.
 **Studio API** (no GPU or trainer; creates and tracks GPU servers; docs/studio-api.md)
 | Variable | Meaning |
 |---|---|
-| `AITK_MODE` (image: `worker`; binary: `standalone`) | `worker`, `standalone` or `studio` (see Modes). The studio API image sets `studio-api` itself; this image refuses it. |
+| `AITK_MODE` (image: `worker`; binary: `studio`) | `worker`, `studio` or `standalone` (see Modes; the binary refuses `standalone`, which only the image starts). The studio API image sets `studio-api` itself; this image refuses it. |
 | `AITK_STUDIO_API_URL` | `worker` only: the studio API this worker dials its tunnel to. https, or plain http only to localhost, `host.docker.internal` or a private address. The studio sets it, with `AITK_MACHINE_ID` and `AI_TOOLKIT_AUTH`, on every server it creates. |
-| `AITK_STUDIO_API` (`0`) | The older switch for studio API mode, which only the studio API image and a source build accept: `1`, `true` or `yes` runs this server as the studio API (same as `--studio-api`): its own databases, no trainer, no console, and `127.0.0.1` unless `--host` is given. A reachable address needs `AI_TOOLKIT_AUTH`. |
+| `AITK_STUDIO_API` (`0`) | The older switch for studio API mode, which only the studio API image and a source build accept: `1`, `true` or `yes` runs this server as the studio API (same as `--studio-api`): its own databases, no trainer, and `127.0.0.1` unless `--host` is given. A reachable address needs `AI_TOOLKIT_AUTH`. |
 | `AITK_STUDIO_API_DIR` | Where the studio API keeps its databases (same as `--data-dir`; default `<user config dir>/aitk-studio-api`). |
 | `AITK_ALLOWED_HOSTS` | Extra `Host` names an open studio API (no token, no API key) answers besides `127.0.0.1`, `[::1]`, `localhost` and the host of `AITK_PUBLIC_URL`: comma list of `host` or `host:port`. |
 
 **Server** (rarely needed)
-`PORT` (8675), `AI_TOOLKIT_UI_DIR` (frontend dir), `MODELS_PATH`,
+`PORT` (8675), `MODELS_PATH`,
 `AI_TOOLKIT_DB_JOURNAL_MODE`, `AI_TOOLKIT_EVENT_RETENTION` (`336h`),
 `AI_TOOLKIT_GO_DB`, `AI_TOOLKIT_ROOT`, `AITK_STUDIO_DIR` (studio build served at
 `/studio/`, default `ui-go/studio/dist`).

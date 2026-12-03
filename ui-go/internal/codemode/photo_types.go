@@ -2,7 +2,7 @@ package codemode
 
 // PhotoTypesTS declares the photo-check shapes for the aitk client. It is
 // added to the declaration by ops_photos.go through RegisterTypes; keep it
-// equal to studio/src/lib/photoTypes.ts and web/src/photoTypes.ts (minus
+// equal to studio/src/lib/photoTypes.ts (minus
 // `export`, and with PhotoFaces.job typed as the declared Job).
 const PhotoTypesTS = `type PhotoKind = 'person' | 'style' | 'object';
 type PhotoLevel = 'block' | 'warn' | 'info';

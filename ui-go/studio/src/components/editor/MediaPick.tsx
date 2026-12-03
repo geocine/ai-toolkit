@@ -1,6 +1,6 @@
 // A control or validation image for the job editor (upstream's
 // SampleControlImage): uploaded to the GPU server the run trains on, through
-// its own POST /api/img/upload, and stored in the config as that server's
+// its own POST /v1/media/upload, and stored in the config as that server's
 // path. Without a server, the path can still be typed.
 import { ImagePlus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -12,7 +12,7 @@ function uploadImage(s: Server, file: File): Promise<string> {
     const form = new FormData();
     form.append('files', file, file.name);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', url(s, '/api/img/upload'));
+    xhr.open('POST', url(s, '/v1/media/upload'));
     if (s.token) xhr.setRequestHeader('Authorization', `Bearer ${s.token}`);
     xhr.onerror = () => reject(new ApiError(0, 'network', 'upload failed: network error'));
     xhr.onload = () => {
@@ -36,7 +36,7 @@ const isAudio = (p: string) => /\.(mp3|wav|flac|ogg)$/i.test(p);
 function artUrl(s: Server, absPath: string): string {
   const idx = Math.max(absPath.lastIndexOf('/'), absPath.lastIndexOf('\\'));
   const folder = idx === 0 ? absPath[0] : absPath.slice(0, idx);
-  return url(s, `/api/audio/art/${encodeURIComponent(folder)}/${encodeURIComponent(absPath.slice(idx + 1))}`);
+  return url(s, `/v1/media/art/${encodeURIComponent(folder)}/${encodeURIComponent(absPath.slice(idx + 1))}`);
 }
 
 export function MediaPick({ value, label, onChange, allowAudio }: { value: string | null; label: string; onChange: (path: string | null) => void; allowAudio?: boolean }) {

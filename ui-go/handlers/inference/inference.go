@@ -26,11 +26,11 @@ import (
 )
 
 func Register(mux *http.ServeMux) {
+	// the old names, for the relay (internal/provision/relay)
 	httpx.Handle(mux, "GET /api/inference/{path...}", proxy)
 	httpx.Handle(mux, "POST /api/inference/{path...}", proxy)
-	httpx.Handle(mux, "DELETE /api/inference/{path...}", proxy)
 
-	// the same engine under /v1, one route per operation, for headless clients
+	// the engine, one route per operation, for the studio, headless clients
 	// and MCP agents (codemode ops inference.*). `?job=` picks an engine as above.
 	httpx.Handle(mux, "GET /v1/inference/status", fixed("status"))
 	httpx.Handle(mux, "GET /v1/inference/health", fixed("health"))
@@ -41,6 +41,11 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "POST /v1/inference/outputs/delete", fixed("outputs/delete"))
 	httpx.Handle(mux, "POST /v1/inference/cancel/{request_id}", func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("path", "cancel/"+r.PathValue("request_id"))
+		proxy(w, r)
+	})
+	// a generation's progress as server-sent events (the studio's Generate page)
+	httpx.Handle(mux, "GET /v1/inference/stream/{request_id}", func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("path", "stream/"+r.PathValue("request_id"))
 		proxy(w, r)
 	})
 }

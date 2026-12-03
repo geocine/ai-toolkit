@@ -3,9 +3,8 @@
 The day-to-day training app for the headless ai-toolkit server: pick a
 preset, drop the photos, fix the captions, launch, then watch the samples and
 loss and pick a checkpoint. It is a static web app that talks to one or more
-servers over the `/v1` API (`ui-go/docs/headless.md`). The operator console
-(`ui-go/web`, served by the server itself) is for stepping in; this is for
-training.
+servers over the `/v1` API (`ui-go/docs/headless.md`). It is the fork's only
+UI: the server serves it at `/studio/`, and `/` goes there.
 
 ## What it does
 
@@ -70,8 +69,8 @@ docker run ... -e AITK_CORS_ORIGINS=https://studio.example.com ghcr.io/geocine/a
 # several: -e AITK_CORS_ORIGINS=https://studio.example.com,http://localhost:5175
 ```
 
-Images are loaded from the server's public media routes (`/api/img/...`, no
-token needed, like upstream's UI).
+Images are loaded from the server's public media routes (`/v1/media/img/...`,
+no token needed, like upstream's UI).
 
 ## Try GPU servers without credits
 

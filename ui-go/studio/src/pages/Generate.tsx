@@ -82,12 +82,12 @@ const load = (s: Server): Persisted => {
   }
 };
 
-/** Where a produced file is served: images through /api/img (thumbnails), video and audio through /api/files. */
+/** Where a produced file is served: images through /v1/media/img (thumbnails), video and audio through /v1/media/files. */
 function fileUrl(s: Server, r: ResultItem): string {
   if (r.kind === 'image') return mediaUrl(s, r.path);
   const idx = Math.max(r.path.lastIndexOf('/'), r.path.lastIndexOf('\\'));
   const folder = idx === 0 ? r.path[0] : r.path.slice(0, idx);
-  return url(s, `/api/files/${encodeURIComponent(folder)}/${encodeURIComponent(r.path.slice(idx + 1))}`);
+  return url(s, `/v1/media/files/${encodeURIComponent(folder)}/${encodeURIComponent(r.path.slice(idx + 1))}`);
 }
 
 const authHeaders = (s: Server): Record<string, string> => (s.token ? { Authorization: `Bearer ${s.token}` } : {});
@@ -150,13 +150,13 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
   const gpus = system.data?.gpus?.length ? system.data.gpus : [{ index: 0, name: 'GPU 0' }];
 
   const engineJob = status?.engine?.jobId ?? null;
-  const proxy = useCallback((p: string) => `/api/inference/${p}${engineJob ? `${p.includes('?') ? '&' : '?'}job=${engineJob}` : ''}`, [engineJob]);
+  const proxy = useCallback((p: string) => `/v1/inference/${p}${engineJob ? `${p.includes('?') ? '&' : '?'}job=${engineJob}` : ''}`, [engineJob]);
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const st = await get<EngineStatus>(server, '/api/inference/status', AbortSignal.timeout(8000));
+        const st = await get<EngineStatus>(server, '/v1/inference/status', AbortSignal.timeout(8000));
         if (!alive) return;
         setStatus(st);
         setStatusError(null);
@@ -173,7 +173,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
         }
         if (stopping && !st.engines.some(e => e.jobId === stopping.id)) setStopping(null);
         if (st.running) {
-          const h = await get<Health>(server, `/api/inference/health${st.engine ? `?job=${st.engine.jobId}` : ''}`, AbortSignal.timeout(8000)).catch(() => null);
+          const h = await get<Health>(server, `/v1/inference/health${st.engine ? `?job=${st.engine.jobId}` : ''}`, AbortSignal.timeout(8000)).catch(() => null);
           if (alive) setHealth(h);
         } else setHealth(null);
       } catch (e) {
@@ -223,7 +223,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
       let alive = true;
       while (Date.now() < deadline) {
         await new Promise(r => setTimeout(r, 750));
-        const st = await get<EngineStatus>(server, `/api/inference/status?job=${id}`).catch(() => null);
+        const st = await get<EngineStatus>(server, `/v1/inference/status?job=${id}`).catch(() => null);
         alive = !!st?.engines?.some(e => e.jobId === id && (e.ready || e.status === 'stopping'));
         if (!alive) break;
       }
@@ -524,7 +524,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
   const deleteResults = async (items: ResultItem[]) => {
     const paths = items.map(i => i.path);
     try {
-      await post(server, '/api/inference/outputs/delete', { paths });
+      await post(server, '/v1/inference/outputs/delete', { paths });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;

@@ -20,18 +20,12 @@ func datasetsRoot(r *http.Request) (string, error) {
 }
 
 func Register(mux *http.ServeMux) {
-	// GET patterns also answer HEAD, like the front file server
-	httpx.Handle(mux, "GET /api/img/{imagePath...}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, r, prefixImg) })
-	httpx.Handle(mux, "GET /api/files/{filePath...}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, r, prefixFiles) })
-	httpx.Handle(mux, "GET /api/audio/art/{audioPath...}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, r, prefixArt) })
-	httpx.Handle(mux, "POST /api/img/caption", imgCaption)
-	httpx.Handle(mux, "POST /api/img/delete", imgDelete)
-	httpx.Handle(mux, "POST /api/img/upload", imgUpload)
-	httpx.Handle(mux, "POST /api/files/delete", filesDelete)
-	httpx.Handle(mux, "POST /api/files/info", filesInfo)
-	httpx.Handle(mux, "POST /api/zip", zipRoute)
-	httpx.Handle(mux, "POST /api/caption/get", captionGet)
-	httpx.Handle(mux, "POST /api/caption/getBatch", captionGetBatch)
+	// GET patterns also answer HEAD
+	for _, p := range servePrefixes {
+		httpx.Handle(mux, "GET "+p.prefix+"{path...}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, r, p.prefix, p.kind) })
+	}
+	httpx.Handle(mux, "POST /v1/media/upload", imgUpload)
+	httpx.Handle(mux, "POST /api/img/upload", imgUpload) // old name, for the relay (internal/provision/relay)
 }
 
 // Intercept serves GET/HEAD file requests before ServeMux sees them, like the
@@ -42,9 +36,9 @@ func Intercept(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			p := r.URL.EscapedPath()
-			for _, prefix := range []string{prefixFiles, prefixImg, prefixArt} {
-				if strings.HasPrefix(p, prefix) {
-					serveFile(w, r, prefix)
+			for _, sp := range servePrefixes {
+				if strings.HasPrefix(p, sp.prefix) {
+					serveFile(w, r, sp.prefix, sp.kind)
 					return
 				}
 			}

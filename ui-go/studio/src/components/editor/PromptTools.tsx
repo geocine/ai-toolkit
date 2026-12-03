@@ -1,6 +1,6 @@
 // Ideogram 4 prompt tools from upstream's new-job form:
 // - Upsample prompts (UpsamplePromptsModal.tsx): runs ai-toolkit's
-//   upsample_ideogram4_caption.py on the GPU server through POST /api/scripts
+//   upsample_ideogram4_caption.py on the GPU server through POST /v1/scripts
 //   (streamed NDJSON) and writes each structured caption back as it lands.
 // - Edit caption and boxes (PromptBoxEditorModal.tsx): the structured
 //   caption's elements as boxes on a layout preview, drawn, moved and resized
@@ -94,7 +94,7 @@ export function UpsampleDialog({ onClose }: { onClose: () => void }) {
     };
     let final: any = null;
     try {
-      const res = await fetch(url(e.server, '/api/scripts'), {
+      const res = await fetch(url(e.server, '/v1/scripts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(e.server.token ? { Authorization: `Bearer ${e.server.token}` } : {}) },
         body: JSON.stringify({

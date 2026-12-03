@@ -83,6 +83,26 @@ var stripped = []string{"Authorization", "Cookie", "Origin", "Forwarded", "X-Rea
 
 // Serve proxies r to t.BaseURL + "/" + inner. authenticated reports whether
 // the caller passed the relaying server's Auth (httpx.Authenticated).
+// oldNames are the routes that moved from upstream's /api names to /v1,
+// with the old name: GPU servers on images from before the move answer only
+// those, and current ones answer both. Drop this, and the old names in
+// handlers/{media,datasets,system,inference}, once those servers are gone.
+var oldNames = [][2]string{
+	{"v1/media/img/", "api/img/"}, {"v1/media/files/", "api/files/"}, {"v1/media/art/", "api/audio/art/"},
+	{"v1/media/upload", "api/img/upload"}, {"v1/loras/upload", "api/loras/upload"}, {"v1/scripts", "api/scripts"},
+	{"v1/inference/", "api/inference/"},
+}
+
+// oldMediaName is the escaped inner path under its old name, when it has one.
+func oldMediaName(escaped string) string {
+	for _, m := range oldNames {
+		if escaped == m[0] || (strings.HasSuffix(m[0], "/") && strings.HasPrefix(escaped, m[0])) {
+			return m[1] + strings.TrimPrefix(escaped, m[0])
+		}
+	}
+	return escaped
+}
+
 func Serve(w http.ResponseWriter, r *http.Request, t provision.RelayTarget, inner string, authenticated bool) {
 	if t.BaseURL == "" {
 		v1api.Fail(w, v1api.CodeConflict, "this machine has no address yet")
@@ -94,7 +114,7 @@ func Serve(w http.ResponseWriter, r *http.Request, t provision.RelayTarget, inne
 		v1api.Fail(w, v1api.CodeRemoteFailed, "the machine's address is not one the relay may dial")
 		return
 	}
-	target, err := url.Parse(base + "/" + escapedInner(r, inner))
+	target, err := url.Parse(base + "/" + oldMediaName(escapedInner(r, inner)))
 	if err != nil {
 		v1api.Fail(w, v1api.CodeInvalidRequest, "bad relay path")
 		return

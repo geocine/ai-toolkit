@@ -109,7 +109,7 @@ Environment variables:
 
 ```
 AI_TOOLKIT_AUTH=<a long random token>
-AITK_MODE=standalone
+AITK_MODE=studio
 AITK_CORS_ORIGINS=<your studio origin>
 ```
 
@@ -161,14 +161,14 @@ Manual template:
 Docker options:
 
 ```
--p 8675:8675 -e OPEN_BUTTON_PORT=8675 -e AITK_MODE=standalone -e AITK_CORS_ORIGINS=<your studio origin>
+-p 8675:8675 -e OPEN_BUTTON_PORT=8675 -e AITK_MODE=studio -e AITK_CORS_ORIGINS=<your studio origin>
 ```
 
 1. Open Account → Environment Variables (cloud.vast.ai/account/) and add AI_TOOLKIT_AUTH = \<a long random token>. Vast puts it into every instance, so it stays out of the template. Or, with Template Visibility Private, add -e AI_TOOLKIT_AUTH=\<a long random token> to Docker Options instead. An account-wide AI_TOOLKIT_AUTH also reaches the servers the studio creates for you, which get their own token, so use the template if you also create servers from the studio. Add HF_TOKEN under Account → Environment Variables for gated base models.
 2. Open Templates (cloud.vast.ai/templates/), click + New and stay on the Config tab.
 3. Fill in the fields above and paste the docker options into Docker Options.
 4. Click Create & Use, pick an offer and click RENT. The Extra Filters above keep the offers to hosts with a driver for CUDA 13.0 or newer (580+) and an RTX 30-series, A100 or newer GPU. On an older host the image fails, and the rental still bills.
-5. When the instance shows running, open IP Port Info: the line ending in -> 8675/tcp gives the URL http://\<ip>:\<port>. It is plain http only, so the token crosses the internet unencrypted, and a studio served over https cannot call it directly: open the console it serves at /, or create the server from your studio instead, which reaches it through an encrypted tunnel.
+5. When the instance shows running, open IP Port Info: the line ending in -> 8675/tcp gives the URL http://\<ip>:\<port>. It is plain http only, so the token crosses the internet unencrypted, and a studio served over https cannot call it directly: open the studio it serves at /studio/ (with AITK_MODE=studio), or create the server from your studio instead, which reaches it through an encrypted tunnel.
 6. When it shows running, copy its URL and add it on the Servers page with the same token.
 
 URL: `http://<ip>:<port>`
@@ -220,7 +220,7 @@ Manual template:
 Docker options:
 
 ```
--p 8675:8675 -e AI_TOOLKIT_AUTH=<a long random token> -e AITK_MODE=standalone -e AITK_CORS_ORIGINS=<your studio origin>
+-p 8675:8675 -e AI_TOOLKIT_AUTH=<a long random token> -e AITK_MODE=studio -e AITK_CORS_ORIGINS=<your studio origin>
 ```
 
 1. Sign in at console.quickpod.io and add credit under Settings. For the studio to create pods for you later, a key under Settings → Secure API keys needs Pods read, Pods write, Templates read and Profile read.

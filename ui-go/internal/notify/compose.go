@@ -72,26 +72,20 @@ func StudioURL(c Config) string {
 	return ""
 }
 
-// JobLink opens the run in the studio (#/runs/<id>), else in the console
-// (#/jobs/<id>).
+// JobLink opens the run in the studio (#/runs/<id>); "" when no studio is
+// known (a worker, say, without AITK_STUDIO_URL).
 func JobLink(c Config, jobID string) string {
 	if s := StudioURL(c); s != "" {
 		return s + "#/runs/" + url.PathEscape(jobID)
 	}
-	if p := PublicURL(c); p != "" {
-		return p + "/#/jobs/" + url.PathEscape(jobID)
-	}
 	return ""
 }
 
-// LifecycleLink opens the when-done controls (studio #/lifecycle; the
-// console's settings when only it is known).
+// LifecycleLink opens the when-done controls (studio #/lifecycle); "" when
+// no studio is known.
 func LifecycleLink(c Config) string {
 	if s := StudioURL(c); s != "" {
 		return s + "#/lifecycle"
-	}
-	if p := PublicURL(c); p != "" {
-		return p + "/#/settings"
 	}
 	return ""
 }

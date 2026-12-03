@@ -79,7 +79,7 @@ func Reset() {
 // targets are what a link may point at: downloads only.
 var (
 	exactTargets  = []string{"/v1/files/content", "/v1/bundles/content"}
-	prefixTargets = []string{"/api/img/", "/api/files/", "/api/audio/art/"}
+	prefixTargets = []string{"/v1/media/img/", "/v1/media/files/", "/v1/media/art/", "/api/img/", "/api/files/", "/api/audio/art/"}
 	bundleTarget  = regexp.MustCompile(`^/v1/jobs/[^/]+/bundle$`)
 	datasetZip    = regexp.MustCompile(`^/v1/datasets/[^/]+/archive$`)
 )

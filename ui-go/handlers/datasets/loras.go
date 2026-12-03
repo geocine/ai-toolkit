@@ -17,7 +17,6 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/httpx"
 	"github.com/geocine/aitoolkit/internal/settings"
-	"github.com/geocine/aitoolkit/internal/store"
 )
 
 type loraFile struct {
@@ -94,53 +93,6 @@ func walkLoras(root, rel string, depth int, out *[]modelLora) error {
 		}
 	}
 	return nil
-}
-
-// listLoras returns every training job's saved checkpoints and everything
-// under <MODELS_PATH>/loras (for the Generate page).
-func listLoras(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	trainingFolder, err := settings.TrainingFolder(ctx)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	jobs, err := store.FindJobs(ctx, store.JobQuery{Where: `"job_type" = 'train'`, OrderBy: `"updated_at" DESC`})
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	type jobEntry struct {
-		ID        string     `json:"id"`
-		Name      string     `json:"name"`
-		Status    string     `json:"status"`
-		UpdatedAt store.Time `json:"updated_at"`
-		Files     []loraFile `json:"files"`
-	}
-	jobEntries := []jobEntry{}
-	for _, j := range jobs {
-		files := listSafetensors(filepath.Join(trainingFolder, j.Name))
-		if len(files) > 0 {
-			jobEntries = append(jobEntries, jobEntry{j.ID, j.Name, j.Status, j.UpdatedAt, files})
-		}
-	}
-	modelsPath, err := settings.ModelsPath(ctx)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	lorasRoot := filepath.Join(modelsPath, "loras")
-	models := []modelLora{}
-	if err := walkLoras(lorasRoot, "", 0, &models); err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	sort.SliceStable(models, func(i, j int) bool { return localeCompare(models[i].Relpath, models[j].Relpath) < 0 })
-	httpx.OK(w, struct {
-		Jobs      []jobEntry  `json:"jobs"`
-		Models    []modelLora `json:"models"`
-		LorasRoot string      `json:"lorasRoot"`
-	}{jobEntries, models, lorasRoot})
 }
 
 // Chunked upload of a .safetensors file into <MODELS_PATH>/loras.

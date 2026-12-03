@@ -40,10 +40,11 @@ const (
 const unpackRatio = 2.1
 
 // goLayers is how many layers ui-go/docker/Dockerfile adds above the base
-// (aitk-server, web/dist, studio/dist, start-go.sh, the start.sh edit). The
-// base layer count is not labelled, so the last goLayers layers are taken as
-// "above the base": close enough for a disk estimate.
-const goLayers = 5
+// (aitk-server, studio/dist, start-go.sh with the Next.js patch, and the
+// start.sh edit with the patched UI rebuild). The base layer count is not
+// labelled, so the last goLayers layers are taken as "above the base": close
+// enough for a disk estimate.
+const goLayers = 4
 
 // keptEnv are the only config env entries echoed back: nothing secret.
 var keptEnv = []string{"CUDA_VERSION", "NVIDIA_REQUIRE_CUDA", "NVIDIA_DRIVER_CAPABILITIES"}

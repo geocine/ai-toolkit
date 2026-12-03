@@ -1,7 +1,7 @@
 // Picks a LoRA for inference on one GPU server from every server you have:
 // the ones already there, the ones on your other GPU servers (copied over
 // server to server, lib/copy.ts), or a file from this computer (upstream's
-// chunked /api/loras/upload). Upstream's LoraBrowserModal covers one server;
+// chunked /v1/loras/upload). Upstream's LoraBrowserModal covers one server;
 // this is the multi-server version of it.
 import { Download, Loader2, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
@@ -28,7 +28,7 @@ const CHUNK = 8 * 1024 * 1024;
 async function uploadLora(s: Server, f: File, onProgress: (done: number) => void): Promise<LoraPick> {
   const auth: Record<string, string> = s.token ? { Authorization: `Bearer ${s.token}` } : {};
   const call = async (q: string, body?: Blob) => {
-    const res = await fetch(url(s, `/api/loras/upload?${q}`), { method: 'POST', headers: auth, body });
+    const res = await fetch(url(s, `/v1/loras/upload?${q}`), { method: 'POST', headers: auth, body });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     return data;

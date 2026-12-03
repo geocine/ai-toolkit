@@ -2,7 +2,6 @@ package datasets
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,12 +12,9 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/andybalholm/brotli"
 	_ "modernc.org/sqlite"
 
 	"github.com/geocine/aitoolkit/internal/settings"
@@ -110,28 +106,6 @@ func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, status int, body s
 	}
 }
 
-// Expected order produced by Node 24 (ICU 77) `a.localeCompare(b)`.
-func TestLocaleCompareMatchesNode(t *testing.T) {
-	want := []string{"_x.png", "-x.png", "0x.png", "a b.png", "a,1.png", "a;1.png", "a:1.png", "a!1.png", "a?1.png",
-		"a'1.png", "a\"1.png", "a(1).png", "a)1.png", "a[1].png", "a]1.png", "a{1.png", "a}1.png", "a@1.png", "a*1.png",
-		"a/1.png", "a\\1.png", "a&1.png", "a#1.png", "a%1.png", "a`1.png", "a^1.png", "a+1.png", "a<1.png", "a=1.png",
-		"a>1.png", "a|1.png", "a~1.png", "a$1.png", "a1.png", "ab .png", "ab.png", "aB.png", "Ab.png", "AB.png",
-		"alpha.png", "b.png", "B.png", "cafe.png", "café.png", "cafz.png", "img 1.png", "img_1.png", "img-1.png",
-		"img.1.png", "img1.png", "Img1.png", "IMG1.png", "img10.png", "img2.png", "sub_x.png", "sub/x.png",
-		"sub\\x.png", "Zeta.png"}
-	got := append([]string(nil), want...)
-	for i := len(got) - 1; i > 0; i-- { // deterministic shuffle
-		j := (i * 7) % (i + 1)
-		got[i], got[j] = got[j], got[i]
-	}
-	sort.SliceStable(got, func(i, j int) bool { return localeCompare(got[i], got[j]) < 0 })
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("position %d: got %q want %q\n got: %q", i, got[i], want[i], got)
-		}
-	}
-}
-
 func TestJSNumber(t *testing.T) {
 	cases := []struct {
 		raw     string
@@ -152,86 +126,6 @@ func TestJSNumber(t *testing.T) {
 	if isSafeInteger(1.5) || !isSafeInteger(1<<53-1) || isSafeInteger(1<<53) {
 		t.Error("isSafeInteger")
 	}
-}
-
-func TestListCreatesRootAndSkipsDotFolders(t *testing.T) {
-	e := setup(t)
-	wantStatus(t, e.do(t, http.MethodGet, "/api/datasets/list", nil, nil), 200, "[]")
-	os.MkdirAll(filepath.Join(e.datasets, "b"), 0o755)
-	os.MkdirAll(filepath.Join(e.datasets, "a"), 0o755)
-	os.MkdirAll(filepath.Join(e.datasets, ".hidden"), 0o755)
-	touch(t, filepath.Join(e.datasets, "file.txt"), "")
-	wantStatus(t, e.do(t, http.MethodGet, "/api/datasets/list", nil, nil), 200, `["a","b"]`)
-}
-
-func TestListImagesOrderAndShape(t *testing.T) {
-	e := setup(t)
-	set := filepath.Join(e.datasets, "set")
-	for _, f := range []string{"img10.png", "img2.PNG", "Img1.jpg", "img_1.webp", "notes.txt", ".hidden.png",
-		"sub/b.mp4", "sub/a.wav", "_controls/c.png", ".dot/d.png", "img1.png"} {
-		touch(t, filepath.Join(set, filepath.FromSlash(f)), "x")
-	}
-	rec := e.postJSON(t, "/api/datasets/listImages", `{"datasetName":"set"}`)
-	wantStatus(t, rec, 200, "")
-	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
-		t.Fatalf("unexpected Content-Encoding %q", ce)
-	}
-	sep := string(filepath.Separator)
-	wantBody := map[string]any{
-		"root":   set + sep,
-		"images": []any{"img_1.webp", "Img1.jpg", "img1.png", "img10.png", "img2.PNG", "sub" + sep + "a.wav", "sub" + sep + "b.mp4"},
-	}
-	var got map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	gb, _ := json.Marshal(got)
-	wb, _ := json.Marshal(wantBody)
-	if !bytes.Equal(gb, wb) {
-		t.Fatalf("got %s\nwant %s", gb, wb)
-	}
-	if !strings.HasPrefix(rec.Body.String(), `{"root":`) {
-		t.Fatalf("root must come first: %s", rec.Body.String())
-	}
-
-	// brotli wins when offered, like upstream
-	rec = e.do(t, http.MethodPost, "/api/datasets/listImages", strings.NewReader(`{"datasetName":"set"}`),
-		http.Header{"Accept-Encoding": {"gzip, deflate, br"}})
-	if rec.Header().Get("Content-Encoding") != "br" {
-		t.Fatalf("want br, got %q", rec.Header().Get("Content-Encoding"))
-	}
-	plain, _ := io.ReadAll(brotli.NewReader(rec.Body))
-	if !bytes.Equal(plain, gb) && !json.Valid(plain) {
-		t.Fatalf("bad brotli payload %s", plain)
-	}
-
-	rec = e.do(t, http.MethodPost, "/api/datasets/listImages", strings.NewReader(`{"datasetName":"set"}`),
-		http.Header{"Accept-Encoding": {"gzip, deflate"}})
-	if rec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatalf("want gzip, got %q", rec.Header().Get("Content-Encoding"))
-	}
-	zr, err := gzip.NewReader(rec.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, _ = io.ReadAll(zr)
-	if !bytes.Equal(plain, gb) && !json.Valid(plain) {
-		t.Fatalf("bad gzip payload %s", plain)
-	}
-}
-
-func TestListImagesRejectsTraversal(t *testing.T) {
-	e := setup(t)
-	os.MkdirAll(filepath.Join(e.datasets, "set"), 0o755)
-	outside := filepath.Join(filepath.Dir(e.datasets), "outside")
-	os.MkdirAll(outside, 0o755)
-	for _, name := range []string{`""`, `"   "`, `".."`, `"../outside"`, `"set/../../outside"`, `"set/sub"`, `"."`,
-		mustJSON(outside), `5`, `null`} {
-		wantStatus(t, e.postJSON(t, "/api/datasets/listImages", `{"datasetName":`+name+`}`), 400, `{"error":"Invalid dataset name"}`)
-	}
-	wantStatus(t, e.postJSON(t, "/api/datasets/listImages", `[]`), 400, `{"error":"Invalid dataset name"}`)
-	wantStatus(t, e.postJSON(t, "/api/datasets/listImages", `{"datasetName":"nope"}`), 404, `{"error":"Folder 'nope' not found"}`)
-	wantStatus(t, e.postJSON(t, "/api/datasets/listImages", `not json`), 500, "")
 }
 
 func mustJSON(v any) string {
@@ -266,109 +160,10 @@ func multipartBody(t *testing.T, parts []part) (io.Reader, string) {
 	return &buf, mw.FormDataContentType()
 }
 
-func TestUploadSanitizesNamesAndPaths(t *testing.T) {
-	e := setup(t)
-	body, ct := multipartBody(t, []part{
-		{field: "files", filename: "../evil name?.png", data: "one", file: true},
-		{field: "files", filename: "dir/sub\\x 😀.jpg", data: "two", file: true},
-		{field: "datasetName", data: "my set"},
-	})
-	rec := e.do(t, http.MethodPost, "/api/datasets/upload", body, http.Header{"Content-Type": {ct}})
-	wantStatus(t, rec, 200, `{"message":"Files uploaded successfully","files":[".._evil_name_.png","dir_sub_x___.jpg"]}`)
-	for name, data := range map[string]string{".._evil_name_.png": "one", "dir_sub_x___.jpg": "two"} {
-		got, err := os.ReadFile(filepath.Join(e.datasets, "my set", name))
-		if err != nil || string(got) != data {
-			t.Fatalf("%s: %q %v", name, got, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(e.datasets, "evil name?.png")); err == nil {
-		t.Fatal("file escaped the dataset folder")
-	}
-
-	for _, ds := range []string{"..", "../x", "a/b", "", "  "} {
-		body, ct := multipartBody(t, []part{{field: "files", filename: "a.png", data: "x", file: true}, {field: "datasetName", data: ds}})
-		wantStatus(t, e.do(t, http.MethodPost, "/api/datasets/upload", body, http.Header{"Content-Type": {ct}}), 400, `{"error":"Invalid dataset name"}`)
-	}
-	body, ct = multipartBody(t, []part{{field: "files", filename: "a.png", data: "x", file: true}})
-	wantStatus(t, e.do(t, http.MethodPost, "/api/datasets/upload", body, http.Header{"Content-Type": {ct}}), 400, `{"error":"Invalid dataset name"}`)
-	body, ct = multipartBody(t, []part{{field: "datasetName", data: "set"}})
-	wantStatus(t, e.do(t, http.MethodPost, "/api/datasets/upload", body, http.Header{"Content-Type": {ct}}), 400, `{"error":"No files provided"}`)
-	wantStatus(t, e.postJSON(t, "/api/datasets/upload", `{}`), 500, `{"error":"Error uploading files"}`)
-}
-
-func TestCreateAndDelete(t *testing.T) {
-	e := setup(t)
-	os.MkdirAll(e.datasets, 0o755)
-	wantStatus(t, e.postJSON(t, "/api/datasets/create", `{"name":"My  Set!! v2"}`), 200, `{"success":true,"name":"my_set_v2"}`)
-	if st, err := os.Stat(filepath.Join(e.datasets, "my_set_v2")); err != nil || !st.IsDir() {
-		t.Fatal("dataset folder not created")
-	}
-	wantStatus(t, e.postJSON(t, "/api/datasets/create", `{"name":"../../etc"}`), 200, `{"success":true,"name":"_etc"}`)
-	wantStatus(t, e.postJSON(t, "/api/datasets/create", `{"name":5}`), 500, `{"error":"Failed to create dataset"}`)
-
-	touch(t, filepath.Join(e.datasets, "my_set_v2", "a.png"), "x")
-	outside := filepath.Join(filepath.Dir(e.datasets), "keep")
-	os.MkdirAll(outside, 0o755)
-	for _, name := range []string{`".."`, `"../keep"`, mustJSON(outside), `""`, `"."`} {
-		wantStatus(t, e.postJSON(t, "/api/datasets/delete", `{"name":`+name+`}`), 400, `{"error":"Invalid dataset name"}`)
-	}
-	if _, err := os.Stat(outside); err != nil {
-		t.Fatal("delete escaped the datasets root")
-	}
-	wantStatus(t, e.postJSON(t, "/api/datasets/delete", `{"name":"missing"}`), 200, `{"success":true}`)
-	wantStatus(t, e.postJSON(t, "/api/datasets/delete", `{"name":"my_set_v2"}`), 200, `{"success":true}`)
-	if _, err := os.Stat(filepath.Join(e.datasets, "my_set_v2")); err == nil {
-		t.Fatal("dataset not deleted")
-	}
-}
-
-func TestListLoras(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	if _, err := store.CreateJob(ctx, store.NewJob{Name: "job1", GpuIDs: "0", JobConfig: "{}"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.CreateJob(ctx, store.NewJob{Name: "empty", GpuIDs: "0", JobConfig: "{}"}); err != nil {
-		t.Fatal(err)
-	}
-	old := filepath.Join(e.training, "job1", "old.safetensors")
-	touch(t, old, "aa")
-	os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
-	touch(t, filepath.Join(e.training, "job1", "new.safetensors"), "bbb")
-	touch(t, filepath.Join(e.training, "job1", "x.ckpt"), "c")
-	touch(t, filepath.Join(e.models, "loras", "b", "z.safetensors"), "1")
-	touch(t, filepath.Join(e.models, "loras", "A.safetensors"), "1")
-	touch(t, filepath.Join(e.models, "loras", ".uploads", "p.safetensors"), "1")
-
-	rec := e.do(t, http.MethodGet, "/api/loras", nil, nil)
-	wantStatus(t, rec, 200, "")
-	var got struct {
-		Jobs []struct {
-			Name  string
-			Files []loraFile
-		}
-		Models    []modelLora
-		LorasRoot string
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Jobs) != 1 || got.Jobs[0].Name != "job1" || len(got.Jobs[0].Files) != 2 ||
-		got.Jobs[0].Files[0].Name != "new.safetensors" || got.Jobs[0].Files[1].Size != 2 {
-		t.Fatalf("jobs: %+v", got.Jobs)
-	}
-	if len(got.Models) != 2 || got.Models[0].Relpath != "A.safetensors" || got.Models[1].Relpath != filepath.Join("b", "z.safetensors") {
-		t.Fatalf("models: %+v", got.Models)
-	}
-	if got.LorasRoot != filepath.Join(e.models, "loras") {
-		t.Fatalf("lorasRoot %s", got.LorasRoot)
-	}
-}
-
 func TestLoraUploadFlow(t *testing.T) {
 	e := setup(t)
 	post := func(q string, body string) *httptest.ResponseRecorder {
-		return e.do(t, http.MethodPost, "/api/loras/upload?"+q, strings.NewReader(body), nil)
+		return e.do(t, http.MethodPost, "/v1/loras/upload?"+q, strings.NewReader(body), nil)
 	}
 	wantStatus(t, post("action=start&fileName=bad.bin&size=4", ""), 400, `{"error":"File must be a .safetensors file"}`)
 	wantStatus(t, post("action=start&fileName=.safetensors&size=4", ""), 400, `{"error":"File must be a .safetensors file"}`)

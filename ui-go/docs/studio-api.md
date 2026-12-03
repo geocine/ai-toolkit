@@ -246,7 +246,7 @@ honest result, and a simulated click-through ends at *Ready and linked*.
   Both run in the background; `GET /v1/datasets/{name}` shows `remote_task`.
 - `/v1/system/cuda` is refused (it runs Python). `GET /v1/system` still
   answers, but nothing here uses the GPUs it lists.
-- The console is not served: `/` redirects to `/studio/`.
+- `/` redirects to `/studio/`.
 - The bundle, portable, lifecycle and upload loops do not run, so *When done*
   is for the GPU servers it launches, not for the studio API
   (`/v1/lifecycle` answers 409).

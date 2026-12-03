@@ -202,12 +202,12 @@ export function putBytes<T>(
   });
 }
 
-/** Public media URL (the server serves /api/img without a token, for <img>). */
+/** Public media URL (the server serves /v1/media/img without a token, for <img>). */
 export function mediaUrl(s: Server, absPath: string, thumb = false): string {
   const idx = Math.max(absPath.lastIndexOf('/'), absPath.lastIndexOf('\\'));
   const folder = idx === 0 ? absPath[0] : absPath.slice(0, idx);
   const name = absPath.slice(idx + 1);
-  return url(s, `/api/img/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`) + (thumb ? '?thumb=1' : '');
+  return url(s, `/v1/media/img/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`) + (thumb ? '?thumb=1' : '');
 }
 
 export interface AitkEvent {
