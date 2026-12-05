@@ -1,5 +1,6 @@
 import { Activity, Plus } from 'lucide-react';
 import { useRef } from 'react';
+import { LeftOnStorage } from '../components/LeftOnStorage';
 import { Callout, Empty, NeedGpu, PageHeader, Progress, StatePill, useLoad } from '../components/ui';
 import { get, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, useStudio } from '../lib/context';
@@ -12,7 +13,7 @@ export const totalSteps = (j: Job): number | null => j.total_steps ?? j.config?.
 type Fleet = { server: Server; jobs: Job[] | null; error: unknown }[];
 
 export function Runs() {
-  const { gpuServers, fleetReady } = useStudio();
+  const { gpuServers, fleetReady, home } = useStudio();
   const keys = gpuServers.map(s => `${s.id} ${s.base} ${s.token}`).join('|');
   // every GPU server at once; one that does not answer only loses its own rows
   const fleet = useLoad(
@@ -41,6 +42,9 @@ export function Runs() {
     .flatMap(f => (f.jobs ?? last.current.get(f.server.id) ?? []).map(j => ({ j, server: f.server })))
     .sort((a, b) => (b.j.updated_at ?? '').localeCompare(a.j.updated_at ?? ''));
   const down = (fleet.data ?? []).filter(f => f.error);
+  // GPU servers that answered now: where a run left on storage can continue
+  const ready = (fleet.data ?? []).filter(f => f.jobs).map(f => f.server);
+  const known = new Set(items.map(x => x.j.name));
   return (
     <>
       <PageHeader
@@ -120,6 +124,7 @@ export function Runs() {
           })}
         </div>
       )}
+      {fleet.data && <LeftOnStorage home={home} ready={ready} known={known} />}
     </>
   );
 }

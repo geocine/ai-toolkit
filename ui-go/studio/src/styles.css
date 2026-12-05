@@ -8577,3 +8577,23 @@ a.runs-row:hover {
 .monitor-actions-power {
   margin-left: auto;
 }
+
+/* runs left on storage (components/LeftOnStorage.tsx) */
+.left-runs {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+.left-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+}
+.left-run + .left-run {
+  border-top: 1px solid var(--border);
+}
+.left-run .btn {
+  margin-left: auto;
+}
