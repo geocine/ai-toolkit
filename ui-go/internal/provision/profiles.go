@@ -19,6 +19,7 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/state"
+	"github.com/geocine/aitoolkit/internal/vault"
 	"github.com/geocine/aitoolkit/internal/v1api"
 )
 
@@ -219,6 +220,10 @@ func scanProfile(row interface{ Scan(...any) error }) (profileRow, error) {
 	if err := json.Unmarshal([]byte(spec), &r.spec); err != nil {
 		return r, err
 	}
+	env, err := vault.OpenValue(vault.AAD("launch_profiles", "env", r.id), env)
+	if err != nil {
+		return r, err
+	}
 	if err := json.Unmarshal([]byte(env), &r.env); err != nil {
 		return r, err
 	}
@@ -283,6 +288,16 @@ func uniqueName(err error) error {
 	return err
 }
 
+// sealEnv is a profile's variables as stored: sealed by the vault (they hold
+// secret values), bound to its row.
+func sealEnv(id string, env map[string]storedEnv) (string, error) {
+	b, err := json.Marshal(env)
+	if err != nil {
+		return "", err
+	}
+	return vault.Seal(vault.AAD("launch_profiles", "env", id), string(b))
+}
+
 // CreateProfile stores a new profile.
 func CreateProfile(ctx context.Context, in ProfileInput) (Profile, error) {
 	env, err := in.validate(ctx, nil)
@@ -292,9 +307,12 @@ func CreateProfile(ctx context.Context, in ProfileInput) (Profile, error) {
 	now := state.NowMs()
 	r := profileRow{id: state.NewID("lp"), name: strings.TrimSpace(in.Name), spec: in.ProfileSpec, env: env, created: now, updated: now}
 	spec, _ := json.Marshal(r.spec)
-	envJSON, _ := json.Marshal(r.env)
+	envJSON, err := sealEnv(r.id, r.env)
+	if err != nil {
+		return Profile{}, err
+	}
 	_, err = state.DB.ExecContext(ctx, `INSERT INTO launch_profiles (`+profileCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
-		r.id, r.name, string(spec), string(envJSON), now, now)
+		r.id, r.name, string(spec), envJSON, now, now)
 	if err != nil {
 		return Profile{}, uniqueName(err)
 	}
@@ -314,9 +332,12 @@ func UpdateProfile(ctx context.Context, id string, in ProfileInput) (Profile, er
 	}
 	old.name, old.spec, old.env, old.updated = strings.TrimSpace(in.Name), in.ProfileSpec, env, state.NowMs()
 	spec, _ := json.Marshal(old.spec)
-	envJSON, _ := json.Marshal(old.env)
+	envJSON, err := sealEnv(old.id, old.env)
+	if err != nil {
+		return Profile{}, err
+	}
 	_, err = state.DB.ExecContext(ctx, `UPDATE launch_profiles SET name = ?, spec = ?, env = ?, updated_ms = ? WHERE id = ?`,
-		old.name, string(spec), string(envJSON), old.updated, old.id)
+		old.name, string(spec), envJSON, old.updated, old.id)
 	if err != nil {
 		return Profile{}, uniqueName(err)
 	}

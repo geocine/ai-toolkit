@@ -17,6 +17,7 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/paths"
 	"github.com/geocine/aitoolkit/internal/store"
+	"github.com/geocine/aitoolkit/internal/vault"
 	_ "modernc.org/sqlite"
 )
 
@@ -178,6 +179,11 @@ var migrations = []string{
 		created_ms INTEGER NOT NULL,
 		updated_ms INTEGER NOT NULL
 	);`,
+	// 9: the vault's keyring, wrapped by its root key (internal/vault)
+	`CREATE TABLE vault (
+		name  TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
 }
 
 // NodeID identifies this server (stable across restarts, new per database):
@@ -195,7 +201,7 @@ func NodeID(ctx context.Context) (string, error) {
 
 // Open opens (creating if needed) the fork database and applies migrations.
 func Open(path string) error {
-	db, err := sql.Open("sqlite", store.FileURI(path)+"?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite", store.FileURI(path)+"?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_pragma=secure_delete(1)")
 	if err != nil {
 		return err
 	}
@@ -273,18 +279,28 @@ func RandomString(n int) string {
 // NewID returns "<prefix>_<16 base62>", e.g. NewID("rem").
 func NewID(prefix string) string { return prefix + "_" + RandomString(16) }
 
-// Setting reads a fork setting ("" and false when unset).
+// Setting reads a fork setting ("" and false when unset). A secret one
+// (vault.SecretSetting) is opened from the vault.
 func Setting(ctx context.Context, key string) (string, bool, error) {
 	var v string
 	err := DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
+	if err == nil && vault.SecretSetting(key) {
+		v, err = vault.OpenValue(vault.AAD("settings", "value", key), v)
+	}
 	return v, err == nil, err
 }
 
-// SetSetting writes a fork setting.
+// SetSetting writes a fork setting; a secret one is sealed by the vault.
 func SetSetting(ctx context.Context, key, value string) error {
+	if vault.SecretSetting(key) {
+		var err error
+		if value, err = vault.Seal(vault.AAD("settings", "value", key), value); err != nil {
+			return err
+		}
+	}
 	_, err := DB.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err

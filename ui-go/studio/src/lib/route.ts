@@ -9,6 +9,7 @@ export type Route =
   | { page: 'presets'; tab?: 'data'; edit?: string }
   | { page: 'lifecycle'; on?: string }
   | { page: 'storage' }
+  | { page: 'secrets' }
   | { page: 'monitor'; find?: boolean }
   | { page: 'templates'; kind?: 'runpod' | 'vast' | 'quickpod' }
   | { page: 'datasets'; name?: string }
@@ -36,6 +37,8 @@ export function parse(hash: string): Route {
       return new URLSearchParams(query).get('on') ? { page: 'lifecycle', on: new URLSearchParams(query).get('on')! } : { page: 'lifecycle' };
     case 'storage':
       return { page: 'storage' };
+    case 'secrets':
+      return { page: 'secrets' };
     case 'monitor':
       // ?find=1 opens "Find on your account" once (after a template guide)
       return new URLSearchParams(query).get('find') === '1' ? { page: 'monitor', find: true } : { page: 'monitor' };

@@ -99,6 +99,8 @@ func Register(mux *http.ServeMux) {
 
 	httpx.Handle(mux, "GET /v1/settings", getSettings)
 	httpx.Handle(mux, "PATCH /v1/settings", patchSettings)
+	httpx.Handle(mux, "GET /v1/vault", getVault)
+	httpx.Handle(mux, "POST /v1/vault/rotate", rotateVault)
 
 	httpx.Handle(mux, "GET /v1/keys", listKeys)
 	httpx.Handle(mux, "POST /v1/keys", createKey)

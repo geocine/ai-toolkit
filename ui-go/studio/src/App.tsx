@@ -1,4 +1,25 @@
-import { Activity, Bell, BookOpen, Database, Images, Layers, Plug, SlidersHorizontal, List, LogOut, Menu, Monitor, Moon, Plus, Server as ServerIcon, Sparkles, Sun, Timer, X } from 'lucide-react';
+import {
+  Activity,
+  Bell,
+  BookOpen,
+  Database,
+  Images,
+  KeyRound,
+  Layers,
+  Plug,
+  SlidersHorizontal,
+  List,
+  LogOut,
+  Menu,
+  Monitor,
+  Moon,
+  Plus,
+  Server as ServerIcon,
+  Sparkles,
+  Sun,
+  Timer,
+  X,
+} from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { SignIn } from './components/SignIn';
 import { LifeBanner } from './components/LifeBanner';
@@ -25,6 +46,7 @@ import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
+import { Secrets } from './pages/Secrets';
 
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
@@ -38,6 +60,7 @@ const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][
   { label: 'Templates', icon: <BookOpen />, route: { page: 'templates' }, match: ['templates'] },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
+  { label: 'Secrets', icon: <KeyRound />, route: { page: 'secrets' }, match: ['secrets'] },
   { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
   { label: 'MCP', icon: <Plug />, route: { page: 'mcp' }, match: ['mcp'] },
 ];
@@ -192,6 +215,7 @@ function Shell() {
             {route.page === 'rent' && <Rent />}
             {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} />)}
             {route.page === 'storage' && <StorageRoute servers={servers} home={home} />}
+            {route.page === 'secrets' && <Secrets />}
           </div>
         </main>
       </div>

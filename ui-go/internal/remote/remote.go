@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/state"
+	"github.com/geocine/aitoolkit/internal/vault"
 )
 
 // Object is a stored file.
@@ -129,8 +130,12 @@ func Create(ctx context.Context, name, kind string, config, secret json.RawMessa
 	if _, err := NewClient(r); err != nil {
 		return nil, err
 	}
-	_, err := state.DB.ExecContext(ctx, `INSERT INTO remotes (id, name, kind, config, secret, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		r.ID, r.Name, r.Kind, string(r.Config), string(r.Secret), r.CreatedAt.UnixMilli())
+	sealed, err := sealSecret(r.ID, r.Secret)
+	if err != nil {
+		return nil, err
+	}
+	_, err = state.DB.ExecContext(ctx, `INSERT INTO remotes (id, name, kind, config, secret, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		r.ID, r.Name, r.Kind, string(r.Config), sealed, r.CreatedAt.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +147,10 @@ func scan(row interface{ Scan(...any) error }) (*Remote, error) {
 	var config, secret string
 	var created int64
 	if err := row.Scan(&r.ID, &r.Name, &r.Kind, &config, &secret, &created); err != nil {
+		return nil, err
+	}
+	secret, err := vault.OpenValue(vault.AAD("remotes", "secret", r.ID), secret)
+	if err != nil {
 		return nil, err
 	}
 	r.Config, r.Secret, r.CreatedAt = json.RawMessage(config), json.RawMessage(secret), state.Time(created)
@@ -191,9 +200,18 @@ func Upsert(ctx context.Context, name, kind string, config, secret json.RawMessa
 	if _, err := NewClient(r); err != nil {
 		return nil, err
 	}
+	sealed, err := sealSecret(r.ID, secret)
+	if err != nil {
+		return nil, err
+	}
 	_, err = state.DB.ExecContext(ctx, `UPDATE remotes SET kind = ?, config = ?, secret = ? WHERE id = ?`,
-		kind, string(config), string(secret), r.ID)
+		kind, string(config), sealed, r.ID)
 	return r, err
+}
+
+// sealSecret is a remote's secret as stored: sealed by the vault, bound to its row.
+func sealSecret(id string, secret json.RawMessage) (string, error) {
+	return vault.Seal(vault.AAD("remotes", "secret", id), string(secret))
 }
 
 // Delete removes a remote; false when there was none.

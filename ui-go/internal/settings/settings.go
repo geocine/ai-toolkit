@@ -11,7 +11,9 @@ import (
 	"sync"
 
 	"github.com/geocine/aitoolkit/internal/paths"
+	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
+	"github.com/geocine/aitoolkit/internal/vault"
 )
 
 var (
@@ -80,13 +82,71 @@ func DataRoot(ctx context.Context) (string, error) {
 	})
 }
 
+// HFSecret is the fork setting that holds the Hugging Face token, sealed by
+// the vault (state.SetSetting seals secret.* settings).
+const HFSecret = "secret.hf_token"
+
+// HFToken is the Hugging Face token: the vault's, else upstream's HF_TOKEN
+// row (a server where it was never moved).
 func HFToken(ctx context.Context) (string, error) {
+	if state.DB != nil {
+		v, ok, err := state.Setting(ctx, HFSecret)
+		if err != nil {
+			return "", err
+		}
+		if ok && v != "" {
+			return v, nil
+		}
+	}
 	return cachedValue(ctx, "HF_TOKEN", func(row string, ok bool) string {
 		if ok {
 			return row
 		}
 		return ""
 	})
+}
+
+// SetHFToken stores the Hugging Face token in the vault ("" removes it) and
+// drops upstream's plain HF_TOKEN row.
+func SetHFToken(ctx context.Context, tok string) error {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		if _, err := state.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, HFSecret); err != nil {
+			return err
+		}
+	} else if err := state.SetSetting(ctx, HFSecret, tok); err != nil {
+		return err
+	}
+	err := dropUpstreamHF(ctx)
+	Flush()
+	return err
+}
+
+// MoveHFToken moves a token kept in upstream's HF_TOKEN row (in plain text)
+// into the vault. It runs at start where the vault is used.
+func MoveHFToken(ctx context.Context) error {
+	row, ok, err := store.GetSetting(ctx, "HF_TOKEN")
+	if err != nil || !ok || row == "" {
+		return err
+	}
+	if v, set, err := state.Setting(ctx, HFSecret); err != nil {
+		return err
+	} else if !set || v == "" {
+		if err := state.SetSetting(ctx, HFSecret, row); err != nil {
+			return err
+		}
+	}
+	if err := dropUpstreamHF(ctx); err != nil {
+		return err
+	}
+	vault.Scrub(ctx, store.DB)
+	Flush()
+	return nil
+}
+
+func dropUpstreamHF(ctx context.Context) error {
+	_, err := store.DB.ExecContext(ctx, `DELETE FROM "Settings" WHERE "key" = 'HF_TOKEN'`)
+	return err
 }
 
 // ModelsPath is the API-side value: env MODELS_PATH wins, then the setting,

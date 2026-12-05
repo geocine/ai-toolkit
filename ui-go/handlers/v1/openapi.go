@@ -137,7 +137,9 @@ var ops = []op{
 	{"DELETE", "/v1/portable/jobs/{name}", "portable", "Delete a run's copy on a remote (its datasets too when unused elsewhere)", []string{"remote:string", "force:boolean"}, "", 200, "PortableDeleted"},
 
 	{"GET", "/v1/settings", "settings", "Server settings", nil, "", 200, "Settings"},
-	{"PATCH", "/v1/settings", "settings", "Change settings (hf_token is write-only)", nil, "SettingsPatch", 200, "Settings"},
+	{"PATCH", "/v1/settings", "settings", "Change settings (hf_token is write-only, kept in the vault)", nil, "SettingsPatch", 200, "Settings"},
+	{"GET", "/v1/vault", "settings", "The vault that encrypts this server's secrets: state (open, sealed, off), where its key comes from, what it holds; never a value or a key", nil, "", 200, "object"},
+	{"POST", "/v1/vault/rotate", "settings", "Rotate the vault's data key: a new key, every stored secret re-encrypted with it", nil, "", 200, "object"},
 	{"GET", "/v1/keys", "keys", "API keys", nil, "", 200, "items:APIKey"},
 	{"POST", "/v1/keys", "keys", "Create an API key (the secret is returned once)", nil, "NameBody", 201, "APIKeyCreated"},
 	{"DELETE", "/v1/keys/{id}", "keys", "Revoke an API key", nil, "", 204, ""},

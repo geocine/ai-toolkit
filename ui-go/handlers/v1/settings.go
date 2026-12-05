@@ -83,7 +83,6 @@ var upstreamKeys = map[string]string{
 	"datasets_folder": "DATASETS_FOLDER",
 	"data_root":       "DATA_ROOT",
 	"models_path":     "MODELS_PATH",
-	"hf_token":        "HF_TOKEN",
 }
 
 func patchSettings(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +94,7 @@ func patchSettings(w http.ResponseWriter, r *http.Request) {
 	// validate everything before writing anything
 	upstream := map[string]string{}
 	fork := map[string]string{}
+	var hfToken *string
 	for k, raw := range body {
 		if row, ok := upstreamKeys[k]; ok {
 			var s string
@@ -106,6 +106,14 @@ func patchSettings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch k {
+		case "hf_token":
+			// kept in the vault, sealed; never read back
+			var s string
+			if err := json.Unmarshal(raw, &s); err != nil {
+				v1api.Fail(w, v1api.CodeInvalidRequest, k+" must be a string")
+				return
+			}
+			hfToken = &s
 		case "auto_resume_default":
 			var b bool
 			if err := json.Unmarshal(raw, &b); err != nil {
@@ -142,6 +150,12 @@ func patchSettings(w http.ResponseWriter, r *http.Request) {
 			fork[state.SettingSyncRemoteDefault] = v
 		default:
 			v1api.Fail(w, v1api.CodeInvalidRequest, "unknown setting "+k)
+			return
+		}
+	}
+	if hfToken != nil {
+		if err := settings.SetHFToken(ctx, *hfToken); err != nil {
+			v1api.Respond(w, r, err)
 			return
 		}
 	}

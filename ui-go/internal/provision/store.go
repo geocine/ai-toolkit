@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/state"
+	"github.com/geocine/aitoolkit/internal/vault"
 )
 
 // machineSpec is the machines.spec JSON: what a launch asked for, never an
@@ -91,6 +92,9 @@ func scanRow(sc interface{ Scan(...any) error }) (*row, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Token, err = vault.OpenValue(vault.AAD("machines", "token", r.ID), r.Token); err != nil {
+		return nil, err
+	}
 	r.Provider, r.Status, r.Problem, r.Simulated = Kind(provider), Status(status), Problem(problem), simulated != 0
 	if err := json.Unmarshal([]byte(spec), &r.Spec); err != nil {
 		return nil, fmt.Errorf("machine %s spec: %w", r.ID, err)
@@ -136,7 +140,11 @@ func (r *row) values() ([]any, error) {
 	if r.Simulated {
 		sim = 1
 	}
-	return []any{r.ID, string(r.Provider), r.ProviderID, r.Label, r.Name, r.Token, string(r.Status), string(r.Problem),
+	token, err := vault.Seal(vault.AAD("machines", "token", r.ID), r.Token)
+	if err != nil {
+		return nil, err
+	}
+	return []any{r.ID, string(r.Provider), r.ProviderID, r.Label, r.Name, token, string(r.Status), string(r.Problem),
 		r.Detail, r.ProviderStatus, r.Pending, string(spec), r.BaseURL, string(endpoints), r.ImageLaunchRef, r.ImageDigest,
 		r.Price, r.StoppedPrice, r.RequestID, sim, r.CreatedAt, r.UpdatedAt, r.RunningAt, r.ReadyAt, r.LastOKAt, r.EndedAt}, nil
 }

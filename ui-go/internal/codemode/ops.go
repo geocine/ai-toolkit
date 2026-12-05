@@ -227,6 +227,8 @@ var Ops = []Op{
 		Params: []Param{opt("training_folder", "string", "body", ""), opt("datasets_folder", "string", "body", ""), opt("data_root", "string", "body", ""),
 			opt("models_path", "string", "body", ""), opt("hf_token", "string", "body", ""), opt("auto_resume_default", "boolean", "body", ""),
 			opt("max_auto_resumes_default", "number", "body", "")}},
+	{Group: "vault", Name: "status", Method: "GET", Path: "/v1/vault", Result: "Vault", Doc: "The vault that encrypts this server's secrets (storage keys, provider keys, the Hugging Face token, launch profile variables, GPU server tokens, notification addresses): its state, where its key comes from and how many values it holds. Never returns a value or a key."},
+	{Group: "vault", Name: "rotate", Method: "POST", Path: "/v1/vault/rotate", Result: "Vault", Doc: "Rotate the vault's data key: adds a new key and re-encrypts every stored secret with it."},
 	{Group: "keys", Name: "list", Method: "GET", Path: "/v1/keys", Result: "Items<ApiKey>", Doc: "Active API keys."},
 	{Group: "keys", Name: "create", Method: "POST", Path: "/v1/keys", Result: "ApiKey & { key: string }", Doc: "Create a key; `key` is shown once.",
 		Params: []Param{p("name", "string", "body", "")}},
@@ -631,6 +633,8 @@ type PortableFiles = { name: string; step: number; state: string; files: Portabl
 type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
 type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[]; chosen: Chosen | null; outcome: Outcome | null; dataset_files: number };
 type Outcome = { rating: "great" | "okay" | "poor"; note?: string; at: number };
+/** The vault: state open (encrypting), sealed (its key is missing or wrong: secrets can't be read) or off (a GPU server). key_source env is AITK_VAULT_KEY, kept outside the data; file is key_file, beside the data. */
+type Vault = { state: 'open' | 'sealed' | 'off'; key_source?: 'env' | 'file'; key_file?: string; active_term?: number; terms?: number; rotated_at?: string; problem?: string; encrypted: { kind: string; label: string; n: number }[]; unencrypted: number };
 type Settings = { training_folder: string; datasets_folder: string; data_root: string; models_path: string; hf_token_set: boolean; auto_resume_default: boolean; max_auto_resumes_default: number; /** the remote new jobs sync to, and GPU servers launched here copy when the launch names none */ sync_remote_default: string | null };
 type ApiKey = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
 type TemplateArch = { name: string; label: string; group: string; source: string; defaults: Record<string, [unknown, unknown]>; disable_sections: string[]; additional_sections: string[]; controls: unknown[]; is_video_model: boolean; python_arch: string; python_accepted: boolean };

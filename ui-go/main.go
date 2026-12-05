@@ -33,7 +33,9 @@ import (
 	"github.com/geocine/aitoolkit/internal/photocheck"
 	"github.com/geocine/aitoolkit/internal/provision/sim"
 	"github.com/geocine/aitoolkit/internal/server"
+	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
+	"github.com/geocine/aitoolkit/internal/vault"
 	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/supervisor"
@@ -107,6 +109,20 @@ func main() {
 		}
 		if err := state.Open(state.Path()); err != nil {
 			log.Fatal(err)
+		}
+	}
+	// the vault seals secrets at rest where the studio runs; a GPU server
+	// gets its secrets by environment at every start, so it has none to keep
+	if m != mode.Worker {
+		ctx := context.Background()
+		keyFile := filepath.Join(filepath.Dir(state.Path()), vault.KeyFileName)
+		if err := vault.Open(ctx, state.DB, keyFile); err != nil {
+			log.Fatal(err)
+		}
+		if vault.State() == vault.StateOpen {
+			if err := settings.MoveHFToken(ctx); err != nil {
+				log.Printf("vault: moving the Hugging Face token: %v", err)
+			}
 		}
 	}
 	// env configuration (remotes, defaults) before anything uses it
