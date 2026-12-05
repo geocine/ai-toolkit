@@ -427,13 +427,16 @@ a.conn:hover {
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 24px;
+  gap: 16px 24px;
   margin-bottom: 28px;
 }
 
+/* the title keeps a readable width; the actions go below it when both don't fit */
 .page-head-main {
+  flex: 1 1 340px;
   min-width: 0;
 }
 
