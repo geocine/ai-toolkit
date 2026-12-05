@@ -81,7 +81,9 @@ func TestRemoteFaces(t *testing.T) {
 		return provision.RelayTarget{MachineID: "m1", BaseURL: srv.URL, Token: "tok", Simulated: true}, nil
 	}
 	remotePoll = 10 * time.Millisecond
-	t.Cleanup(func() { relayTarget = prev })
+	prevGone := machineGone
+	machineGone = func(context.Context, string) string { return "" }
+	t.Cleanup(func() { relayTarget, machineGone = prev, prevGone })
 
 	imgA, imgB := photoScene(61), photoScene(62)
 	dir := photoSet(t, e, "set", map[string][]byte{"a.jpg": imgA, "b.jpg": imgB})
@@ -139,6 +141,15 @@ func TestRemoteFaces(t *testing.T) {
 	}
 	if _, left := gpu.datasets["set-faces"]; left {
 		t.Fatal("the working copy was left on the old GPU server")
+	}
+
+	// the GPU server deleted while it checks: the task ends at once
+	gpu.old, gpu.started = false, false
+	machineGone = func(context.Context, string) string { return "was deleted" }
+	want(t, e.call(t, "POST", "/v1/datasets/set/photos/faces", map[string]any{"machine_id": "m1"}), 202, "")
+	task = waitTask(t, e, "set")
+	if task["state"] != "failed" || !strings.Contains(task["error"].(string), "m1 was deleted") {
+		t.Fatalf("deleted GPU server: %v", task)
 	}
 }
 

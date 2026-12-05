@@ -92,6 +92,9 @@ func followFaces(ctx context.Context, name string, t *RemoteTask) error {
 	}
 	misses := 0
 	for {
+		if why := machineGone(ctx, t.MachineID); why != "" {
+			return fmt.Errorf("%s %s: check faces again on another GPU server", t.Machine, why)
+		}
 		var v photocheck.FaceResultView
 		err := relay.Call(ctx, target, http.MethodGet, ds+"/photos/faces", nil, "", &v)
 		var ce *relay.CallError
@@ -102,9 +105,10 @@ func followFaces(ctx context.Context, name string, t *RemoteTask) error {
 			cleanup()
 			return fmt.Errorf("%s runs an older release that cannot hand back a face check: start a new GPU server", t.Machine)
 		case err != nil:
-			if misses++; misses >= 12 { // a minute of a GPU server that does not answer
-				return fmt.Errorf("lost %s while checking faces", t.Machine)
+			if misses++; misses >= unreachableMisses() {
+				return fmt.Errorf("lost %s while checking faces (it hasn't answered for %s; rented GPU servers sometimes drop off): check faces again on a GPU server that answers", t.Machine, unreachableFor)
 			}
+			update(name, t, func() { t.Detail = fmt.Sprintf("can't reach %s: waiting for it to come back", t.Machine) })
 		case v.State == "done":
 			n, err := photocheck.IngestRemoteFaces(ctx, dir, &v, v.JobID)
 			cleanup()

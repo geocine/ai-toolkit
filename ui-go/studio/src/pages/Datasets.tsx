@@ -41,6 +41,9 @@ export interface RemoteTask {
   started_at: string;
   updated_at: string;
   captioner?: string;
+  /** the job on the GPU server and the last lines of its log */
+  job_id?: string;
+  log?: string[];
 }
 type Detail = DatasetDetail & { remote_task?: RemoteTask | null };
 
@@ -554,10 +557,13 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
             <Crop />
             Crop
           </button>
-          <button className="btn" onClick={() => setTool('caption')} disabled={!images || busy}>
-            <Sparkles />
-            Caption with a model
-          </button>
+          {/* on Photos, the next step offers captioning */}
+          {view === 'captions' && (
+            <button className="btn" onClick={() => setTool('caption')} disabled={!images || busy}>
+              <Sparkles />
+              Caption with a model
+            </button>
+          )}
         </div>
       </div>
       {adding && <Progress value={adding[0]} max={adding[1]} />}
@@ -598,9 +604,26 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   );
 }
 
+/** The end of the GPU server's log for a task, folded. */
+function TaskLog({ lines, open }: { lines?: string[]; open?: boolean }) {
+  if (!lines?.length) return null;
+  return (
+    <details className="task-log" open={open}>
+      <summary>Log on the GPU server</summary>
+      <pre className="log">{lines.join('\n')}</pre>
+    </details>
+  );
+}
+
 function TaskLine({ task }: { task: RemoteTask }) {
-  const what = task.kind === 'send' ? `Sending to ${task.machine}` : `Captioning on ${task.machine}`;
-  if (task.state === 'failed') return <Callout kind="warn">{`${what} failed: ${task.error}`}</Callout>;
+  const what = task.kind === 'send' ? `Sending to ${task.machine}` : task.kind === 'faces' ? `Checking faces on ${task.machine}` : `Captioning on ${task.machine}`;
+  if (task.state === 'failed')
+    return (
+      <Callout kind="warn">
+        {`${what} failed: ${task.error}`}
+        <TaskLog lines={task.log} />
+      </Callout>
+    );
   if (task.state === 'done') {
     const extra = task.kind === 'caption' ? ` ${plural(task.captioned, 'caption')} written${task.kept ? `, ${task.kept} you edited here kept` : ''}.` : '';
     return <Callout kind="ok">{`${task.detail || what + ': done'}.${extra}`}</Callout>;
@@ -620,6 +643,7 @@ function TaskLine({ task }: { task: RemoteTask }) {
       </p>
       <Progress value={copying ? task.done : 0} max={copying ? task.total : null} indeterminate={!copying} />
       <small className="muted">This server runs it: you can close the page.</small>
+      <TaskLog lines={task.log} />
     </div>
   );
 }
@@ -1102,7 +1126,11 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
       onStarted();
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 409 ? new Error('A copy or caption is already running for this dataset.') : e);
+      if (e instanceof ApiError && e.status === 409) {
+        // one is already running (an earlier click): show it instead
+        onStarted();
+        onClose();
+      } else setError(e);
     } finally {
       setStarting(false);
     }
@@ -1159,10 +1187,7 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
           </label>
         )}
         {c?.additional_sections.includes('caption.caption_prompt') && (
-          <label className="field field-wide">
-            <span>Prompt</span>
-            <textarea rows={3} value={prompt} onChange={e => setPrompt(e.target.value)} />
-          </label>
+          <PromptField server={server} prompt={prompt} setPrompt={setPrompt} fallback={String(c.defaults[CAPTION + 'caption_prompt'] ?? '')} />
         )}
         {pick && (
           <label className="check field-wide">
@@ -1174,6 +1199,110 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
       <ErrorNote error={cat.error} />
       <ErrorNote error={error} />
     </Dialog>
+  );
+}
+
+type CaptionPrompt = { id: string; name: string; text: string; built_in: boolean };
+
+/** A slug for a new caption prompt template's id. */
+const promptId = (name: string) =>
+  (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'prompt'
+  ).replace(/^-/, '');
+
+/**
+ * The caption prompt, with templates kept on the studio's server: pick one
+ * to fill the prompt, save the prompt as a new one, or delete one of yours.
+ */
+function PromptField({ server, prompt, setPrompt, fallback }: { server: Server; prompt: string; setPrompt: (p: string) => void; fallback: string }) {
+  const list = useLoad(server, s => get<Items<CaptionPrompt>>(s, '/v1/caption-prompts'), []);
+  const items = list.data?.items ?? [];
+  const chosen = items.find(p => p.text === prompt.trim());
+  const [naming, setNaming] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const save = async (name: string) => {
+    setError(null);
+    try {
+      let id = promptId(name);
+      while (items.some(p => p.id === id && (p.built_in || p.name !== name))) id = `${id.slice(0, 44)}-${Math.floor(Math.random() * 1000)}`;
+      await call(server, 'PUT', `/v1/caption-prompts/${enc(id)}`, { name, text: prompt.trim() });
+      setNaming(null);
+      await list.reload();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  const remove = async (p: CaptionPrompt) => {
+    setError(null);
+    try {
+      await call(server, 'DELETE', `/v1/caption-prompts/${enc(p.id)}`);
+      await list.reload();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  return (
+    <div className="field field-wide">
+      <span>Prompt</span>
+      <div className="prompt-pick">
+        <Select
+          value={chosen?.id ?? (prompt.trim() === fallback.trim() ? '' : '*')}
+          onChange={e => {
+            const p = items.find(x => x.id === e.target.value);
+            setPrompt(p ? p.text : fallback);
+          }}
+          aria-label="Prompt template"
+        >
+          <option value="">The captioner's own prompt</option>
+          {!chosen && prompt.trim() !== fallback.trim() && <option value="*">Edited here</option>}
+          {items.map(p => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+              {p.built_in ? '' : ' (yours)'}
+            </option>
+          ))}
+        </Select>
+        {chosen && !chosen.built_in ? (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => remove(chosen)}>
+            Delete
+          </button>
+        ) : (
+          !chosen &&
+          prompt.trim() &&
+          prompt.trim() !== fallback.trim() &&
+          naming === null && (
+            <button type="button" className="btn btn-sm" onClick={() => setNaming('')}>
+              Save as template
+            </button>
+          )
+        )}
+      </div>
+      {naming !== null && (
+        <div className="prompt-pick">
+          <input
+            autoFocus
+            value={naming}
+            onChange={e => setNaming(e.target.value)}
+            placeholder="Template name"
+            maxLength={80}
+            onKeyDown={e => e.key === 'Enter' && naming.trim() && (e.preventDefault(), save(naming.trim()))}
+          />
+          <button type="button" className="btn btn-sm btn-primary" disabled={!naming.trim()} onClick={() => save(naming.trim())}>
+            Save
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setNaming(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <textarea rows={5} value={prompt} onChange={e => setPrompt(e.target.value)} />
+      <small>Keep [trigger] as written: the trainer puts your trigger word there.</small>
+      <ErrorNote error={error} />
+    </div>
   );
 }
 

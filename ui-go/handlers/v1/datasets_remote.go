@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,10 @@ type RemoteTask struct {
 	Sent map[string]string `json:"sent,omitempty"`
 	// the caption request, kept to say what ran
 	Captioner string `json:"captioner,omitempty"`
+	// the job on the GPU server and the last lines of its log: what it is
+	// doing (downloading the model, loading it, captioning)
+	JobID string   `json:"job_id,omitempty"`
+	Log   []string `json:"log,omitempty"`
 }
 
 const (
@@ -368,10 +373,14 @@ func followCaption(ctx context.Context, name string, t *RemoteTask) error {
 			} `json:"items"`
 			CaptionJob *jobview.Job `json:"caption_job"`
 		}
+		if why := machineGone(ctx, t.MachineID); why != "" {
+			return fmt.Errorf("%s %s: the captions written so far are kept. Caption again on another GPU server to do the rest", t.Machine, why)
+		}
 		if err := relay.Call(ctx, target, http.MethodGet, ds+"?limit=5000", nil, "", &d); err != nil {
-			if misses++; misses >= 12 { // a minute of a GPU server that does not answer
-				return fmt.Errorf("lost %s while captioning: the captions written so far are kept", t.Machine)
+			if misses++; misses >= unreachableMisses() {
+				return fmt.Errorf("lost %s while captioning (it hasn't answered for %s; rented GPU servers sometimes drop off): the captions written so far are kept. Caption again on a GPU server that answers to do the rest", t.Machine, unreachableFor)
 			}
+			update(name, t, func() { t.Detail = fmt.Sprintf("can't reach %s: waiting for it to come back", t.Machine) })
 		} else {
 			misses = 0
 			wrote, kept := 0, 0
@@ -404,14 +413,31 @@ func followCaption(ctx context.Context, name string, t *RemoteTask) error {
 				wrote++
 			}
 			j := d.CaptionJob
+			var lines []string
+			if j != nil {
+				lines = jobLogTail(ctx, target, j.ID)
+			}
 			update(name, t, func() {
 				t.Captioned, t.Kept = t.Captioned+wrote, kept
 				if j != nil {
+					t.JobID = j.ID
+					if lines != nil {
+						t.Log = lines
+					}
 					total := len(t.Sent)
 					if j.TotalSteps != nil {
 						total = *j.TotalSteps
 					}
-					t.Detail = fmt.Sprintf("captioning on %s: %d of %d", t.Machine, j.Step, total)
+					switch {
+					case j.Status == "queued":
+						t.Detail = fmt.Sprintf("waiting on %s: its GPU is busy with another job", t.Machine)
+					case j.Step == 0 && strings.TrimSpace(j.Info) != "":
+						t.Detail = fmt.Sprintf("captioning on %s: %s", t.Machine, strings.TrimSpace(j.Info))
+					case j.Step == 0:
+						t.Detail = fmt.Sprintf("captioning on %s: loading the model (the first time, it downloads it)", t.Machine)
+					default:
+						t.Detail = fmt.Sprintf("captioning on %s: %d of %d", t.Machine, j.Step, total)
+					}
 				}
 			})
 			if wrote > 0 {
@@ -426,7 +452,11 @@ func followCaption(ctx context.Context, name string, t *RemoteTask) error {
 					if j.Status == "completed" {
 						t.State, t.Detail = taskDone, fmt.Sprintf("captioned on %s", t.Machine)
 					} else {
-						t.State, t.Error = taskFailed, strings.TrimSpace("the caption job on "+t.Machine+" ended "+j.Status+": "+j.Info)
+						why := strings.TrimSpace(j.Info)
+						if why == "" && len(t.Log) > 0 {
+							why = t.Log[len(t.Log)-1]
+						}
+						t.State, t.Error = taskFailed, strings.TrimSpace("the caption job on "+t.Machine+" ended "+j.Status+": "+why)
 					}
 				})
 				return nil
@@ -438,4 +468,77 @@ func followCaption(ctx context.Context, name string, t *RemoteTask) error {
 		case <-time.After(remotePoll):
 		}
 	}
+}
+
+// machineGone says why a GPU server can no longer run a remote task (it was
+// stopped, terminated or failed), or "" while it may.
+var machineGone = func(ctx context.Context, id string) string {
+	if provision.Default == nil {
+		return ""
+	}
+	m, err := provision.Default.Get(ctx, id, false)
+	if err != nil {
+		return "is gone"
+	}
+	switch m.Status {
+	case provision.StatusStopping, provision.StatusStopped:
+		return "was stopped"
+	case provision.StatusTerminating, provision.StatusTerminated:
+		return "was deleted"
+	case provision.StatusFailed:
+		return "failed"
+	}
+	if m.EndedAt != nil {
+		return "was deleted"
+	}
+	return ""
+}
+
+// unreachableFor is how long a GPU server may not answer before its remote
+// task is given up: rented servers drop off for a while (their host loses
+// its link, the container restarts) and often come back.
+const unreachableFor = 5 * time.Minute
+
+func unreachableMisses() int { return max(12, int(unreachableFor/remotePoll)) }
+
+// logTailLines is how many log lines a remote task keeps.
+const logTailLines = 40
+
+var ansiCodes = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// jobLogTail is the end of a job's log on a GPU server, as lines (nil when
+// it can't be read): progress bars redrawn with \r keep their last state.
+func jobLogTail(ctx context.Context, target provision.RelayTarget, jobID string) []string {
+	var c struct {
+		Offset int64  `json:"offset"`
+		Text   string `json:"text"`
+	}
+	if err := relay.Call(ctx, target, http.MethodGet, "/v1/jobs/"+url.PathEscape(jobID)+"/log?offset=-16384", nil, "", &c); err != nil {
+		return nil
+	}
+	return tailLines(c.Text, c.Offset > 0, logTailLines)
+}
+
+// tailLines splits a log's end into its last n lines; cut drops the first
+// line, which the window may have started in the middle of.
+func tailLines(text string, cut bool, n int) []string {
+	text = ansiCodes.ReplaceAllString(text, "")
+	parts := strings.Split(text, "\n")
+	if cut && len(parts) > 0 {
+		parts = parts[1:]
+	}
+	out := []string{}
+	for _, l := range parts {
+		l = strings.TrimRight(l, "\r")
+		if i := strings.LastIndex(l, "\r"); i >= 0 {
+			l = l[i+1:]
+		}
+		if l = strings.TrimRight(l, " \t"); strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
 }

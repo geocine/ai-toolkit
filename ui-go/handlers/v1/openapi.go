@@ -138,6 +138,9 @@ var ops = []op{
 
 	{"GET", "/v1/settings", "settings", "Server settings", nil, "", 200, "Settings"},
 	{"PATCH", "/v1/settings", "settings", "Change settings (hf_token is write-only, kept in the vault)", nil, "SettingsPatch", 200, "Settings"},
+	{"GET", "/v1/caption-prompts", "datasets", "Caption prompt templates: the built-in ones, then yours ({id, name, text, built_in})", nil, "", 200, "object"},
+	{"PUT", "/v1/caption-prompts/{id}", "datasets", "Save a caption prompt template {name, text} under id (lowercase letters, digits, dashes)", nil, "object", 200, "object"},
+	{"DELETE", "/v1/caption-prompts/{id}", "datasets", "Delete one of your caption prompt templates", nil, "", 204, ""},
 	{"GET", "/v1/vault", "settings", "The vault that encrypts this server's secrets: state (open, sealed, off), where its key comes from, what it holds; never a value or a key", nil, "", 200, "object"},
 	{"POST", "/v1/vault/rotate", "settings", "Rotate the vault's data key: a new key, every stored secret re-encrypted with it", nil, "", 200, "object"},
 	{"GET", "/v1/keys", "keys", "API keys", nil, "", 200, "items:APIKey"},

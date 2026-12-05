@@ -99,7 +99,9 @@ func TestRemoteCaptionAndSend(t *testing.T) {
 		return provision.RelayTarget{MachineID: "m1", BaseURL: srv.URL, Token: "tok", Simulated: true}, nil
 	}
 	remotePoll = 10 * time.Millisecond
-	t.Cleanup(func() { relayTarget = prev })
+	prevGone := machineGone
+	machineGone = func(context.Context, string) string { return "" }
+	t.Cleanup(func() { relayTarget, machineGone = prev, prevGone })
 
 	want(t, e.call(t, "POST", "/v1/datasets", map[string]any{"name": "set"}), 201, "")
 	dir := filepath.Join(e.datasets, "set")

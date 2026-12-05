@@ -302,6 +302,11 @@ func facesState(job *store.Job, id *Identity, shas []string, faced map[string]bo
 	if id == nil {
 		return st
 	}
+	// checked on a GPU server and kept here (IngestRemoteFaces): no job here
+	// says so, the stored check does
+	if job == nil && st.State == "none" {
+		st.State = "done"
+	}
 	st.Stale = id.SetSig != SetSig(shas)
 	for _, s := range shas {
 		if !faced[s] {
