@@ -217,7 +217,14 @@ function MonitorCard({
           </span>
         )}
       </div>
-      <p className="machine-meta">{facts.join(' · ')}</p>
+      <p className="machine-meta">
+        {facts.join(' · ')}
+        {m?.label && (
+          <span className="machine-label mono" title={`Its name in the ${provider ?? 'provider'} console`}>
+            {m.label}
+          </span>
+        )}
+      </p>
       {up && (
         <p className="monitor-up num">
           Up {up.up}

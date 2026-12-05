@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -680,7 +681,7 @@ func TestLaunchCreates(t *testing.T) {
 	if err != nil || !created {
 		t.Fatal(created, err)
 	}
-	if m.Status != StatusCreating || m.ProviderID != "pod1" || m.Name != "RTX 4090 on RunPod" || m.GPU != "RTX 4090" ||
+	if m.Status != StatusCreating || m.ProviderID != "pod1" || !autoNamed(m.Name, "RTX 4090") || m.GPU != "RTX 4090" ||
 		m.Label != LabelFor(m.ID) || !strings.HasPrefix(m.ID, "mch_") || m.DiskGB != DefaultDiskGB || m.Image != DefaultImage ||
 		m.WhenDone != WhenKeep || m.PricePerHour == nil || *m.PricePerHour != 0.45 || m.RelayPath != "/v1/machines/"+m.ID+"/relay" ||
 		m.ImageDigest == nil || m.ImageLaunchRef == nil || *m.ImageLaunchRef != pinnedImage || len(m.ImageWarnings) != 0 ||
@@ -741,7 +742,7 @@ func TestLaunchMaxRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := e.launch(RunPod, nil)
-	if m.Name != "RTX 4090 on RunPod 3" {
+	if !autoNamed(m.Name, "RTX 4090") {
 		t.Fatalf("name %q", m.Name)
 	}
 }
@@ -799,7 +800,7 @@ func TestLaunchFailureRecorded(t *testing.T) {
 		t.Fatal("a failed launch is still active")
 	}
 	e.clouds[Vast].launchErr = nil
-	if m := e.launch(Vast, nil); m.Name != "RTX 4090 on Vast.ai" {
+	if m := e.launch(Vast, nil); !autoNamed(m.Name, "RTX 4090") {
 		t.Fatalf("the failed row kept its name: %q", m.Name)
 	}
 }
@@ -966,7 +967,7 @@ func TestLaunchNames(t *testing.T) {
 	e.clouds[RunPod].quote.GPUCount = 2
 	a := e.launch(RunPod, nil)
 	b := e.launch(RunPod, nil)
-	if a.Name != "2× RTX 4090 on RunPod" || b.Name != "2× RTX 4090 on RunPod 2" || a.GPUCount != 2 {
+	if !autoNamed(a.Name, "2× RTX 4090") || !autoNamed(b.Name, "2× RTX 4090") || a.Name == b.Name || a.GPUCount != 2 {
 		t.Fatalf("%q %q", a.Name, b.Name)
 	}
 	_, _, err := e.s.Launch(e.ctx, LaunchRequest{Provider: Vast, OfferID: "o", MaxPricePerHour: 1, Name: a.Name}, "")
@@ -1756,3 +1757,8 @@ func TestServiceEventsOnePerTransition(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// autoNamed: a default name, "<Color> <Animal> · <gpu>".
+func autoNamed(name, gpu string) bool {
+	return regexp.MustCompile(`^[A-Z][a-z]+ [A-Z][a-z]+ · ` + regexp.QuoteMeta(gpu) + `$`).MatchString(name)
+}

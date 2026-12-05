@@ -648,7 +648,8 @@ function CreateForm({
   }, [problemChecks]);
   const rid = useRef(requestId()); // kept for the dialog's life, so a retried request rents once
   const label = p?.label ?? '';
-  const defaultName = offer ? `${offer.gpu} on ${label}` : '';
+  // the server names it "<Color> <Animal> · <gpu>" (provision.defaultName)
+  const defaultName = offer ? `Two words and the GPU, like “Amber Otter · ${offer.gpu}”` : '';
   const price = offer ? perHour(offerPrice) : '';
   const imageHolds = blocks.length > 0 || (checking && !slow);
   const ready = !!p && configured && !!offer && !diskError && !envParsed.error && (!caps?.template_required || !!templateId) && !!image.trim() && !imageHolds;

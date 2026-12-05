@@ -79,7 +79,7 @@ func TestAdoptRecoversToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "mch_ORPHAN0001abcd" || m.Label != "aitk-ORPHAN0001abcd" || m.Name != "RTX 4090 on RunPod" || m.ProviderID != "podorphan" {
+	if m.ID != "mch_ORPHAN0001abcd" || m.Label != "aitk-ORPHAN0001abcd" || !autoNamed(m.Name, "RTX 4090") || m.ProviderID != "podorphan" {
 		t.Fatalf("adopted %+v", m)
 	}
 	if m.Status != StatusReady || m.Problem != nil || m.BaseURL == nil {

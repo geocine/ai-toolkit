@@ -1,6 +1,6 @@
 import { ExternalLink, KeyRound, Link2, Play, ScrollText, Square, Trash2 } from 'lucide-react';
 import { Menu } from './Menu';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Server } from '../lib/api';
 import { copyText, perHour, pillState, providerNames, stateLabel, type Tracked } from '../lib/machines';
 import { forget, link, logs, patchMachine, start, stop, terminate } from '../lib/provision';
@@ -287,6 +287,9 @@ export function MachineRow({
   );
 }
 
+// terminal colour codes, which a log shows as text
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g; // eslint-disable-line no-control-regex
+
 export function LogsDialog({ server, machine, onClose }: { server: Server; machine: Machine; onClose: () => void }) {
   const [data, setData] = useState<MachineLogs | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -294,6 +297,19 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
     setError(null);
     logs(server, machine.id, 500).then(setData, setError);
   };
+  // follow the end, like a terminal, unless scrolled up to read
+  const box = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onScroll = () => (atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+    el.addEventListener('scroll', onScroll);
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [!!data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [data?.text]);
   useEffect(() => {
     read();
     // QuickPod's host uploads a fresh tail every 15 s after each request; the
@@ -314,7 +330,11 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
       }
     >
       <ErrorNote error={error} />
-      {!error && <pre className="log">{data ? data.text || 'Nothing logged yet.' : 'Loading…'}</pre>}
+      {!error && (
+        <pre className="log is-tall" ref={box}>
+          {data ? data.text.replace(ANSI, '') || 'Nothing logged yet.' : 'Loading…'}
+        </pre>
+      )}
     </Dialog>
   );
 }

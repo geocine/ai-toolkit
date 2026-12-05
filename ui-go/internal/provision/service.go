@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	mrand "math/rand/v2"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -403,30 +404,36 @@ func checkTriggers(k Kind, req *LaunchRequest) error {
 	return nil
 }
 
-// defaultName is "<gpu> on <provider>", numbered when a live machine has it.
+// Words for a machine's default name: two of them tell servers with the
+// same GPU apart at a glance, and stay easy to say.
+var (
+	nameColors  = strings.Fields("Amber Azure Coral Crimson Indigo Ivory Jade Lilac Maroon Mint Ochre Olive Onyx Pearl Plum Ruby Rust Saffron Sage Scarlet Silver Slate Teal Topaz Violet Cobalt Copper Golden Hazel Lemon")
+	nameAnimals = strings.Fields("Otter Falcon Badger Heron Lynx Marten Osprey Panda Puffin Raven Seal Tiger Viper Walrus Wolf Yak Bison Crane Dingo Egret Ferret Gecko Ibex Koala Lemur Moose Newt Orca Quail Robin Stoat Tapir")
+)
+
+// defaultName is "<Color> <Animal> · <gpu>", unlike any live machine's name.
 func defaultName(ctx context.Context, k Kind, o Offer, count int) (string, error) {
 	gpu := o.GPU
 	if gpu == "" {
-		gpu = "GPU"
+		gpu = Label(k)
 	}
 	if count > 1 {
 		gpu = fmt.Sprintf("%d× %s", count, gpu)
 	}
-	base := gpu + " on " + Label(k)
-	if r := []rune(base); len(r) > 60 {
-		base = string(r[:60])
+	if r := []rune(gpu); len(r) > 40 {
+		gpu = string(r[:40])
 	}
-	for n := 1; n < 1000; n++ {
-		name := base
-		if n > 1 {
-			name = base + " " + strconv.Itoa(n)
+	for try := 0; try < 200; try++ {
+		name := nameColors[mrand.IntN(len(nameColors))] + " " + nameAnimals[mrand.IntN(len(nameAnimals))] + " · " + gpu
+		if try >= 100 {
+			name += " " + strconv.Itoa(try-98)
 		}
 		taken, err := nameTaken(ctx, name, "")
 		if err != nil || !taken {
 			return name, err
 		}
 	}
-	return "", conflict("too many servers named " + strconv.Quote(base))
+	return "", conflict("couldn't find a free name: name the server yourself")
 }
 
 // The disk_gb a launch may ask for.
