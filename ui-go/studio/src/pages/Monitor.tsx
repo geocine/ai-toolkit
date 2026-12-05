@@ -3,7 +3,7 @@
 // card per saved server added by hand. A card whose server the studio can
 // reach polls it every 5 s while the page is visible: GPU use, VRAM,
 // temperature and power (GET /v1/system) and the run it is on (GET /v1/jobs).
-import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Search, Square, Timer } from 'lucide-react';
+import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Search, Square, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
@@ -282,50 +282,56 @@ function MonitorCard({
 
       <ErrorNote error={error} />
       <div className="monitor-actions">
-        {server && (!m || m.status === 'ready') && (
-          <button className="btn btn-sm" onClick={() => open()}>
-            Open
-          </button>
-        )}
-        {server && reachable && live?.health?.mode !== 'studio-api' && (
-          <button
-            className="btn btn-sm btn-ghost"
-            title="What this server does when its runs finish: upload, then stop or delete itself"
-            onClick={() => go({ page: 'lifecycle', on: serverKey(server) })}
-          >
-            <Timer />
-            When done
-          </button>
-        )}
-        {m && t && (
-          <button className="btn btn-sm btn-ghost" onClick={() => setLogs(true)}>
-            <ScrollText />
-            Logs
-          </button>
-        )}
-        {m && t && can('stop') && (
-          <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => stop(t.owner, m.id))}>
-            <Square />
-            Stop
-          </button>
-        )}
-        {m && t && can('start') && (
-          <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => start(t.owner, m.id))}>
-            <Play />
-            Start
-          </button>
-        )}
-        {t?.provider?.console_url && (
-          <a className="btn btn-sm btn-ghost" href={t.provider.console_url} target="_blank" rel="noreferrer">
-            <ExternalLink />
-            Console
-          </a>
-        )}
-        {m && t && can('terminate') && (
-          <button className="btn btn-sm btn-ghost btn-danger" disabled={busy} onClick={() => setAsk(true)}>
-            {m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
-          </button>
-        )}
+        {/* everyday actions; what changes the server (stop, start, delete) apart, on the right */}
+        <div className="monitor-actions-main">
+          {server && (!m || m.status === 'ready') && (
+            <button className="btn btn-sm" onClick={() => open()}>
+              Open
+            </button>
+          )}
+          {server && reachable && live?.health?.mode !== 'studio-api' && (
+            <button
+              className="btn btn-sm btn-ghost"
+              title="What this server does when its runs finish: upload, then stop or delete itself"
+              onClick={() => go({ page: 'lifecycle', on: serverKey(server) })}
+            >
+              <Timer />
+              When done
+            </button>
+          )}
+          {m && t && (
+            <button className="btn btn-sm btn-ghost" onClick={() => setLogs(true)}>
+              <ScrollText />
+              Logs
+            </button>
+          )}
+          {t?.provider?.console_url && (
+            <a className="btn btn-sm btn-ghost" href={t.provider.console_url} target="_blank" rel="noreferrer">
+              <ExternalLink />
+              Console
+            </a>
+          )}
+        </div>
+        <div className="monitor-actions-power">
+          {m && t && can('stop') && (
+            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => stop(t.owner, m.id))}>
+              <Square />
+              Stop
+            </button>
+          )}
+          {m && t && can('start') && (
+            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => start(t.owner, m.id))}>
+              <Play />
+              Start
+            </button>
+          )}
+          {m && t && can('terminate') && (
+            <button className="btn btn-sm btn-ghost btn-danger" disabled={busy} onClick={() => setAsk(true)}>
+              <Trash2 />
+              {m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
+            </button>
+          )}
+        </div>
       </div>
 
       {ask && m && t && (

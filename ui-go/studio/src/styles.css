@@ -8562,3 +8562,18 @@ a.runs-row:hover {
 .tk-punc {
   color: light-dark(#6b6b75, #8b8b96);
 }
+
+.monitor-actions {
+  justify-content: space-between;
+  align-items: center;
+  row-gap: 4px;
+}
+.monitor-actions-main,
+.monitor-actions-power {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.monitor-actions-power {
+  margin-left: auto;
+}
