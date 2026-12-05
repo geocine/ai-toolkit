@@ -8,6 +8,7 @@ import { Confirm } from '../components/Dialog';
 import { Callout, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { del, get, post, type Items, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
+import { Code, type CodeLang } from '../components/Code';
 
 interface McpInfo {
   url: string;
@@ -33,6 +34,8 @@ const PLACEHOLDER = 'YOUR_TOKEN';
 type Client = { id: string; label: string; where: string; text: (url: string, token: string | null) => string };
 
 const json = (v: unknown) => JSON.stringify(v, null, 2);
+// how a client's snippet is coloured
+const langOf = (t: string): CodeLang => (t.startsWith('{') ? 'json' : t.startsWith('[') ? 'toml' : 'text');
 const auth = (t: string | null) => (t ? { Authorization: `Bearer ${t}` } : undefined);
 
 const clients: Client[] = [
@@ -214,7 +217,7 @@ function McpFor({ server }: { server: Server }) {
               </div>
               <p className="quiet-note">{client.where}</p>
               <div className="mcp-code">
-                <pre className="code-block">{client.text(i.url, token)}</pre>
+                <Code text={client.text(i.url, token)} lang={langOf(client.text(i.url, token))} />
                 <CopySecret value={client.text(i.url, token)} />
               </div>
               {token === PLACEHOLDER && <p className="quiet-note">Replace {PLACEHOLDER} with a key from step 2 (or create one: it fills in here).</p>}

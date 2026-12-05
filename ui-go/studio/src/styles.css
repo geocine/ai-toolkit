@@ -8539,3 +8539,26 @@ a.runs-row:hover {
   background: none;
   cursor: zoom-in;
 }
+
+/* ---- code colours (components/Code.tsx) ---- */
+.tk-key {
+  color: light-dark(#0b5cad, #7cc0ff);
+}
+.tk-str {
+  color: light-dark(#1f7a3d, #9ad99a);
+}
+.tk-num,
+.tk-bool {
+  color: light-dark(#a3470b, #f3b37a);
+}
+.tk-sec {
+  color: light-dark(#7b3fb5, #c9a2f5);
+  font-weight: 600;
+}
+.tk-com {
+  color: light-dark(#80808a, #7a7a85);
+  font-style: italic;
+}
+.tk-punc {
+  color: light-dark(#6b6b75, #8b8b96);
+}

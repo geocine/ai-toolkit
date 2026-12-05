@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Rocket, SlidersHorizontal, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import YAML from 'yaml';
+import { Code } from '../components/Code';
 import { CompareDialog } from '../components/CompareDialog';
 import { Confirm } from '../components/Dialog';
 import { Dropzone } from '../components/Dropzone';
@@ -1759,7 +1760,7 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
               {showConfig ? 'Hide' : 'Show'} the job config
             </button>
           </div>
-          {showConfig && config && <pre className="code-block config-preview">{YAML.stringify(config, { lineWidth: 0 })}</pre>}
+          {showConfig && config && <Code lang="yaml" className="config-preview" text={YAML.stringify(config, { lineWidth: 0 })} />}
         </>
       )}
       <ErrorNote error={error} />
