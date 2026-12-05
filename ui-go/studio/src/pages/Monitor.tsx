@@ -9,6 +9,7 @@ import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
 import { FindMachines } from '../components/FindMachines';
 import { LogsDialog } from '../components/MachineRow';
+import { UsagePanel } from '../components/UsagePanel';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, useStudio } from '../lib/context';
@@ -460,6 +461,7 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
           <FindMachines key={owner.id} owner={owner} onAdopted={(m, o) => tracked.put(o.id, m)} />
         </div>
       )}
+      <UsagePanel owner={owner} machines={tracked.items.map(t => t.machine)} />
       {live.length > 0 && (
         <p className="monitor-summary num">
           {live.length} running · {perHour(perHourTotal)} together

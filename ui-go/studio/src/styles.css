@@ -8597,3 +8597,49 @@ a.runs-row:hover {
 .left-run .btn {
   margin-left: auto;
 }
+
+/* GPU servers' usage: credit, billing, time left (components/UsagePanel.tsx) */
+.usage {
+  margin-bottom: 16px;
+  padding: 14px 18px;
+}
+.usage-total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 36px;
+}
+.usage-total > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.usage-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.usage-total strong {
+  font-size: 18px;
+  font-weight: 600;
+}
+.usage-accounts {
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.usage-accounts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+}
+.usage-provider {
+  min-width: 90px;
+  font-weight: 500;
+}
+.usage-low {
+  color: var(--danger);
+  font-weight: 600;
+}
