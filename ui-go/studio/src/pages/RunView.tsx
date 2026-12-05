@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { ExportDialog } from '../components/ExportDialog';
 import { LossChart } from '../components/LossChart';
-import { ErrorNote, NeedServer, Progress, Section, StatePill, useLoad } from '../components/ui';
+import { Callout, ErrorNote, NeedServer, Progress, Section, StatePill, useLoad } from '../components/ui';
 import {
   call,
   get,
@@ -274,6 +274,13 @@ export function RunView({ id }: { id: string }) {
           </dl>
         </div>
         {j.info && <p className="run-info">{j.info}</p>}
+        {j.info && /gated repo|401 Client Error|Repo model .* is gated|huggingface\.co.*(restricted|authenticated)/i.test(j.info) && (
+          <Callout kind="warn">
+            The base model is gated on Hugging Face, and this GPU server has no token that may download it. Accept the model&apos;s license on its Hugging Face page, save your token under{' '}
+            <a href={href({ page: 'secrets' })}>Secrets</a>, then create a GPU server with &ldquo;Give it this server&apos;s Hugging Face token&rdquo; ticked (a server gets the token when it&apos;s
+            created) and start the run there.
+          </Callout>
+        )}
         <ErrorNote error={error} />
         <dl className="card facts run-facts">
           {facts.map(f => (
