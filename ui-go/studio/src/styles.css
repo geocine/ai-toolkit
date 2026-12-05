@@ -8487,3 +8487,55 @@ a.runs-row:hover {
   flex: 1;
   min-width: 0;
 }
+
+/* ---- captions, full screen (components/CaptionViewer.tsx) ---- */
+@media (min-width: 901px) {
+  .caption-viewer .lb-main.has-info {
+    grid-template-columns: minmax(0, 1fr) 440px;
+  }
+  .caption-viewer .has-info .lb-nav.is-next {
+    right: 452px;
+  }
+}
+.cv-panel {
+  gap: 10px;
+}
+.cv-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.cv-head small {
+  font-weight: 400;
+  color: var(--lb-text-2);
+}
+.cv-text {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--lb-line);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.04);
+  color: var(--lb-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: none;
+}
+.cv-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cv-keys {
+  color: var(--lb-text-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.caption-row-img {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}

@@ -11,6 +11,7 @@ import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { Confirm, Dialog } from '../components/Dialog';
 import { fromDrop } from '../components/Dropzone';
 import { Menu } from '../components/Menu';
+import { CaptionViewer } from '../components/CaptionViewer';
 import { CropStudio } from '../components/CropStudio';
 import { NextStep } from '../components/NextStep';
 import type { PhotoFilter } from '../components/PhotoGrid';
@@ -875,6 +876,10 @@ function CaptionsView({ server, d, busy, start, onChange }: { server: Server; d:
   }, [d.items, only, q]);
   const missing = d.items.filter(it => !it.caption?.trim()).length;
   const filtered = only !== 'all' || !!q.trim();
+  // the full-screen viewer: the photos shown when it opened (a caption saved
+  // there must not drop its photo from "Not captioned" under it), and the one open
+  const [viewing, setViewing] = useState<{ files: string[]; file: string } | null>(null);
+  const viewItems = useMemo(() => (viewing ? d.items.filter(it => viewing.files.includes(it.file)) : []), [d.items, viewing?.files]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div className="ds-cap-bar">
@@ -892,11 +897,26 @@ function CaptionsView({ server, d, busy, start, onChange }: { server: Server; d:
       {shown.length ? (
         <ul className="caption-list">
           {shown.map(it => (
-            <CaptionRow key={it.file} server={server} d={d} item={it} />
+            <CaptionRow key={it.file} server={server} d={d} item={it} onOpen={() => setViewing({ files: shown.map(x => x.file), file: it.file })} />
           ))}
         </ul>
       ) : (
         <p className="quiet-note">{only === 'missing' ? 'Every photo has a caption.' : 'None match.'}</p>
+      )}
+      {viewing && viewItems.length > 0 && (
+        <CaptionViewer
+          server={server}
+          dataset={d.name}
+          items={viewItems}
+          pathOf={it => photoPath(d, it)}
+          file={viewing.file}
+          onFile={file => setViewing(v => v && { ...v, file })}
+          onSaved={() => {}}
+          onClose={() => {
+            setViewing(null);
+            onChange();
+          }}
+        />
       )}
     </>
   );
@@ -906,7 +926,7 @@ function photoPath(d: Detail, it: DatasetItem) {
   return joinServerPath(d.path, it.file);
 }
 
-function CaptionRow({ server, d, item }: { server: Server; d: Detail; item: DatasetItem }) {
+function CaptionRow({ server, d, item, onOpen }: { server: Server; d: Detail; item: DatasetItem; onOpen(): void }) {
   const [text, setText] = useState(item.caption ?? '');
   const [saved, setSaved] = useState(item.caption ?? '');
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -933,9 +953,9 @@ function CaptionRow({ server, d, item }: { server: Server; d: Detail; item: Data
   };
   return (
     <li className="caption-row">
-      <a href={mediaUrl(server, photoPath(d, item), false)} target="_blank" rel="noreferrer" className="caption-row-img">
+      <button type="button" className="caption-row-img" onClick={onOpen} aria-label={`Open ${item.file} full screen`} title="Open full screen">
         <img src={mediaUrl(server, photoPath(d, item), true)} alt="" loading="lazy" />
-      </a>
+      </button>
       <div className="caption-row-body">
         <span className="caption-row-head">
           <span className="muted caption-row-file">{item.file}</span>
