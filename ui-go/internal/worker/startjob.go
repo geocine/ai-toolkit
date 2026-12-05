@@ -16,6 +16,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/photocheck"
 	"github.com/geocine/aitoolkit/internal/photocheck/pyjob"
 	"github.com/geocine/aitoolkit/internal/proc"
+	"github.com/geocine/aitoolkit/internal/secrets"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/store"
 )
@@ -160,6 +161,12 @@ func jobEnv(ctx context.Context, job *store.Job) []string {
 	if tok, _ := settings.HFToken(ctx); strings.TrimSpace(tok) != "" {
 		env = append(env, "HF_TOKEN="+tok)
 	}
+	// the user's own secrets (WANDB_API_KEY, ...): internal/secrets
+	extra, err := secrets.Env(ctx, env)
+	if err != nil {
+		log.Printf("job %s: secrets: %v", job.ID, err)
+	}
+	env = append(env, extra...)
 	// an env MODELS_PATH always wins (it passes through os.Environ)
 	if strings.TrimSpace(os.Getenv("MODELS_PATH")) == "" {
 		if mp, _ := settings.JobModelsPath(ctx); strings.TrimSpace(mp) != "" {

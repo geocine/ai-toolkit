@@ -104,6 +104,9 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "PUT /v1/caption-prompts/{id}", putCaptionPrompt)
 	httpx.Handle(mux, "DELETE /v1/caption-prompts/{id}", deleteCaptionPrompt)
 	httpx.Handle(mux, "POST /v1/vault/rotate", rotateVault)
+	httpx.Handle(mux, "GET /v1/secrets", listSecrets)
+	httpx.Handle(mux, "PUT /v1/secrets/{name}", putSecret)
+	httpx.Handle(mux, "DELETE /v1/secrets/{name}", deleteSecret)
 
 	httpx.Handle(mux, "GET /v1/keys", listKeys)
 	httpx.Handle(mux, "POST /v1/keys", createKey)

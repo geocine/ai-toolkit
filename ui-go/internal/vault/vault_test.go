@@ -217,3 +217,24 @@ func TestOff(t *testing.T) {
 		t.Fatalf("%q %v", v, err)
 	}
 }
+
+// Secrets the user names (secret.env.*) count as their own kind, not as the
+// Hugging Face token.
+func TestCountsOtherSecretsApart(t *testing.T) {
+	setEnv(t, "")
+	dir, _ := fixture(t)
+	ctx := context.Background()
+	if err := vault.Open(ctx, state.DB, filepath.Join(dir, vault.KeyFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetSetting(ctx, "secret.env.WANDB_API_KEY", "w"); err != nil {
+		t.Fatal(err)
+	}
+	n := map[string]int{}
+	for _, c := range vault.Current(ctx).Encrypted {
+		n[c.Kind] = c.N
+	}
+	if n["hf_token"] != 1 || n["env_secrets"] != 1 {
+		t.Fatalf("counts %v", n)
+	}
+}

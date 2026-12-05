@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,12 +49,29 @@ func captionDataset(w http.ResponseWriter, r *http.Request) {
 		templates.CaptionRequest
 		GpuIDs    *string `json:"gpu_ids"`
 		MachineID string  `json:"machine_id"`
+		// Files: caption only these photos (paths as datasets.get lists
+		// them), replacing their captions; the others are left alone
+		Files *[]string `json:"files"`
 	}
 	if !v1api.Decode(w, r, &b) {
 		return
 	}
+	var only map[string]bool
+	if b.Files != nil {
+		var err error
+		if only, err = chosenFiles(dir, *b.Files); err != nil {
+			v1api.Respond(w, r, err)
+			return
+		}
+		if b.MachineID == "" {
+			v1api.Fail(w, v1api.CodeInvalidRequest, "captioning chosen photos runs on a GPU server: pass machine_id")
+			return
+		}
+		yes := true
+		b.Recaption = &yes
+	}
 	if b.MachineID != "" {
-		remoteCaption(w, r, name, dir, b.MachineID, b.CaptionRequest, b.GpuIDs)
+		remoteCaption(w, r, name, dir, b.MachineID, b.CaptionRequest, b.GpuIDs, only)
 		return
 	}
 	if studioapi.Enabled() {
@@ -134,4 +153,29 @@ func captionDataset(w http.ResponseWriter, r *http.Request) {
 		*jobview.Job
 		Warnings []string `json:"warnings"`
 	}{v, res.Warnings})
+}
+
+// chosenFiles checks files against the dataset's photos: each must be one
+// (as datasets.get lists it), and the list must name at least one.
+func chosenFiles(dir string, files []string) (map[string]bool, error) {
+	if len(files) == 0 {
+		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "files is empty: leave it out to caption the whole dataset")
+	}
+	media := map[string]bool{}
+	if err := walkDataset(dir, func(rel string, _ fs.FileInfo) {
+		if isMedia(rel) {
+			media[rel] = true
+		}
+	}); err != nil {
+		return nil, err
+	}
+	only := map[string]bool{}
+	for _, f := range files {
+		f = strings.ReplaceAll(f, `\`, "/")
+		if !media[f] {
+			return nil, v1api.Errorf(v1api.CodeInvalidRequest, "files: "+strconv.Quote(f)+" isn't a photo in this dataset")
+		}
+		only[f] = true
+	}
+	return only, nil
 }

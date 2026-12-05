@@ -255,7 +255,7 @@ func sendDataset(w http.ResponseWriter, r *http.Request) {
 	saveRemoteTask(name, t)
 	replace := b.Replace
 	startRemote(name, func(ctx context.Context) error {
-		if err := copyDataset(ctx, name, dir, target, t, replace); err != nil {
+		if err := copyDataset(ctx, name, dir, target, t, replace, nil); err != nil {
 			return err
 		}
 		update(name, t, func() {
@@ -267,7 +267,7 @@ func sendDataset(w http.ResponseWriter, r *http.Request) {
 }
 
 // remoteCaption starts a caption on a GPU server for a dataset kept here.
-func remoteCaption(w http.ResponseWriter, r *http.Request, name, dir, machineID string, req templates.CaptionRequest, gpu *string) {
+func remoteCaption(w http.ResponseWriter, r *http.Request, name, dir, machineID string, req templates.CaptionRequest, gpu *string, only map[string]bool) {
 	target, machine, err := machineTarget(r.Context(), machineID)
 	if err != nil {
 		v1api.Respond(w, r, err)
@@ -284,7 +284,7 @@ func remoteCaption(w http.ResponseWriter, r *http.Request, name, dir, machineID 
 	remoteMu.Unlock()
 	saveRemoteTask(name, t)
 	startRemote(name, func(ctx context.Context) error {
-		if err := copyDataset(ctx, name, dir, target, t, true); err != nil {
+		if err := copyDataset(ctx, name, dir, target, t, true, only); err != nil {
 			return err
 		}
 		body := map[string]any{}
@@ -303,17 +303,20 @@ func remoteCaption(w http.ResponseWriter, r *http.Request, name, dir, machineID 
 }
 
 // copyDataset puts every photo and caption of dir onto the GPU server as
-// t.Remote (replacing a dataset of that name when replace).
-func copyDataset(ctx context.Context, name, dir string, target provision.RelayTarget, t *RemoteTask, replace bool) error {
+// t.Remote (replacing a dataset of that name when replace). With only, just
+// those photos go, without their captions (they are captioned afresh).
+func copyDataset(ctx context.Context, name, dir string, target provision.RelayTarget, t *RemoteTask, replace bool, only map[string]bool) error {
 	var files []string
 	sent := map[string]string{}
 	if err := walkDataset(dir, func(rel string, info fs.FileInfo) {
-		if isMedia(rel) {
+		if isMedia(rel) && (only == nil || only[rel]) {
 			files = append(files, rel)
 			cap := ""
 			if b, err := os.ReadFile(captionPath(filepath.Join(dir, filepath.FromSlash(rel)))); err == nil {
 				cap = string(b)
-				files = append(files, strings.TrimSuffix(rel, path.Ext(rel))+".txt")
+				if only == nil {
+					files = append(files, strings.TrimSuffix(rel, path.Ext(rel))+".txt")
+				}
 			}
 			sent[rel] = cap
 		}

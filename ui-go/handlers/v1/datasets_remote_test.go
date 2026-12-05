@@ -22,6 +22,8 @@ type fakeGPU struct {
 	datasets  map[string]map[string]string // name -> file -> content
 	captioned bool
 	token     string
+	copied    []string       // files PUT, in order
+	body      map[string]any // the last caption request
 }
 
 func (f *fakeGPU) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,9 +54,12 @@ func (f *fakeGPU) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "PUT" && len(parts) == 3 && parts[1] == "files":
 		b, _ := io.ReadAll(r.Body)
 		ds[parts[2]] = string(b)
+		f.copied = append(f.copied, parts[0]+"/"+parts[2])
 		w.Write([]byte(`{}`))
 	case r.Method == "POST" && len(parts) == 2 && parts[1] == "caption":
 		f.captioned = true
+		f.body = map[string]any{}
+		json.NewDecoder(r.Body).Decode(&f.body)
 		w.WriteHeader(201)
 		w.Write([]byte(`{}`))
 	case r.Method == "GET" && len(parts) == 1:
@@ -122,6 +127,25 @@ func TestRemoteCaptionAndSend(t *testing.T) {
 	if _, left := gpu.datasets["set-captioning"]; left {
 		t.Fatal("the working copy was left on the GPU server")
 	}
+
+	// only chosen photos: just b.jpg goes (without its caption), recaption is
+	// forced, b's caption is replaced and the others are left alone
+	gpu.captioned, gpu.copied = false, nil
+	want(t, e.call(t, "POST", "/v1/datasets/set/caption", map[string]any{"captioner": "Qwen3VLCaptioner", "machine_id": "m1", "files": []string{"b.jpg"}}), 202, "")
+	if task := waitTask(t, e, "set"); task["state"] != "done" || task["total"] != float64(1) {
+		t.Fatalf("chosen: %v", task)
+	}
+	if strings.Join(gpu.copied, ",") != "set-captioning/b.jpg" || gpu.body["recaption"] != true || gpu.body["files"] != nil {
+		t.Fatalf("copied %v, body %v", gpu.copied, gpu.body)
+	}
+	if read("b.txt") != "a photo of b.jpg" || read("a.txt") != "a photo of a.jpg" || read("c.txt") != "a photo of c.jpg" {
+		t.Fatalf("chosen captions: a=%q b=%q c=%q", read("a.txt"), read("b.txt"), read("c.txt"))
+	}
+	want(t, e.call(t, "POST", "/v1/datasets/set/caption", map[string]any{"machine_id": "m1", "files": []string{}}), 400, "invalid_request")
+	want(t, e.call(t, "POST", "/v1/datasets/set/caption", map[string]any{"machine_id": "m1", "files": []string{"../x.jpg"}}), 400, "invalid_request")
+	want(t, e.call(t, "POST", "/v1/datasets/set/caption", map[string]any{"machine_id": "m1", "files": []string{"a.txt"}}), 400, "invalid_request")
+	want(t, e.call(t, "POST", "/v1/datasets/set/caption", map[string]any{"files": []string{"a.jpg"}}), 400, "invalid_request")
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("mine"), 0o644)
 
 	// send: the photos and captions land under the dataset's name
 	gpu.captioned = false

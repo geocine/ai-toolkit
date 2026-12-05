@@ -578,6 +578,23 @@ func TestKeysAndAuth(t *testing.T) {
 	}
 }
 
+// Secrets: names come back, values never; a refused name is 400.
+func TestSecretsAPI(t *testing.T) {
+	e := setup(t)
+	want(t, e.call(t, "PUT", "/v1/secrets/WANDB_API_KEY", map[string]any{"value": "wandb-value-1"}), 204, "")
+	want(t, e.call(t, "PUT", "/v1/secrets/PATH", map[string]any{"value": "x"}), 400, "invalid_request")
+	r := e.call(t, "GET", "/v1/secrets", nil)
+	want(t, r, 200, "")
+	if !strings.Contains(string(r.body), `"name":"WANDB_API_KEY"`) || strings.Contains(string(r.body), "wandb-value-1") {
+		t.Fatalf("list: %s", r.body)
+	}
+	if r := e.call(t, "GET", "/v1/settings", nil); strings.Contains(string(r.body), "wandb-value-1") {
+		t.Fatal("a secret leaked into settings")
+	}
+	want(t, e.call(t, "DELETE", "/v1/secrets/WANDB_API_KEY", nil), 204, "")
+	want(t, e.call(t, "DELETE", "/v1/secrets/WANDB_API_KEY", nil), 404, "not_found")
+}
+
 func TestSettings(t *testing.T) {
 	e := setup(t)
 	newTrain := filepath.Join(e.root, "elsewhere")

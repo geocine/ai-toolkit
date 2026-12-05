@@ -10,6 +10,8 @@ import (
 	"github.com/geocine/aitoolkit/internal/bootstrap"
 	"github.com/geocine/aitoolkit/internal/notify"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/secrets"
+	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/testutil"
 	"github.com/geocine/aitoolkit/internal/v1api"
 )
@@ -340,5 +342,37 @@ func TestEnvTriggers(t *testing.T) {
 	}
 	if err := checkTriggers(RunPod, &LaunchRequest{LimitAction: "explode"}); err == nil {
 		t.Error("a bad action must be refused")
+	}
+}
+
+// copy_secrets: the named saved secrets in AITK_SECRETS, decoded the way the
+// GPU server reads them; an unknown name is refused, AITK_SECRETS can't be
+// set through env.
+func TestEnvCopySecrets(t *testing.T) {
+	e := newEnv(t)
+	if err := secrets.Set(e.ctx, "WANDB_API_KEY", "wandb-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Set(e.ctx, "CIVITAI_TOKEN", "civ-2"); err != nil {
+		t.Fatal(err)
+	}
+	env, _, err := e.build(QuickPod, LaunchRequest{CopySecrets: []string{"WANDB_API_KEY"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !QuickPodValue.MatchString(env[secrets.LaunchEnv]) {
+		t.Fatalf("AITK_SECRETS isn't in QuickPod's charset: %q", env[secrets.LaunchEnv])
+	}
+	t.Setenv(secrets.LaunchEnv, env[secrets.LaunchEnv])
+	state.DB.ExecContext(e.ctx, `DELETE FROM settings WHERE key LIKE 'secret.env.%'`)
+	got, err := secrets.Env(e.ctx, nil)
+	if err != nil || len(got) != 1 || got[0] != "WANDB_API_KEY=wandb-1" {
+		t.Fatalf("decoded %v %v", got, err)
+	}
+	if _, _, err := e.build(RunPod, LaunchRequest{CopySecrets: []string{"NOPE"}}); err == nil {
+		t.Fatal("an unknown secret was accepted")
+	}
+	if _, _, err := e.build(RunPod, LaunchRequest{Env: map[string]string{secrets.LaunchEnv: "x"}}); err == nil {
+		t.Fatal("AITK_SECRETS passed through env")
 	}
 }

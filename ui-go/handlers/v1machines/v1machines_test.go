@@ -30,6 +30,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/provision/vast/vastmock"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/session"
+	"github.com/geocine/aitoolkit/internal/secrets"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
@@ -619,6 +620,53 @@ func TestSendHFToken(t *testing.T) {
 	}
 	if w := call(t, h, "POST", "/v1/machines/mch_1/hf-token", "", fromRemote); w.Code == 204 {
 		t.Fatal("a remote caller without auth sent the token")
+	}
+}
+
+// Saved secrets go to a ready GPU server one PUT each, with its token; a
+// GPU server on an older release (404) is a clear 409.
+func TestSendSecrets(t *testing.T) {
+	f, h := newEnv(t)
+	type put struct{ path, body, auth string }
+	var puts []put
+	missing := false
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if missing {
+			http.NotFound(w, r)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		puts = append(puts, put{r.Method + " " + r.URL.Path, string(b), r.Header.Get("Authorization")})
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer node.Close()
+	f.relay = &provision.RelayTarget{MachineID: "mch_1", BaseURL: node.URL, Token: "node-token", Simulated: true}
+
+	if w := call(t, h, "POST", "/v1/machines/mch_1/secrets", ""); w.Code != 409 || len(puts) != 0 {
+		t.Fatalf("none saved: %d %s", w.Code, w.Body)
+	}
+	for n, v := range map[string]string{"WANDB_API_KEY": "wandb-1", "CIVITAI_TOKEN": "civ-2"} {
+		if err := secrets.Set(context.Background(), n, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := call(t, h, "POST", "/v1/machines/mch_1/secrets", `{"names":["WANDB_API_KEY"]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"sent":["WANDB_API_KEY"]`) || strings.Contains(w.Body.String(), "wandb-1") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if len(puts) != 1 || puts[0] != (put{"PUT /v1/secrets/WANDB_API_KEY", `{"value":"wandb-1"}`, "Bearer node-token"}) {
+		t.Fatalf("sent %+v", puts)
+	}
+	puts = nil
+	if w := call(t, h, "POST", "/v1/machines/mch_1/secrets", ""); w.Code != 200 || len(puts) != 2 {
+		t.Fatalf("all: %d %s %+v", w.Code, w.Body, puts)
+	}
+	if w := call(t, h, "POST", "/v1/machines/mch_1/secrets", `{"names":[]}`); w.Code != 400 {
+		t.Fatalf("empty names: %d", w.Code)
+	}
+	missing = true
+	if w := call(t, h, "POST", "/v1/machines/mch_1/secrets", ""); w.Code != 409 || !strings.Contains(w.Body.String(), "older release") {
+		t.Fatalf("older GPU server: %d %s", w.Code, w.Body)
 	}
 }
 

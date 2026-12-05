@@ -557,6 +557,9 @@ type LaunchRequest struct {
 	CopyRemote      string   `json:"copy_remote"`        // one s3 or hf remote on this server
 	CopyHFToken     bool     `json:"copy_hf_token"`
 	CopyNotify      bool     `json:"copy_notify"`
+	// CopySecrets names saved secrets (internal/secrets) the machine gets in
+	// AITK_SECRETS, for every job it runs.
+	CopySecrets []string `json:"copy_secrets"`
 	// WhenDone defaults to destroy when copy_remote is set and destroy is
 	// allowed (on QuickPod only with self_destroy_key), else keep.
 	WhenDone       WhenDone `json:"when_done"`

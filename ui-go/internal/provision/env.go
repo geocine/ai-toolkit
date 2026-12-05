@@ -14,6 +14,7 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/notify"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/secrets"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/tunnel"
 	"github.com/geocine/aitoolkit/internal/v1api"
@@ -23,6 +24,7 @@ import (
 var (
 	hfToken      = settings.HFToken
 	notifyConfig = notify.Current
+	secretValues = secrets.Values
 )
 
 // passthroughKey is what LaunchRequest.env (and a launch profile) may set:
@@ -78,7 +80,7 @@ var (
 // may never pass them.
 func reservedEnv(k string) bool {
 	switch k {
-	case "AI_TOOLKIT_AUTH", "AITK_CORS_ORIGINS", "AITK_STUDIO_URL", "AITK_MACHINE_ID", "AITK_MODE", "AITK_STUDIO_API_URL", "PORT", "PUBLIC_IPADDR":
+	case "AI_TOOLKIT_AUTH", "AITK_SECRETS", "AITK_CORS_ORIGINS", "AITK_STUDIO_URL", "AITK_MACHINE_ID", "AITK_MODE", "AITK_STUDIO_API_URL", "PORT", "PUBLIC_IPADDR":
 		return true
 	}
 	if strings.HasPrefix(k, "AITK_WHEN_DONE") || strings.HasPrefix(k, "AITK_PROVISION_") ||
@@ -156,6 +158,17 @@ func BuildEnv(ctx context.Context, req LaunchRequest, kind Kind, machineID, toke
 				env["AITK_NOTIFY_EVENTS"] = strings.Join(cfg.Events, ",")
 			}
 		}
+	}
+	if len(req.CopySecrets) > 0 {
+		vals, err := secretValues(ctx, req.CopySecrets)
+		if err != nil {
+			return nil, nil, err
+		}
+		enc, err := secrets.Encode(vals)
+		if err != nil {
+			return nil, nil, err
+		}
+		env[secrets.LaunchEnv] = enc
 	}
 	if req.WhenDone != "" && req.WhenDone != WhenKeep {
 		env["AITK_WHEN_DONE"] = string(req.WhenDone)

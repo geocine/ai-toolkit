@@ -165,10 +165,11 @@ function CreateForm({
   const extras = useLoad(
     s,
     async x => {
-      const [remotes, settings, notify] = await Promise.all([
+      const [remotes, settings, notify, secretNames] = await Promise.all([
         get<Items<Remote>>(x, '/v1/remotes').then(r => r.items, () => [] as Remote[]),
         get<Settings & { hf_token_set?: boolean; sync_remote_default?: string | null }>(x, '/v1/settings').catch(() => null),
         get<NotifyConfig>(x, '/v1/notify').catch(() => null),
+        get<Items<{ name: string }>>(x, '/v1/secrets').then(r => r.items.map(i => i.name), () => [] as string[]),
       ]);
       const usable = remotes.filter(r => r.kind === 's3' || r.kind === 'hf');
       const dflt = settings?.sync_remote_default ?? null;
@@ -177,6 +178,7 @@ function CreateForm({
         defaultRemote: dflt && usable.some(r => r.name === dflt) ? dflt : '',
         hfToken: !!settings?.hf_token_set,
         sinks: notify?.sinks.length ?? 0,
+        secrets: secretNames,
       };
     },
     [],
@@ -557,6 +559,14 @@ function CreateForm({
     if (!notifyPicked && (extras.data?.sinks ?? 0) > 0) setCopyNotify(true);
   }, [extras.data, notifyPicked]);
   const [copyHf, setCopyHf] = useState(false);
+  const [hfPicked, setHfPicked] = useState(false);
+  // a saved token goes along unless unticked: a server gets it only when created
+  useEffect(() => {
+    if (!hfPicked && extras.data?.hfToken) setCopyHf(true);
+  }, [extras.data, hfPicked]);
+  // the other secrets saved on Secrets: every one goes unless unticked
+  const [skipSecrets, setSkipSecrets] = useState<string[]>([]);
+  const copySecrets = (extras.data?.secrets ?? []).filter(n => !skipSecrets.includes(n));
   // a launch profile fills the form below and is sent as profile_id, so its
   // env (secrets included) reaches the launch without passing through here
   const profiles = useLoad(s, x => launchProfiles(x).catch(() => ({ items: [] as LaunchProfile[], default_id: null })), []);
@@ -578,7 +588,10 @@ function CreateForm({
       setRemote(pr.copy_remote);
       setRemotePicked(true);
     }
-    if (pr.copy_hf_token !== undefined) setCopyHf(pr.copy_hf_token);
+    if (pr.copy_hf_token !== undefined) {
+      setHfPicked(true);
+      setCopyHf(pr.copy_hf_token);
+    }
     if (pr.copy_notify !== undefined) {
       setCopyNotify(pr.copy_notify);
       setNotifyPicked(true);
@@ -625,11 +638,12 @@ function CreateForm({
     (kind === 'vast' ? 1 : 0) +
     (remote ? (remoteKind === 'hf' ? 7 : 10) : 0) +
     (copyHf ? 1 : 0) +
+    (copySecrets.length ? 1 : 0) +
     (copyNotify ? 2 : 0) +
     (whenDone !== 'keep' ? 2 : 0) +
     triggerEnvCount(triggers) +
     (keyDestroy && selfKey ? 1 : 0);
-  const serverChars = 200 + 2 * window.location.origin.length + window.location.pathname.length + (remote ? 600 : 0) + (copyNotify ? 300 : 0);
+  const serverChars = 200 + 2 * window.location.origin.length + window.location.pathname.length + (remote ? 600 : 0) + (copyNotify ? 300 : 0) + copySecrets.length * 120;
   const envParsed = useMemo(() => parseEnv(envText, p, { count: serverCount, chars: serverChars }), [envText, p, serverCount, serverChars]);
   const maxDisk = offer?.max_disk_gb ?? 2000;
   const diskError = diskGb < 20 || diskGb > 2000 ? 'Between 20 and 2000 GB.' : diskGb > maxDisk ? `This offer has room for ${maxDisk} GB at most.` : null;
@@ -710,6 +724,7 @@ function CreateForm({
         // with a profile, false is sent too: it must win over the profile's true
         copy_hf_token: profile ? copyHf : copyHf || undefined,
         copy_notify: profile ? copyNotify : copyNotify || undefined,
+        copy_secrets: copySecrets.length ? copySecrets : undefined,
         self_destroy_key: profile ? keyDestroy && selfKey : undefined,
         profile_id: profile?.id,
         when_done: whenDone,
@@ -1093,7 +1108,7 @@ function CreateForm({
                   )}
                 </small>
               </label>
-              {((extras.data?.sinks ?? 0) > 0 || extras.data?.hfToken) && (
+              {((extras.data?.sinks ?? 0) > 0 || extras.data?.hfToken || (extras.data?.secrets.length ?? 0) > 0) && (
                 <div className="field field-wide checks">
                   {(extras.data?.sinks ?? 0) > 0 && (
                     <label className="check">
@@ -1110,10 +1125,27 @@ function CreateForm({
                   )}
                   {extras.data?.hfToken && (
                     <label className="check">
-                      <input type="checkbox" checked={copyHf} onChange={e => setCopyHf(e.target.checked)} />
+                      <input
+                        type="checkbox"
+                        checked={copyHf}
+                        onChange={e => {
+                          setHfPicked(true);
+                          setCopyHf(e.target.checked);
+                        }}
+                      />
                       Give it this server's Hugging Face token
                     </label>
                   )}
+                  {extras.data?.secrets.map(n => (
+                    <label key={n} className="check">
+                      <input
+                        type="checkbox"
+                        checked={!skipSecrets.includes(n)}
+                        onChange={e => setSkipSecrets(list => (e.target.checked ? list.filter(x => x !== n) : [...list, n]))}
+                      />
+                      Give it your secret <code className="mono">{n}</code>
+                    </label>
+                  ))}
                 </div>
               )}
               <div className="field field-wide">

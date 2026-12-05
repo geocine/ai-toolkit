@@ -11,8 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +27,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/provision/guide"
 	"github.com/geocine/aitoolkit/internal/provision/relay"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/secrets"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/studioapi"
@@ -65,6 +69,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "POST /v1/machines/{id}/link", linkMachine)
 	httpx.Handle(mux, "GET /v1/machines/{id}/logs", machineLogs)
 	httpx.Handle(mux, "POST /v1/machines/{id}/hf-token", sendHFToken)
+	httpx.Handle(mux, "POST /v1/machines/{id}/secrets", sendSecrets)
 	// a worker dials this; its handshake is the credential (internal/tunnel)
 	httpx.Handle(mux, "GET "+tunnel.Path, tunnel.Default.ServeHTTP)
 	for _, m := range relayMethods {
@@ -533,6 +538,58 @@ func sendHFToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendSecrets gives a ready GPU server saved secrets (internal/secrets):
+// POST /v1/machines/{id}/secrets {names?} (every saved one when names is
+// left out). Its next jobs get them. 200 {sent: [names]}.
+func sendSecrets(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	var b struct {
+		Names *[]string `json:"names"`
+	}
+	if r.ContentLength != 0 && !v1api.Decode(w, r, &b) {
+		return
+	}
+	var names []string
+	if b.Names != nil {
+		if len(*b.Names) == 0 {
+			respond(w, r, v1api.Errorf(v1api.CodeInvalidRequest, "names is empty: leave it out to send every saved secret"))
+			return
+		}
+		names = *b.Names
+	}
+	vals, err := secrets.Values(r.Context(), names)
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	if len(vals) == 0 {
+		respond(w, r, v1api.Errorf(v1api.CodeConflict, "no secrets are saved on this server: add them under Secrets first"))
+		return
+	}
+	t, err := provision.Default.RelayTarget(r.Context(), r.PathValue("id"))
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	sent := make([]string, 0, len(vals))
+	for _, n := range slices.Sorted(maps.Keys(vals)) {
+		err := relay.CallJSON(r.Context(), t, http.MethodPut, "/v1/secrets/"+url.PathEscape(n), map[string]string{"value": vals[n]}, nil)
+		var ce *relay.CallError
+		if errors.As(err, &ce) && ce.Status == http.StatusNotFound && len(sent) == 0 {
+			respond(w, r, v1api.Errorf(v1api.CodeConflict, "this GPU server runs an older release that can't take secrets; create a new one to give it them at launch"))
+			return
+		}
+		if err != nil {
+			respond(w, r, err)
+			return
+		}
+		sent = append(sent, n)
+	}
+	v1api.OK(w, map[string][]string{"sent": sent})
 }
 
 // relayMachine forwards to a ready machine (internal/provision/relay).

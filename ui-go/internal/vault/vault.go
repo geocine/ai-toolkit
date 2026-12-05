@@ -136,7 +136,8 @@ type Column struct {
 var Columns = []Column{
 	{Kind: "storage", Label: "Storage keys", Table: "remotes", ID: "id", Col: "secret", Where: "1=1"},
 	{Kind: "provider_keys", Label: "GPU provider API keys", Table: "settings", ID: "key", Col: "value", Where: "key LIKE 'provision.key.%'"},
-	{Kind: "hf_token", Label: "Hugging Face token", Table: "settings", ID: "key", Col: "value", Where: "key LIKE 'secret.%'"},
+	{Kind: "hf_token", Label: "Hugging Face token", Table: "settings", ID: "key", Col: "value", Where: "key LIKE 'secret.%' AND key NOT LIKE 'secret.env.%'"},
+	{Kind: "env_secrets", Label: "Other secrets", Table: "settings", ID: "key", Col: "value", Where: "key LIKE 'secret.env.%'"},
 	{Kind: "notify", Label: "Notification addresses", Table: "settings", ID: "key", Col: "value", Where: "key = 'notify.config'"},
 	{Kind: "link_key", Label: "Download link signing key", Table: "settings", ID: "key", Col: "value", Where: "key = 'links.key'"},
 	{Kind: "profiles", Label: "Launch profile variables", Table: "launch_profiles", ID: "id", Col: "env", Where: "1=1"},

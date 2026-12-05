@@ -17,7 +17,24 @@ import { NextStep } from '../components/NextStep';
 import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Progress, useLoad } from '../components/ui';
-import { ApiError, call, get, mediaUrl, post, signedDownload, upload, url, type CaptionCatalog, type Dataset, type DatasetDetail, type DatasetItem, type Items, type Server } from '../lib/api';
+import {
+  ApiError,
+  call,
+  get,
+  mediaUrl,
+  post,
+  signedDownload,
+  upload,
+  url,
+  type CaptionCatalog,
+  type CaptionCheck,
+  type CaptionFlag,
+  type Dataset,
+  type DatasetDetail,
+  type DatasetItem,
+  type Items,
+  type Server,
+} from '../lib/api';
 import { useStudio } from '../lib/context';
 import { ago, bytes } from '../lib/format';
 import { linkVia } from '../lib/machines';
@@ -462,6 +479,8 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   const [view, setView] = useState<View>('photos');
   const [capStart, setCapStart] = useState<{ only: 'all' | 'missing'; at: number }>({ only: 'all', at: 0 });
   const [tool, setTool] = useState<Tool>(null);
+  // the photos ticked in Captions for "Recaption these" (null: the whole dataset)
+  const [capFiles, setCapFiles] = useState<string[] | null>(null);
   // a photo the gallery asked to crop (the crop editor opens on it alone)
   const [cropOnly, setCropOnly] = useState<string | null>(null);
   const [review, setReview] = useState<PhotoReview | null>(null);
@@ -649,7 +668,18 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
       ) : d && view === 'photos' ? (
         <DatasetPhotos key={rev} server={server} name={name} kindPicker onReview={setReview} show={show} onCrop={setCropOnly} />
       ) : d ? (
-        <CaptionsView key={capStart.at} server={server} d={d} busy={busy} start={capStart.only} onChange={changed} />
+        <CaptionsView
+          key={capStart.at}
+          server={server}
+          d={d}
+          busy={busy}
+          start={capStart.only}
+          onChange={changed}
+          onRecaption={files => {
+            setCapFiles(files);
+            setTool('caption');
+          }}
+        />
       ) : null}
 
       {drop.over && <DropVeil>{adding ? `Drop to add to ${name} after this upload` : `Drop to add to ${name}`}</DropVeil>}
@@ -667,7 +697,19 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           onDone={changed}
         />
       )}
-      {tool === 'caption' && d && <CaptionDialog server={server} d={d} gpus={ready.data ?? []} onClose={() => setTool(null)} onStarted={ds.reload} />}
+      {tool === 'caption' && d && (
+        <CaptionDialog
+          server={server}
+          d={d}
+          files={capFiles}
+          gpus={ready.data ?? []}
+          onClose={() => {
+            setTool(null);
+            setCapFiles(null);
+          }}
+          onStarted={ds.reload}
+        />
+      )}
       {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
       {tool === 'rename' && (
         <RenamePhotos
@@ -867,8 +909,51 @@ function DeleteDataset({ server, name, images, onClose, onExport }: { server: Se
 
 // ---- captions ----
 
-function CaptionsView({ server, d, busy, start, onChange }: { server: Server; d: Detail; busy: boolean; start: 'all' | 'missing'; onChange: () => void }) {
+/** what a captioner can do better on a second try (a missing trigger or its case is a text fix: Fix captions) */
+const RECAPTION_FLAGS: CaptionFlag[] = ['missing', 'truncated', 'hedging', 'preamble', 'duplicate'];
+
+function CaptionsView({
+  server,
+  d,
+  busy,
+  start,
+  onChange,
+  onRecaption,
+}: {
+  server: Server;
+  d: Detail;
+  busy: boolean;
+  start: 'all' | 'missing';
+  onChange: () => void;
+  onRecaption: (files: string[]) => void;
+}) {
   const [only, setOnly] = useState<'all' | 'missing'>(start);
+  // photos ticked to recaption, in the dataset's order
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const pick = (file: string, on: boolean) =>
+    setPicked(p => {
+      const next = new Set(p);
+      if (on) next.add(file);
+      else next.delete(file);
+      return next;
+    });
+  const chosen = d.items.filter(it => picked.has(it.file)).map(it => it.file);
+  const [flagging, setFlagging] = useState(false);
+  const [flagNote, setFlagNote] = useState('');
+  const pickFlagged = async () => {
+    setFlagging(true);
+    setFlagNote('');
+    try {
+      const c = await get<CaptionCheck>(server, `/v1/datasets/${enc(d.name)}/captions/check`);
+      const files = c.items.filter(it => it.flags.some(f => RECAPTION_FLAGS.includes(f))).map(it => it.file);
+      setPicked(new Set(files));
+      setFlagNote(files.length ? '' : 'No caption is flagged as cut off, hedging, a preamble or a duplicate.');
+    } catch {
+      setFlagNote("Couldn't check the captions.");
+    } finally {
+      setFlagging(false);
+    }
+  };
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -893,11 +978,44 @@ function CaptionsView({ server, d, busy, start, onChange }: { server: Server; d:
         </div>
         <input type="search" className="ds-cap-search" placeholder="Find in captions" value={q} onChange={e => setQ(e.target.value)} aria-label="Find in captions" />
       </div>
+      <div className="cap-pick-bar">
+        {chosen.length ? (
+          <>
+            <strong className="num">{plural(chosen.length, 'photo')} ticked</strong>
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => onRecaption(chosen)}>
+              <Sparkles />
+              Recaption {chosen.length === 1 ? 'it' : 'these'}
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPicked(new Set())}>
+              Clear
+            </button>
+          </>
+        ) : (
+          <span className="muted">Tick photos to recaption only those, or</span>
+        )}
+        <button type="button" className="btn btn-sm btn-ghost" disabled={flagging} onClick={pickFlagged}>
+          {flagging ? 'Checking…' : 'Tick the flagged ones'}
+        </button>
+        {shown.length > 0 && shown.some(it => !picked.has(it.file)) && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPicked(p => new Set([...p, ...shown.map(it => it.file)]))}>
+            Tick {filtered ? 'the ones shown' : 'all'}
+          </button>
+        )}
+        {flagNote && <small className="muted">{flagNote}</small>}
+      </div>
       <BulkCaptions server={server} dataset={d.name} trigger="" files={filtered ? shown.map(it => it.file) : null} locked={busy} onApplied={onChange} />
       {shown.length ? (
         <ul className="caption-list">
           {shown.map(it => (
-            <CaptionRow key={it.file} server={server} d={d} item={it} onOpen={() => setViewing({ files: shown.map(x => x.file), file: it.file })} />
+            <CaptionRow
+              key={it.file}
+              server={server}
+              d={d}
+              item={it}
+              picked={picked.has(it.file)}
+              onPick={on => pick(it.file, on)}
+              onOpen={() => setViewing({ files: shown.map(x => x.file), file: it.file })}
+            />
           ))}
         </ul>
       ) : (
@@ -926,7 +1044,7 @@ function photoPath(d: Detail, it: DatasetItem) {
   return joinServerPath(d.path, it.file);
 }
 
-function CaptionRow({ server, d, item, onOpen }: { server: Server; d: Detail; item: DatasetItem; onOpen(): void }) {
+function CaptionRow({ server, d, item, picked, onPick, onOpen }: { server: Server; d: Detail; item: DatasetItem; picked: boolean; onPick(on: boolean): void; onOpen(): void }) {
   const [text, setText] = useState(item.caption ?? '');
   const [saved, setSaved] = useState(item.caption ?? '');
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -952,7 +1070,10 @@ function CaptionRow({ server, d, item, onOpen }: { server: Server; d: Detail; it
     }
   };
   return (
-    <li className="caption-row">
+    <li className={`caption-row${picked ? ' is-picked' : ''}`}>
+      <label className="caption-row-pick" title="Recaption this one">
+        <input type="checkbox" checked={picked} onChange={e => onPick(e.target.checked)} aria-label={`Tick ${item.file} to recaption`} />
+      </label>
       <button type="button" className="caption-row-img" onClick={onOpen} aria-label={`Open ${item.file} full screen`} title="Open full screen">
         <img src={mediaUrl(server, photoPath(d, item), true)} alt="" loading="lazy" />
       </button>
@@ -1006,7 +1127,22 @@ function GpuPick({ gpus, value, onChange }: { gpus: Machine[]; value: string; on
 
 const CAPTION = 'config.process[0].caption.';
 
-function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server; d: Detail; gpus: Machine[]; onClose: () => void; onStarted: () => void }) {
+function CaptionDialog({
+  server,
+  d,
+  files,
+  gpus,
+  onClose,
+  onStarted,
+}: {
+  server: Server;
+  d: Detail;
+  /** only these photos, their captions replaced */
+  files: string[] | null;
+  gpus: Machine[];
+  onClose: () => void;
+  onStarted: () => void;
+}) {
   const [gpu, setGpu] = useState('');
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   // the captioners come from the GPU server: it runs them
@@ -1029,7 +1165,7 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
     const first = list.find(x => x.name === 'Qwen3VLCaptioner') ?? list[0];
     if (first && !list.some(x => x.name === name)) choose(first);
   }, [cat.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const count = recaption ? d.items.length : missing;
+  const count = files ? files.length : recaption ? d.items.length : missing;
 
   const start = async () => {
     if (!c || !pick) return;
@@ -1041,7 +1177,7 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
         captioner: c.name,
         model,
         prompt: c.additional_sections.includes('caption.caption_prompt') ? prompt : undefined,
-        recaption,
+        ...(files ? { files } : { recaption }),
         overrides: c.additional_sections.includes('caption.max_new_tokens') && Number(c.defaults[CAPTION + 'max_new_tokens'] ?? 0) < 384 ? { 'caption.max_new_tokens': 384 } : undefined,
       });
       onStarted();
@@ -1059,8 +1195,12 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
 
   return (
     <Dialog
-      title="Caption with a model"
-      description="The photos are copied to the GPU server and captioned there; each caption comes back here as it is written. A caption you edit here meanwhile is kept."
+      title={files ? `Recaption ${plural(files.length, 'photo')}` : 'Caption with a model'}
+      description={
+        files
+          ? 'Only the photos you ticked are copied to the GPU server; their captions are replaced as the new ones come back, and the others stay as they are. A caption you edit here meanwhile is kept.'
+          : 'The photos are copied to the GPU server and captioned there; each caption comes back here as it is written. A caption you edit here meanwhile is kept.'
+      }
       onClose={onClose}
       footer={
         <>
@@ -1069,7 +1209,7 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
           </button>
           <button className="btn btn-primary" disabled={!c || !pick || starting || !count} onClick={start}>
             <Sparkles />
-            {starting ? 'Starting…' : count ? `Caption ${plural(count, 'photo')}` : 'Nothing to caption'}
+            {starting ? 'Starting…' : count ? `${files ? 'Recaption' : 'Caption'} ${plural(count, 'photo')}` : 'Nothing to caption'}
           </button>
         </>
       }
@@ -1110,7 +1250,7 @@ function CaptionDialog({ server, d, gpus, onClose, onStarted }: { server: Server
         {c?.additional_sections.includes('caption.caption_prompt') && (
           <PromptField server={server} prompt={prompt} setPrompt={setPrompt} fallback={String(c.defaults[CAPTION + 'caption_prompt'] ?? '')} />
         )}
-        {pick && (
+        {pick && !files && (
           <label className="check field-wide">
             <input type="checkbox" checked={recaption} onChange={e => setRecaption(e.target.checked)} />
             Replace existing captions too ({d.items.length - missing} captioned now)

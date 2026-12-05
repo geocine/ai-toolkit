@@ -59,7 +59,7 @@ func remoteFaces(w http.ResponseWriter, r *http.Request, name, dir, machineID st
 	remoteMu.Unlock()
 	saveRemoteTask(name, t)
 	startRemote(name, func(ctx context.Context) error {
-		if err := copyDataset(ctx, name, dir, target, t, true); err != nil {
+		if err := copyDataset(ctx, name, dir, target, t, true, nil); err != nil {
 			return err
 		}
 		path := "/v1/datasets/" + url.PathEscape(t.Remote) + "/photos/faces"

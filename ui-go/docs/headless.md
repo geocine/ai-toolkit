@@ -157,7 +157,9 @@ with step 0 and no trainer progress yet).
 - `GET /v1/datasets/{name}/archive` → the dataset as a zip (`<name>/` + photos, captions, control images; no `_latent_cache`-style caches, no hidden `.set_aside`), streamed; the same shape the POST takes back. Signable with `POST /v1/links` for a browser download, or for another server's `datasets/{name}/import {url}`.
 - `PUT /v1/datasets/{name}/files/{file...}` body = the file's bytes → item (creates or replaces it; may contain `/`; hidden names refused)
 - `POST /v1/datasets/{name}/import {url, file?, caption?}` → `{added, files: [..], skipped: [..]}`: the server downloads an http(s) URL; a zip is unpacked like `/archive`, an image/video is saved as `file` (default: from Content-Disposition or the URL, the extension sniffed from the bytes when missing) with `caption` written beside it
-- `POST /v1/datasets/{name}/caption {captioner?, model?, prompt?, recaption?, overrides?, gpu_ids?}` → 201 Job (type `caption`, ref the dataset folder) plus `warnings`, already queued:
+- `POST /v1/datasets/{name}/caption {captioner?, model?, prompt?, recaption?, overrides?, gpu_ids?, machine_id?, files?}`
+  (`files`: caption only these photos, replacing their captions; the others stay as they are. It needs
+  `machine_id`, and an empty list is 400) → 201 Job (type `caption`, ref the dataset folder) plus `warnings`, already queued:
 - `GET /v1/datasets/{name}/captions/check?trigger=` → `{items: [{file, caption, flags}], total, flagged, counts}`:
   flags are `missing`, `no_trigger` (no `[trigger]` and no trigger word: the trainer
   prepends the word itself), `trigger_case` (`[Trigger]`, or `Jihan` for `jihan`: matched
@@ -356,6 +358,13 @@ back to the HF_TOKEN setting) are accepted on create and never returned.
   launched here copies it when the launch request has no `copy_remote`
   (`"copy_remote": ""` launches with none).
 - `PATCH /v1/settings {...}` (`hf_token` write-only) → settings
+- `GET /v1/secrets` → `{items: [{name}]}`; `PUT /v1/secrets/{name} {value}` → 204;
+  `DELETE /v1/secrets/{name}` → 204. Your own secret environment variables
+  (sealed by the vault, values never returned), given to every training and
+  caption job. Names are capitals, digits and `_`; ones the toolkit, Python,
+  CUDA or the loader read (`AITK_*`, `HF_*`, `PATH`, `LD_*`, `PYTHON*`,
+  `CUDA_*`, ...) are refused. On a GPU server a pushed value wins over the
+  launch's `env`, which wins over `AITK_SECRETS`.
 - `GET /v1/keys` → `{items: [{id, name, prefix, created_at, last_used_at}]}`;
   `POST /v1/keys {name}` → 201 `{id, name, prefix, key}` (`key` shown once);
   `DELETE /v1/keys/{id}` → 204
@@ -918,12 +927,13 @@ Machines (`{id}` is a machine id or the name of a live machine):
 - `POST /v1/machines/{id}/terminate {confirm_self?}` → Machine (`terminating`). Deletes the machine and its disk at the provider; irreversible. Sending it again while `terminating` asks the provider again (for a delete it accepted but has not carried out). On the machine this server runs on (`self`) it needs `confirm_self: true` (else 400).
 - `DELETE /v1/machines/{id}?force=1` → 204: forgets an ended machine (or a failed one that never got a provider id and is not `never_listed`; else 409, because it may still bill). `force=1` forgets it here only: it keeps running and billing at the provider.
 - `POST /v1/machines/{id}/hf-token` → 204: gives the ready machine this server's Hugging Face token (it otherwise gets one only at launch with `copy_hf_token`); 409 when this server has none. Guarded.
+- `POST /v1/machines/{id}/secrets {names?}` → `{sent}`: gives the ready machine secrets saved here (every one when `names` is left out); its next jobs get them, over what its launch set. 409 for a machine on an older release. Guarded.
 - `POST /v1/machines/{id}/link` → MachineLink: the only response with the machine's token; 409 unless the machine is `ready` and enforces its token. Guarded.
 - `GET /v1/machines/{id}/logs?tail=200` → MachineLogs (tail up to 2000 lines, text clipped to its last 256 KiB)
 
 `LaunchRequest = {provider, offer_id, max_price_per_hour, request_id?, name?,
 image?, disk_gb?, gpu_count?, cloud?, template_id?, cors_origins?,
-studio_url?, copy_remote?, copy_hf_token?, copy_notify?, when_done?,
+studio_url?, copy_remote?, copy_hf_token?, copy_notify?, copy_secrets?, when_done?,
 self_destroy_key?, env?, skip_image_check?}`:
 - `provider`, `offer_id` (from offers) and `max_price_per_hour` are required;
   `request_id` is 8-64 of `[A-Za-z0-9_-]`;
@@ -938,7 +948,8 @@ self_destroy_key?, env?, skip_image_check?}`:
   into the machine's env (`AITK_S3_*` / `AITK_HF_*`, plus `AITK_SYNC_REMOTE`
   and `AITK_AUTO_RESUME=1`); a shared-folder remote gives 400.
   `copy_hf_token` and `copy_notify` copy this server's Hugging Face token and
-  notification sinks;
+  notification sinks; `copy_secrets` names secrets saved here (`GET /v1/secrets`)
+  the machine's jobs get as environment variables (sent in `AITK_SECRETS`);
 - `when_done` (`keep`, `stop`, `destroy`) defaults to `destroy` when
   `copy_remote` is set and destroy is possible (on QuickPod only with
   `self_destroy_key`), else `keep` (with a warning when a remote is set on
