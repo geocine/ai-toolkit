@@ -1,4 +1,4 @@
-import { KeyRound, RefreshCw } from 'lucide-react';
+import { ExternalLink, KeyRound, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, type Server } from '../lib/api';
 import { perHour, pillState, providerNames, stateLabel } from '../lib/machines';
@@ -69,8 +69,7 @@ export function FindMachines({ owner, onAdopted }: { owner: Server; onAdopted: (
 
   const label = (provs?.find(p => p.kind === kind)?.label ?? (kind && providerNames[kind])) || '';
 
-  if (provs && !provs.length)
-    return <p className="quiet-note">{owner.name} has no provider key yet. Add one under Create a GPU server, then search here.</p>;
+  if (provs && !provs.length) return <p className="quiet-note">{owner.name} has no provider key yet. Add one under Create a GPU server, then search here.</p>;
 
   return (
     <div className="server-list">
@@ -91,8 +90,8 @@ export function FindMachines({ owner, onAdopted }: { owner: Server; onAdopted: (
       </div>
       {kind && (
         <p className="quiet-note">
-          Servers with an <span className="mono">aitk-</span> label on your {label} account, as {owner.name} sees them. One that is not tracked may still be
-          billing: track it here, or terminate it in the provider console.
+          Servers with an <span className="mono">aitk-</span> label on your {label} account, as {owner.name} sees them. One that is not tracked may still be billing: track it here, or terminate it in
+          the provider console.
         </p>
       )}
       <ErrorNote error={error} />
@@ -122,11 +121,14 @@ function InstanceRow({
   kind,
   owner,
   onAdopted,
+  console: consoleUrl,
 }: {
   item: ProviderInstance;
   kind: ProviderKind;
   owner: Server;
   onAdopted: (m: Machine) => void;
+  /** the provider console, linked beside Track here */
+  console?: string;
 }) {
   // QuickPod never echoes the env, and an echo can be a RunPod secret reference
   const [asking, setAsking] = useState(false);
@@ -163,7 +165,7 @@ function InstanceRow({
             <>
               Tracked on {owner.name} as <span className="mono">{i.machine_id}</span>
             </>
-          ) : (
+          ) : consoleUrl ? null : (
             'Not tracked by this server'
           )}
         </p>
@@ -192,8 +194,90 @@ function InstanceRow({
           <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => (i.token_known ? track() : setAsking(true))}>
             Track here
           </button>
+          {consoleUrl && (
+            <a className="btn btn-sm btn-ghost" href={consoleUrl} target="_blank" rel="noreferrer">
+              <ExternalLink />
+              Console
+            </a>
+          )}
         </div>
       )}
     </li>
+  );
+}
+
+type Untracked = { kind: ProviderKind; label: string; console: string; item: ProviderInstance };
+
+/**
+ * The aitk servers on the provider accounts that no server here tracks,
+ * looked for on its own every 2 minutes: they may still be billing. Nothing
+ * shows while every one is tracked (those are the cards below).
+ */
+export function UntrackedServers({
+  owner,
+  onAdopted,
+  onFound,
+}: {
+  owner: Server;
+  onAdopted: (m: Machine, owner: Server) => void;
+  /** the untracked servers, for the usage panel's billing */
+  onFound?: (items: { provider: ProviderKind; price_per_hour: number | null; status: string }[]) => void;
+}) {
+  const [found, setFound] = useState<Untracked[]>([]);
+  useEffect(() => onFound?.(found.map(f => ({ provider: f.kind, price_per_hour: f.item.price_per_hour, status: f.item.status }))), [found]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    let live = true;
+    const look = async () => {
+      try {
+        const provs = (await providers(owner)).filter(p => p.configured);
+        const lists = await Promise.all(
+          provs.map(p =>
+            instances(owner, p.kind).then(
+              items => items.filter(i => !i.machine_id && i.status !== 'terminated').map(item => ({ kind: p.kind, label: p.label, console: p.console_url, item })),
+              () => [] as Untracked[],
+            ),
+          ),
+        );
+        if (live) {
+          setFound(lists.flat());
+          setError(null);
+        }
+      } catch (e) {
+        if (live) setError(e);
+      }
+    };
+    look();
+    const t = setInterval(() => document.visibilityState === 'visible' && look(), 120_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [owner.id, owner.base, owner.token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!found.length) return error ? <ErrorNote error={error} /> : null;
+  const accounts = [...new Set(found.map(f => f.label))].join(' and ');
+  return (
+    <section className="untracked" aria-label="Servers not tracked here">
+      <p className="untracked-head">
+        {found.length === 1 ? 'A server' : `${found.length} servers`} on your {accounts} account {found.length === 1 ? "isn't" : "aren't"} tracked here, and may still be billing. Track{' '}
+        {found.length === 1 ? 'it' : 'them'} here, or terminate {found.length === 1 ? 'it' : 'them'} in the provider console.
+      </p>
+      <ul className="server-list">
+        {found.map(f => (
+          <InstanceRow
+            key={`${f.kind}/${f.item.provider_id}`}
+            item={f.item}
+            kind={f.kind}
+            owner={owner}
+            console={f.console}
+            onAdopted={m => {
+              setFound(list => list.filter(x => x !== f));
+              onAdopted(m, owner);
+            }}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }

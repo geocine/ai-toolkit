@@ -3,13 +3,13 @@
 // card per saved server added by hand. A card whose server the studio can
 // reach polls it every 5 s while the page is visible: GPU use, VRAM,
 // temperature and power (GET /v1/system) and the run it is on (GET /v1/jobs).
-import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Search, Square, Timer, Trash2 } from 'lucide-react';
+import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Square, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
-import { FindMachines } from '../components/FindMachines';
+import { UntrackedServers } from '../components/FindMachines';
 import { LogsDialog } from '../components/MachineRow';
-import { UsagePanel } from '../components/UsagePanel';
+import { UsagePanel, type UntrackedBill } from '../components/UsagePanel';
 import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, useStudio } from '../lib/context';
@@ -363,15 +363,12 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
   const tracked = useMachines(servers);
   // the server that rents: the one serving this studio
   const [creating, setCreating] = useState(false);
-  const [finding, setFinding] = useState(!!find);
   useEffect(() => {
-    // #/monitor?find=1 (from Templates): open Find once, then drop the flag
-    if (find) {
-      setFinding(true);
-      window.history.replaceState(null, '', '#/monitor');
-    }
+    // #/monitor?find=1 (from Templates): untracked servers show on their own; drop the flag
+    if (find) window.history.replaceState(null, '', '#/monitor');
   }, [find]);
   const [canFind, setCanFind] = useState(false);
+  const [untracked, setUntracked] = useState<UntrackedBill[]>([]);
   useEffect(() => {
     let live = true;
     setCanFind(false);
@@ -429,9 +426,6 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
     return out;
   }, [tracked.items, servers, modes]);
 
-  const live = tracked.items.filter(t => billing(t.machine));
-  const perHourTotal = live.reduce((n, t) => n + (t.machine.price_per_hour ?? 0), 0);
-
   return (
     <>
       <PageHeader
@@ -443,12 +437,6 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
               <BookOpen />
               Set up a template yourself
             </button>
-            {canFind && (
-              <button className="btn btn-ghost" aria-expanded={finding} onClick={() => setFinding(f => !f)}>
-                <Search />
-                Find on your account
-              </button>
-            )}
             <button className="btn btn-primary" onClick={() => go({ page: 'rent' })}>
               <Cpu />
               Create a GPU server
@@ -456,19 +444,10 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
           </>
         }
       />
-      {finding && owner && canFind && (
-        <div className="monitor-find">
-          <FindMachines key={owner.id} owner={owner} onAdopted={(m, o) => tracked.put(o.id, m)} />
-        </div>
-      )}
-      <UsagePanel owner={owner} machines={tracked.items.map(t => t.machine)} />
-      {live.length > 0 && (
-        <p className="monitor-summary num">
-          {live.length} running · {perHour(perHourTotal)} together
-        </p>
-      )}
+      {owner && canFind && <UntrackedServers key={owner.id} owner={owner} onAdopted={(m, o) => tracked.put(o.id, m)} onFound={setUntracked} />}
+      <UsagePanel owner={owner} machines={tracked.items.map(t => t.machine)} untracked={untracked} />
       {!cards.length ? (
-        <Empty icon={<Activity />}>No GPU servers yet. Create one, or find one you already run on your provider account.</Empty>
+        <Empty icon={<Activity />}>No GPU servers yet. Create one; servers you already run on your provider account show up here on their own.</Empty>
       ) : (
         <ul className="monitor-grid">
           {cards.map(c => (
@@ -498,8 +477,8 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
           onGuide={kind => go({ page: 'templates', kind })}
           onAddServer={() => {
             setCreating(false);
-            if (canFind) setFinding(true);
-            else go({ page: 'servers' });
+            // with a provider key, a server started from a template shows above as untracked
+            if (!canFind) go({ page: 'servers' });
           }}
         />
       )}

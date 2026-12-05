@@ -8601,17 +8601,17 @@ a.runs-row:hover {
   margin-left: auto;
 }
 
-/* GPU servers' usage: credit, billing, time left (components/UsagePanel.tsx) */
+/* GPU servers' usage: billing, spending, each account's credit and time left (components/UsagePanel.tsx) */
 .usage {
-  margin-bottom: 16px;
-  padding: 14px 18px;
+  margin-bottom: 20px;
 }
-.usage-total {
+.usage-top {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 36px;
+  gap: 10px 40px;
+  margin-bottom: 12px;
 }
-.usage-total > div {
+.usage-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -8620,29 +8620,104 @@ a.runs-row:hover {
   font-size: 12px;
   color: var(--text-2);
 }
-.usage-total strong {
-  font-size: 18px;
+.usage-stat strong {
+  font-size: 20px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.usage-stat.is-warn strong {
+  color: var(--warn);
+}
+.usage-stat.is-danger strong {
+  color: var(--danger);
 }
 .usage-accounts {
-  margin: 12px 0 0;
-  padding: 10px 0 0;
-  border-top: 1px solid var(--border);
-  list-style: none;
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.usage-accounts li {
+.usage-account {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  font-size: 13px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.usage-account-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 .usage-provider {
-  min-width: 90px;
+  font-size: 13px;
   font-weight: 500;
+  color: var(--text-2);
 }
-.usage-low {
+.usage-account-head strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+.usage-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--border-strong);
+  transition: width 0.4s ease;
+}
+.usage-bar.is-ok > span {
+  background: var(--ok);
+}
+.usage-bar.is-warn > span {
+  background: var(--warn);
+}
+.usage-bar.is-danger > span {
+  background: var(--danger);
+}
+.usage-account-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.usage-left.is-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.usage-left.is-danger {
   color: var(--danger);
   font-weight: 600;
+}
+.usage-topup {
+  margin-left: auto;
+  font-weight: 500;
+}
+
+/* servers on a provider account that nothing here tracks (components/FindMachines.tsx) */
+.untracked {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn) 6%, var(--surface));
+}
+.untracked-head {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+}
+.untracked .server-list {
+  margin: 0;
 }
