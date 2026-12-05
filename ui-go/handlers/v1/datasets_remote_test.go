@@ -133,6 +133,12 @@ func TestRemoteCaptionAndSend(t *testing.T) {
 	if got["a.jpg"] != "img a.jpg" || got["b.txt"] != "mine" || got["a.txt"] != "a photo of a.jpg" {
 		t.Fatalf("sent: %v", got)
 	}
+	// the GPU server deleted: "N files on m1" goes with it
+	machineGone = func(context.Context, string) string { return "was deleted" }
+	if task := e.call(t, "GET", "/v1/datasets/set", nil).json(t)["remote_task"]; task != nil {
+		t.Fatalf("a copy on a deleted GPU server still shows: %v", task)
+	}
+	machineGone = func(context.Context, string) string { return "" }
 	// again without replace: refused, the copy there is left alone
 	want(t, e.call(t, "POST", "/v1/datasets/set/send", map[string]any{"machine_id": "m1"}), 202, "")
 	if task := waitTask(t, e, "set"); task["state"] != "failed" || !strings.Contains(task["error"].(string), "already has") {

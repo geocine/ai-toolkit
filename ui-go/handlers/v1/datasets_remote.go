@@ -130,6 +130,13 @@ func remoteTaskView(ctx context.Context, name string) *RemoteTask {
 	if t == nil {
 		return nil
 	}
+	// a copy on a GPU server that was deleted went with it: "N files on X" is
+	// no longer true (a failure still shows, it says why)
+	if t.State == taskDone {
+		if g := machineGone(ctx, t.MachineID); g == "is gone" || g == "was deleted" {
+			return nil
+		}
+	}
 	remoteMu.Lock()
 	running := remoteRunning[name]
 	view := *t

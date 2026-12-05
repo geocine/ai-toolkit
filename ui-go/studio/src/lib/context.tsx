@@ -3,7 +3,8 @@
 // server: Runs lists every GPU server's runs, and a page that works on one
 // GPU server picks it itself (usePick), remembered per page.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { get, type Health, type Server } from './api';
+import { get, type Health, type Items, type Server } from './api';
+import type { Machine } from './provisionTypes';
 import { isHome } from './auth';
 import { syncPresets, type Local } from './presetSync';
 import { builtInPresets, type Preset } from './presets';
@@ -65,6 +66,37 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearInterval(every);
     };
   }, [addedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a rented GPU server that is gone (terminated, or no longer listed by the
+  // server that created it) leaves every page: it never answers again. Only
+  // when its owner answered, so a server that is down is never taken for gone.
+  const linkedKey = servers.map(s => (s.machine ? `${s.id} ${s.machine.id} ${s.machine.control}` : '')).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    const run = () => {
+      const owners = new Set(servers.flatMap(s => (s.machine ? [s.machine.control] : [])));
+      owners.forEach(id => {
+        const owner = servers.find(s => s.id === id);
+        if (!owner) return;
+        get<Items<Machine>>(owner, '/v1/machines', AbortSignal.timeout(15000)).then(
+          l => {
+            if (cancelled) return;
+            const alive = new Set(l.items.filter(m => m.status !== 'terminated').map(m => m.id));
+            setServers(list => {
+              const next = list.filter(s => !s.machine || s.machine.control !== id || alive.has(s.machine.id));
+              return next.length === list.length ? list : next;
+            });
+          },
+          () => {},
+        );
+      });
+    };
+    run();
+    const every = setInterval(run, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(every);
+    };
+  }, [linkedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [imported, setImported] = useStored<Preset[]>('aitk.studio.presets', []);
   const [edits, setEdits] = useStored<Record<string, Preset>>('aitk.studio.presetEdits', {});
   const [deleted, setDeleted] = useStored<Record<string, number>>('aitk.studio.presetDeleted', {});
