@@ -204,7 +204,7 @@ function StepSubject(props: {
               </option>
             ))}
           </Select>
-          <small>{preset.description}</small>
+          <small>{preset.description} Every setting of it can be changed for this run in step 4, Settings.</small>
         </label>
         <label className="field">
           <span>Trigger word</span>
@@ -1704,12 +1704,23 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
             </label>
             <label className="field">
               <span>Checkpoints kept there</span>
-              <Select value={keep} onChange={e => setKeep(e.target.value)} disabled={syncRemote === '-'}>
-                <option value="-1">All, to pick the best step later</option>
-                <option value="3">The newest and 3 before it</option>
-                <option value="0">Only the newest</option>
-              </Select>
-              <small>Only the newest is needed to resume.</small>
+              <input
+                className="num"
+                type="number"
+                min={1}
+                step={1}
+                value={keep === '-1' ? '' : String(Number(keep) + 1)}
+                placeholder="All"
+                onChange={e => setKeep(e.target.value === '' ? '-1' : String(Math.max(1, Math.floor(Number(e.target.value) || 1)) - 1))}
+                disabled={syncRemote === '-'}
+              />
+              <small>
+                {keep === '-1'
+                  ? 'Empty keeps all of them, to pick the best step later.'
+                  : keep === '0'
+                    ? 'Only the newest: all a resume needs.'
+                    : `The newest ${Number(keep) + 1}; older ones are deleted there.`}
+              </small>
             </label>
             <label className="check field-wide">
               <input type="checkbox" checked={autoResume} onChange={e => setAutoResume(e.target.checked)} />
