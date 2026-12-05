@@ -197,6 +197,7 @@ contacted.
 | Variable | Meaning |
 |---|---|
 | `AI_TOOLKIT_AUTH` | Bearer token for `/api`, `/v1` and `/mcp` (admin). Named, revocable keys can be added with `POST /v1/keys`. Without a token and without keys the server is open. |
+| `AITK_VAULT_KEY` | The vault's root key (32 random bytes in base64, or a passphrase of 32+ characters). Secrets are sealed with it instead of with `vault.key` beside the database; setting it moves them onto it and deletes the file. Keep a copy: without it they can't be read. In Dokploy it must also be listed in the compose file's `environment` (it is in `compose.studio.yml`). |
 | `HF_TOKEN` | Hugging Face token passed to trainers (gated base models) and the default for `hf` remotes. |
 | `AITK_CORS_ORIGINS` | Origins allowed to call the API from a browser app hosted elsewhere (the studio, a desktop webview): comma list, or `*`. Unset = same origin only. A server with no token and no API key also refuses writes (POST, PUT, PATCH, DELETE) from pages on other origins not listed here, so a website you visit cannot drive it. |
 

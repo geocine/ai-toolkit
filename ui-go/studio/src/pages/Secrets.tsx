@@ -103,8 +103,9 @@ function SecretsOn({ server }: { server: Server }) {
               backup can read them.
             </p>
             <p>
-              To move the key off the volume, set <code>AITK_VAULT_KEY</code> in the server's environment (Dokploy: the app → Environment) to this key, then redeploy. The server moves your secrets
-              onto it and deletes the file. Keep a copy of the key: without it, they can't be read.
+              To move the key off the volume, set <code>AITK_VAULT_KEY</code> in the server's environment (Dokploy: the app → Environment) and redeploy. Any 32 random bytes in base64 will do: the one
+              below is made in your browser, a new one each visit, so copy it once and keep that copy. The server moves your secrets onto it and deletes the file; nothing needs entering again. Still
+              shown after a redeploy? The variable isn&apos;t reaching the container.
             </p>
             <div className="secret-key">
               <code className="mono">{suggested}</code>

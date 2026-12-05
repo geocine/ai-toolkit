@@ -24,6 +24,10 @@ services:
     environment:
       # required: the studio holds your provider keys, so it never runs open
       AI_TOOLKIT_AUTH: ${AI_TOOLKIT_AUTH:?set AI_TOOLKIT_AUTH to a long random token}
+      # recommended: the vault's root key, kept off the data volume (Secrets
+      # page). 32 random bytes in base64 (openssl rand -base64 32); keep a copy:
+      # without it the secrets can't be read
+      AITK_VAULT_KEY: ${AITK_VAULT_KEY:-}
       # required: the public https URL GPU servers dial for their tunnel
       AITK_PUBLIC_URL: ${AITK_PUBLIC_URL:?set AITK_PUBLIC_URL, e.g. https://loraboard.com}
       # optional: GitHub sign-in for the studio. An OAuth App with callback
