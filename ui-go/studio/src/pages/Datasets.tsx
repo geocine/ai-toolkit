@@ -1241,6 +1241,18 @@ function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { serve
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   const [as, setAs] = useState(d.name);
   const [replace, setReplace] = useState(false);
+  // a dataset of that name already on the GPU server (null: none; undefined: not known)
+  const there = useLoad(
+    server,
+    s =>
+      pick && as.trim()
+        ? get<DatasetDetail>(relayed(s, pick), `/v1/datasets/${enc(as.trim())}?limit=1`).catch(e => {
+            if (e instanceof ApiError && e.status === 404) return null;
+            throw e;
+          })
+        : Promise.resolve(null),
+    [pick?.id, as.trim()],
+  );
   const [sending, setSending] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const alive = useRef(true);
@@ -1353,10 +1365,19 @@ function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { serve
                 <span>Name there</span>
                 <input value={as} onChange={e => setAs(e.target.value)} maxLength={128} />
               </label>
-              <label className="check field-wide">
-                <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
-                Replace a dataset of that name there
-              </label>
+              {there.data ? (
+                <label className="check field-wide">
+                  <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
+                  {pick.name} already has a dataset named {there.data.name} ({plural(there.data.images, 'photo')}, {there.data.captions} captioned). Replace it with this one
+                </label>
+              ) : (
+                there.error != null && (
+                  <label className="check field-wide">
+                    <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
+                    If {pick.name} already has a dataset of that name, replace it
+                  </label>
+                )
+              )}
               <p className="quiet-note field-wide">The photos and captions are copied there; the dataset stays here too.</p>
             </>
           )}
