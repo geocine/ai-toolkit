@@ -33,6 +33,7 @@ func init() {
 		op{"POST", "/v1/machines/{id}/start", "Machines", "Start a stopped machine", nil, "", 200, "object"},
 		op{"POST", "/v1/machines/{id}/terminate", "Machines", "Delete the machine and its disk at the provider (irreversible); optional body confirm_self: true when it is this server", nil, "", 200, "object"},
 		op{"DELETE", "/v1/machines/{id}", "Machines", "Forget an ended machine here (force=1 forgets a live one; it keeps billing)", []string{"force:boolean"}, "", 204, ""},
+		op{"POST", "/v1/machines/{id}/hf-token", "Machines", "Give the ready machine this server's Hugging Face token", nil, "", 204, ""},
 		op{"POST", "/v1/machines/{id}/link", "Machines", "The ready machine's URL and token, to add it as a server", nil, "", 200, "object"},
 		op{"GET", "/v1/machines/{id}/logs", "Machines", "Container log tail from the provider", []string{"tail:integer"}, "", 200, "object"},
 		op{"GET", "/v1/machines/{id}/relay/{path}", "Machines", "Relay a request to the machine (plain-http hosts)", nil, "", 200, "binary"},

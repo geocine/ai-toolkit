@@ -917,6 +917,7 @@ Machines (`{id}` is a machine id or the name of a live machine):
 - `POST /v1/machines/{id}/start` → Machine (409 unless `start` is in `actions`). Guarded.
 - `POST /v1/machines/{id}/terminate {confirm_self?}` → Machine (`terminating`). Deletes the machine and its disk at the provider; irreversible. Sending it again while `terminating` asks the provider again (for a delete it accepted but has not carried out). On the machine this server runs on (`self`) it needs `confirm_self: true` (else 400).
 - `DELETE /v1/machines/{id}?force=1` → 204: forgets an ended machine (or a failed one that never got a provider id and is not `never_listed`; else 409, because it may still bill). `force=1` forgets it here only: it keeps running and billing at the provider.
+- `POST /v1/machines/{id}/hf-token` → 204: gives the ready machine this server's Hugging Face token (it otherwise gets one only at launch with `copy_hf_token`); 409 when this server has none. Guarded.
 - `POST /v1/machines/{id}/link` → MachineLink: the only response with the machine's token; 409 unless the machine is `ready` and enforces its token. Guarded.
 - `GET /v1/machines/{id}/logs?tail=200` → MachineLogs (tail up to 2000 lines, text clipped to its last 256 KiB)
 

@@ -24,6 +24,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/provision/guide"
 	"github.com/geocine/aitoolkit/internal/provision/relay"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/tunnel"
@@ -63,6 +64,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "DELETE /v1/machines/{id}", forgetMachine)
 	httpx.Handle(mux, "POST /v1/machines/{id}/link", linkMachine)
 	httpx.Handle(mux, "GET /v1/machines/{id}/logs", machineLogs)
+	httpx.Handle(mux, "POST /v1/machines/{id}/hf-token", sendHFToken)
 	// a worker dials this; its handshake is the credential (internal/tunnel)
 	httpx.Handle(mux, "GET "+tunnel.Path, tunnel.Default.ServeHTTP)
 	for _, m := range relayMethods {
@@ -503,6 +505,34 @@ func machineLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v1api.OK(w, l)
+}
+
+// sendHFToken gives a running GPU server this server's Hugging Face token
+// (a server otherwise gets it only when it is created with copy_hf_token), so
+// a run on it can download a gated base model. 204.
+func sendHFToken(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	tok, err := settings.HFToken(r.Context())
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	if strings.TrimSpace(tok) == "" {
+		respond(w, r, v1api.Errorf(v1api.CodeConflict, "this server has no Hugging Face token: save one under Secrets first"))
+		return
+	}
+	t, err := provision.Default.RelayTarget(r.Context(), r.PathValue("id"))
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	if err := relay.CallJSON(r.Context(), t, http.MethodPatch, "/v1/settings", map[string]string{"hf_token": tok}, nil); err != nil {
+		respond(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // relayMachine forwards to a ready machine (internal/provision/relay).

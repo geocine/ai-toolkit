@@ -275,11 +275,11 @@ export function RunView({ id }: { id: string }) {
         </div>
         {j.info && <p className="run-info">{j.info}</p>}
         {j.info && /gated repo|401 Client Error|Repo model .* is gated|huggingface\.co.*(restricted|authenticated)/i.test(j.info) && (
-          <Callout kind="warn">
-            The base model is gated on Hugging Face, and this GPU server has no token that may download it. Accept the model&apos;s license on its Hugging Face page, save your token under{' '}
-            <a href={href({ page: 'secrets' })}>Secrets</a>, then create a GPU server with &ldquo;Give it this server&apos;s Hugging Face token&rdquo; ticked (a server gets the token when it&apos;s
-            created) and start the run there.
-          </Callout>
+          <GatedModel
+            server={server}
+            denied={/\b403\b|not in the authorized list|awaiting a review/i.test(j.info)}
+            onStart={j.state === 'queued' || j.state === 'running' ? undefined : () => act('start')}
+          />
         )}
         <ErrorNote error={error} />
         <dl className="card facts run-facts">
@@ -669,5 +669,77 @@ function TryIt({ server, checkpoint, arch }: { server: Server; checkpoint: Check
       <Sparkles />
       Try it
     </button>
+  );
+}
+
+/**
+ * A run that could not download its gated base model. A rented GPU server
+ * gets the Hugging Face token only when it is created, so one made before the
+ * token was saved (or without "Give it this server's token") has none: give
+ * it the token here and start again. A 403 is the license instead: the token
+ * reached Hugging Face, but the account has not accepted the model's terms.
+ */
+function GatedModel({ server, denied, onStart }: { server: Server; denied: boolean; onStart?: () => void }) {
+  const { home } = useStudio();
+  const machine = server.machine;
+  const owner = machine && home && home.id !== server.id ? home : null;
+  const hf = useLoad(owner, s => get<{ hf_token_set: boolean }>(s, '/v1/settings'), []);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const has = !!hf.data?.hf_token_set;
+
+  const send = async () => {
+    if (!owner || !machine) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await call(owner, 'POST', `/v1/machines/${encodeURIComponent(machine.id)}/hf-token`);
+      setSent(true);
+      onStart?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (denied)
+    return (
+      <Callout kind="warn">
+        Hugging Face refused the token: its account hasn&apos;t been granted this model. Open the model&apos;s page on Hugging Face while signed in, accept its license (some need approval), then start
+        again.
+      </Callout>
+    );
+  if (sent)
+    return (
+      <Callout kind="ok">
+        {server.name} has your Hugging Face token now{onStart ? ', and the run is starting again' : ''}. If it still fails, accept the model&apos;s license on its Hugging Face page with the same
+        account.
+      </Callout>
+    );
+  return (
+    <Callout kind="warn">
+      <p>
+        The base model is gated on Hugging Face, and {server.name} has no token that may download it
+        {machine ? ' (a GPU server gets your token only when it is created, so one made before you saved it has none)' : ''}. Accept the model&apos;s license on its Hugging Face page too.
+      </p>
+      {owner && has ? (
+        <p>
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={send}>
+            {busy ? 'Sending…' : onStart ? `Give ${server.name} your token and start again` : `Give ${server.name} your token`}
+          </button>
+        </p>
+      ) : owner && hf.data ? (
+        <p>
+          Save your token under <a href={href({ page: 'secrets' })}>Secrets</a> first, then come back here to give it to {server.name}.
+        </p>
+      ) : !machine ? (
+        <p>
+          Save your token under <a href={href({ page: 'secrets' })}>Secrets</a> on this server, then start again.
+        </p>
+      ) : null}
+      <ErrorNote error={error} />
+    </Callout>
   );
 }

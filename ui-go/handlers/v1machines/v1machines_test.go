@@ -2,8 +2,10 @@ package v1machines
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -28,7 +30,9 @@ import (
 	"github.com/geocine/aitoolkit/internal/provision/vast/vastmock"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/session"
+	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
+	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/studioapi"
 	"github.com/geocine/aitoolkit/internal/testutil"
 	"github.com/geocine/aitoolkit/internal/v1api"
@@ -41,6 +45,7 @@ type fakeManager struct {
 	calls       []string
 	err         error
 	created     bool
+	relay       *provision.RelayTarget
 	query       provision.OfferQuery
 	launch      provision.LaunchRequest
 	origin      string
@@ -147,6 +152,9 @@ func (f *fakeManager) Logs(_ context.Context, id string, tail int) (provision.Ma
 }
 func (f *fakeManager) RelayTarget(_ context.Context, id string) (provision.RelayTarget, error) {
 	f.id = id
+	if f.relay != nil {
+		return *f.relay, f.note("RelayTarget")
+	}
 	return provision.RelayTarget{MachineID: id, BaseURL: "http://127.0.0.1:1"}, f.note("RelayTarget")
 }
 func (f *fakeManager) Run(context.Context) {}
@@ -569,6 +577,48 @@ func TestRelayNotReady(t *testing.T) {
 	f.err = v1api.Errorf(v1api.CodeConflict, "x isn't ready yet")
 	if w := call(t, h, "GET", "/v1/machines/mch_1/relay/v1/system", ""); w.Code != 409 || f.id != "mch_1" {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// A ready GPU server gets this server's Hugging Face token over the relay,
+// with its own token; with no token saved here it is 409 and nothing is sent.
+func TestSendHFToken(t *testing.T) {
+	f, h := newEnv(t)
+	var got struct{ auth, method, path, body string }
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.auth, got.method, got.path, got.body = r.Header.Get("Authorization"), r.Method, r.URL.Path, string(b)
+		w.Write([]byte(`{}`))
+	}))
+	defer node.Close()
+	f.relay = &provision.RelayTarget{MachineID: "mch_1", BaseURL: node.URL, Token: "node-token", Simulated: true}
+	// upstream's database: the token's fallback row
+	db, err := sql.Open("sqlite", store.FileURI(filepath.Join(testutil.TempDir(t), "aitk_db.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE "Settings" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "key" TEXT NOT NULL UNIQUE, "value" TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	old := store.DB
+	store.DB = db
+	t.Cleanup(func() { db.Close(); store.DB = old })
+	settings.Flush()
+
+	if w := call(t, h, "POST", "/v1/machines/mch_1/hf-token", ""); w.Code != 409 || got.path != "" {
+		t.Fatalf("no token: %d %s (sent %+v)", w.Code, w.Body, got)
+	}
+	if err := state.SetSetting(context.Background(), settings.HFSecret, "hf_studio_token"); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, "POST", "/v1/machines/mch_1/hf-token", ""); w.Code != 204 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if got.method != "PATCH" || got.path != "/v1/settings" || got.body != `{"hf_token":"hf_studio_token"}` || got.auth != "Bearer node-token" {
+		t.Fatalf("sent %+v", got)
+	}
+	if w := call(t, h, "POST", "/v1/machines/mch_1/hf-token", "", fromRemote); w.Code == 204 {
+		t.Fatal("a remote caller without auth sent the token")
 	}
 }
 
