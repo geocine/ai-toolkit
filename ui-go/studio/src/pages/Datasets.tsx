@@ -164,35 +164,85 @@ const safeName = (raw: string) =>
     .slice(0, 128);
 
 /** Takes dropped files (or folders), and offers a picker for photos, captions and zips. */
-function useDrop(onFiles: (f: File[]) => void) {
+/**
+ * Files dropped (or picked) for onFiles. whole: anywhere in the window (the
+ * sidebar, the margins, over the gallery or a dialog), so a drop is never
+ * missed and the browser never opens the file in the tab instead; else on
+ * the element the props go on.
+ */
+function useDrop(onFiles: (f: File[]) => void, whole = false) {
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  const has = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
-  const props = {
-    onDragEnter: (e: DragEvent) => {
+  const take = useRef(onFiles);
+  take.current = onFiles;
+  useEffect(() => {
+    if (!whole) return;
+    const has = (e: globalThis.DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+    const enter = (e: globalThis.DragEvent) => {
       if (!has(e)) return;
       e.preventDefault();
       depth.current++;
       setOver(true);
-    },
-    onDragOver: (e: DragEvent) => has(e) && e.preventDefault(),
-    onDragLeave: (e: DragEvent) => {
+    };
+    const overIt = (e: globalThis.DragEvent) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+    };
+    const leave = (e: globalThis.DragEvent) => {
       if (!has(e)) return;
       if (--depth.current <= 0) {
         depth.current = 0;
         setOver(false);
       }
-    },
-    onDrop: async (e: DragEvent) => {
+    };
+    const dropIt = async (e: globalThis.DragEvent) => {
       if (!has(e)) return;
       e.preventDefault();
       depth.current = 0;
       setOver(false);
-      const fs = usable(await fromDrop(e.dataTransfer));
-      if (fs.length) onFiles(fs);
-    },
-  };
+      const fs = usable(await fromDrop(e.dataTransfer!));
+      if (fs.length) take.current(fs);
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragover', overIt);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', dropIt);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragover', overIt);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', dropIt);
+    };
+  }, [whole]);
+  const has = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const props = whole
+    ? {}
+    : {
+        onDragEnter: (e: DragEvent) => {
+          if (!has(e)) return;
+          e.preventDefault();
+          depth.current++;
+          setOver(true);
+        },
+        onDragOver: (e: DragEvent) => has(e) && e.preventDefault(),
+        onDragLeave: (e: DragEvent) => {
+          if (!has(e)) return;
+          if (--depth.current <= 0) {
+            depth.current = 0;
+            setOver(false);
+          }
+        },
+        onDrop: async (e: DragEvent) => {
+          if (!has(e)) return;
+          e.preventDefault();
+          depth.current = 0;
+          setOver(false);
+          const fs = usable(await fromDrop(e.dataTransfer));
+          if (fs.length) onFiles(fs);
+        },
+      };
   const picker = (
     <input
       ref={input}
@@ -421,8 +471,17 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   const [adding, setAdding] = useState<[number, number] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  // files dropped while an upload runs wait their turn instead of being dropped
+  const uploading = useRef(false);
+  const queued = useRef<File[][]>([]);
+  const [waiting, setWaiting] = useState(0);
   const add = async (files: File[]) => {
-    if (adding) return;
+    if (uploading.current) {
+      queued.current.push(files);
+      setWaiting(queued.current.reduce((n, f) => n + f.length, 0));
+      return;
+    }
+    uploading.current = true;
     setError(null);
     setNote(null);
     setAdding([0, 1]);
@@ -433,10 +492,14 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
     } catch (e) {
       setError(e);
     } finally {
+      uploading.current = false;
       setAdding(null);
+      const next = queued.current.shift();
+      setWaiting(queued.current.reduce((n, f) => n + f.length, 0));
+      if (next) add(next);
     }
   };
-  const drop = useDrop(add);
+  const drop = useDrop(add, true);
   const exportZip = async () => {
     setError(null);
     try {
@@ -552,9 +615,10 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           </button>
         </div>
         <div className="ds-tools">
-          <button className="btn" onClick={drop.choose} disabled={!!adding}>
+          {/* more can be added during an upload: they wait their turn */}
+          <button className="btn" onClick={drop.choose}>
             <Upload />
-            {adding ? `Uploading ${Math.round((adding[0] / Math.max(1, adding[1])) * 100)}%` : 'Add photos'}
+            {adding ? `Uploading ${Math.round((adding[0] / Math.max(1, adding[1])) * 100)}%${waiting ? ` · ${waiting} waiting` : ''}` : 'Add photos'}
           </button>
           <button className="btn" onClick={() => setTool('crop')} disabled={!images || busy}>
             <Crop />
@@ -587,7 +651,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
         <CaptionsView key={capStart.at} server={server} d={d} busy={busy} start={capStart.only} onChange={changed} />
       ) : null}
 
-      {drop.over && <DropVeil>Drop to add to {name}</DropVeil>}
+      {drop.over && <DropVeil>{adding ? `Drop to add to ${name} after this upload` : `Drop to add to ${name}`}</DropVeil>}
       {(tool === 'crop' || cropOnly) && d && (
         <CropStudio
           server={server}
