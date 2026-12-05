@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Info, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crop, Info, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PhotoGroup } from '../lib/photoTypes';
@@ -22,6 +22,8 @@ export type LightboxProps = {
   busy?: boolean;
   groups?: PhotoGroup[];
   canCompare?(file: string): boolean;
+  /** Offer Crop (stored photos): onAction('crop') opens the crop editor on it. */
+  canCrop?: boolean;
 };
 
 export function PhotoLightbox(p: LightboxProps) {
@@ -59,7 +61,7 @@ export function PhotoLightbox(p: LightboxProps) {
   const act = (a: PhotoAction) => {
     if (!photo || busy) return;
     p.onAction(a, photo.file);
-    if (a === 'compare') onFile(null);
+    if (a === 'compare' || a === 'crop') onFile(null);
   };
 
   useEffect(() => {
@@ -94,6 +96,7 @@ export function PhotoLightbox(p: LightboxProps) {
       else if (k === '0') stage.current?.fit();
       else if (k === '1') stage.current?.actual();
       else if (k === 'i') setInfo(v => !v);
+      else if (k === 'c' && p.canCrop && photo?.stored && !leftOut) act('crop');
       else if (k === 'x' || k === 'delete') leftOut ? putBack() : leaveOut();
       else if (k === 'k' && hasWarn && !leftOut) act(it?.decision === 'keep' ? 'unkeep' : 'keep');
       else return;
@@ -138,6 +141,11 @@ export function PhotoLightbox(p: LightboxProps) {
               <Maximize />
             </button>
           </div>
+          {p.canCrop && photo.stored && !leftOut && (
+            <button type="button" className="lb-btn" onClick={() => act('crop')} disabled={busy} aria-label="Crop (C)" title="Crop (C)">
+              <Crop />
+            </button>
+          )}
           <button type="button" className={info ? 'lb-btn is-on' : 'lb-btn'} onClick={() => setInfo(v => !v)} aria-pressed={info} aria-label="Details (I)" title="Details (I)">
             <Info />
           </button>
@@ -217,7 +225,14 @@ export function PhotoLightbox(p: LightboxProps) {
               )}
             </div>
             <p className="lb-keys muted">
-              <kbd>←</kbd> <kbd>→</kbd> step · wheel or <kbd>+</kbd> <kbd>−</kbd> zoom, drag to pan · <kbd>0</kbd> fit · <kbd>1</kbd> actual size · <kbd>I</kbd> details · <kbd>Esc</kbd> close
+              <kbd>←</kbd> <kbd>→</kbd> step · wheel or <kbd>+</kbd> <kbd>−</kbd> zoom, drag to pan · <kbd>0</kbd> fit · <kbd>1</kbd> actual size · <kbd>I</kbd> details
+              {p.canCrop ? (
+                <>
+                  {' '}
+                  · <kbd>C</kbd> crop
+                </>
+              ) : null}{' '}
+              · <kbd>Esc</kbd> close
             </p>
           </aside>
         )}

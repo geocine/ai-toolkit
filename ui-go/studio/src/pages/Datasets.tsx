@@ -5,12 +5,13 @@
 // (drop them anywhere), crop, caption with a model on a GPU server, train on
 // a GPU server, export as a zip.
 import { ArrowLeft, ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { BulkCaptions } from '../components/BulkCaptions';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { Confirm, Dialog } from '../components/Dialog';
 import { fromDrop } from '../components/Dropzone';
 import { Menu } from '../components/Menu';
+import { CropStudio } from '../components/CropStudio';
 import { NextStep } from '../components/NextStep';
 import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
@@ -410,6 +411,8 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   const [view, setView] = useState<View>('photos');
   const [capStart, setCapStart] = useState<{ only: 'all' | 'missing'; at: number }>({ only: 'all', at: 0 });
   const [tool, setTool] = useState<Tool>(null);
+  // a photo the gallery asked to crop (the crop editor opens on it alone)
+  const [cropOnly, setCropOnly] = useState<string | null>(null);
   const [review, setReview] = useState<PhotoReview | null>(null);
   const [skipped, setSkipped] = useStored<string[]>(`aitk.studio.skip.${name}`, []);
   const ready = useLoad(server, s => machines(s, true).then(list => list.filter(m => m.status === 'ready')), []);
@@ -579,13 +582,26 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           </span>
         </button>
       ) : d && view === 'photos' ? (
-        <DatasetPhotos key={rev} server={server} name={name} kindPicker onReview={setReview} show={show} />
+        <DatasetPhotos key={rev} server={server} name={name} kindPicker onReview={setReview} show={show} onCrop={setCropOnly} />
       ) : d ? (
         <CaptionsView key={capStart.at} server={server} d={d} busy={busy} start={capStart.only} onChange={changed} />
       ) : null}
 
       {drop.over && <DropVeil>Drop to add to {name}</DropVeil>}
-      {tool === 'crop' && d && <CropDialog server={server} d={d} onClose={() => setTool(null)} onDone={changed} />}
+      {(tool === 'crop' || cropOnly) && d && (
+        <CropStudio
+          server={server}
+          dataset={d.name}
+          items={d.items}
+          pathOf={it => photoPath(d, it)}
+          only={cropOnly ?? undefined}
+          onClose={() => {
+            setTool(null);
+            setCropOnly(null);
+          }}
+          onDone={changed}
+        />
+      )}
       {tool === 'caption' && d && <CaptionDialog server={server} d={d} gpus={ready.data ?? []} onClose={() => setTool(null)} onStarted={ds.reload} />}
       {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
       {tool === 'rename' && (
@@ -877,185 +893,6 @@ function CaptionRow({ server, d, item }: { server: Server; d: Detail; item: Data
         />
         <ErrorNote error={error} />
       </div>
-    </li>
-  );
-}
-
-// ---- crop ----
-
-const SIZES: { label: string; w: number; h: number }[] = [
-  { label: '1024 × 1024 (square)', w: 1024, h: 1024 },
-  { label: '832 × 1216 (portrait, SDXL/Flux)', w: 832, h: 1216 },
-  { label: '1216 × 832 (landscape, SDXL/Flux)', w: 1216, h: 832 },
-  { label: '896 × 1152 (portrait)', w: 896, h: 1152 },
-  { label: '1152 × 896 (landscape)', w: 1152, h: 896 },
-  { label: '768 × 1024 (3:4)', w: 768, h: 1024 },
-  { label: '1024 × 768 (4:3)', w: 1024, h: 768 },
-  { label: '512 × 512 (SD 1.5)', w: 512, h: 512 },
-];
-
-type Win = { cx: number; cy: number; s: number; skip: boolean };
-
-/** The largest window of aspect a (w/h) inside a photo of aspect pa, as fractions. */
-function fitWindow(pa: number, a: number): [number, number] {
-  return pa > a ? [a / pa, 1] : [1, pa / a];
-}
-
-function windowRect(pa: number, a: number, w: Win) {
-  const [fw, fh] = fitWindow(pa, a);
-  const ww = fw * w.s;
-  const wh = fh * w.s;
-  const x = Math.min(Math.max(w.cx - ww / 2, 0), 1 - ww);
-  const y = Math.min(Math.max(w.cy - wh / 2, 0), 1 - wh);
-  return { x, y, w: ww, h: wh };
-}
-
-function CropDialog({ server, d, onClose, onDone }: { server: Server; d: Detail; onClose: () => void; onDone: () => void }) {
-  const [size, setSize] = useState('0');
-  const [cw, setCw] = useState(1024);
-  const [ch, setCh] = useState(1024);
-  const [scale, setScale] = useState(true);
-  const preset = size === 'custom' ? null : SIZES[Number(size)];
-  const W = preset ? preset.w : cw;
-  const H = preset ? preset.h : ch;
-  const aspect = W / Math.max(1, H);
-  const photos = useMemo(() => d.items.filter(it => it.width && it.height), [d.items]);
-  const [wins, setWins] = useState<Record<string, Win>>({});
-  const win = (f: string): Win => wins[f] ?? { cx: 0.5, cy: 0.5, s: 1, skip: false };
-  const setWin = (f: string, p: Partial<Win>) => setWins(v => ({ ...v, [f]: { ...win(f), ...p } }));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const todo = photos.filter(it => !win(it.file).skip);
-  const setAll = (skip: boolean) => setWins(v => Object.fromEntries(photos.map(it => [it.file, { ...(v[it.file] ?? { cx: 0.5, cy: 0.5, s: 1 }), skip }])));
-
-  const apply = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const crops = todo.map(it => {
-        const r = windowRect(it.width! / it.height!, aspect, win(it.file));
-        return { file: it.file, x: r.x, y: r.y, w: r.w, h: r.h, ...(scale ? { width: W, height: H } : {}) };
-      });
-      await post(server, `/v1/datasets/${enc(d.name)}/photos/fix`, { ops: [{ op: 'crop', crops }], apply: true });
-      onDone();
-      onClose();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog
-      title="Crop"
-      description="Drag a photo to move its frame; scroll on it to zoom. Each original is kept aside, so a crop can be put back from the photo checks."
-      wide
-      onClose={onClose}
-      footer={
-        <>
-          <span className="muted num ds-foot-note">
-            {todo.length} of {photos.length} photos
-          </span>
-          <button className="btn btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" disabled={busy || !todo.length} onClick={apply}>
-            <Crop />
-            {busy ? 'Cropping…' : `Crop ${todo.length}`}
-          </button>
-        </>
-      }
-    >
-      <div className="crop-controls">
-        <label className="field">
-          <span>Size</span>
-          <Select value={size} onChange={e => setSize(e.target.value)}>
-            {SIZES.map((s, i) => (
-              <option key={s.label} value={String(i)}>
-                {s.label}
-              </option>
-            ))}
-            <option value="custom">Custom</option>
-          </Select>
-        </label>
-        {size === 'custom' && (
-          <div className="field crop-custom">
-            <span>Width × height</span>
-            <div className="row">
-              <input className="num" type="number" min={64} max={8192} value={cw} onChange={e => setCw(Math.max(1, Number(e.target.value) || 1))} aria-label="Width" />
-              <span>×</span>
-              <input className="num" type="number" min={64} max={8192} value={ch} onChange={e => setCh(Math.max(1, Number(e.target.value) || 1))} aria-label="Height" />
-            </div>
-          </div>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={scale} onChange={e => setScale(e.target.checked)} />
-          Scale to {W} × {H} (off: keep the cropped pixels)
-        </label>
-        <span className="row crop-all">
-          <button className="btn btn-sm btn-ghost" onClick={() => setAll(false)}>
-            Select all
-          </button>
-          <button className="btn btn-sm btn-ghost" onClick={() => setAll(true)}>
-            Select none
-          </button>
-        </span>
-      </div>
-      <ErrorNote error={error} />
-      <ul className="crop-grid">
-        {photos.map(it => (
-          <CropTile key={it.file} src={mediaUrl(server, photoPath(d, it), true)} item={it} aspect={aspect} win={win(it.file)} onChange={p => setWin(it.file, p)} />
-        ))}
-      </ul>
-    </Dialog>
-  );
-}
-
-function CropTile({ src, item, aspect, win, onChange }: { src: string; item: DatasetItem; aspect: number; win: Win; onChange: (p: Partial<Win>) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
-  const pa = item.width! / item.height!;
-  const r = windowRect(pa, aspect, win);
-  const down = (e: RPointerEvent) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    // start from where the frame is drawn (it may be clamped)
-    drag.current = { x: e.clientX, y: e.clientY, cx: r.x + r.w / 2, cy: r.y + r.h / 2 };
-  };
-  const move = (e: RPointerEvent) => {
-    const s = drag.current;
-    const b = box.current?.getBoundingClientRect();
-    if (!s || !b) return;
-    const cx = Math.min(Math.max(s.cx + (e.clientX - s.x) / b.width, r.w / 2), 1 - r.w / 2);
-    const cy = Math.min(Math.max(s.cy + (e.clientY - s.y) / b.height, r.h / 2), 1 - r.h / 2);
-    onChange({ cx, cy });
-  };
-  // the wheel zooms the frame, so the page must not scroll under it: React's
-  // wheel listener is passive, a native one can prevent the scroll
-  const zoom = useRef((e: WheelEvent) => void e);
-  zoom.current = (e: WheelEvent) => {
-    e.preventDefault();
-    onChange({ s: Math.min(1, Math.max(0.3, win.s * (e.deltaY > 0 ? 1.06 : 1 / 1.06))) });
-  };
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const on = (e: WheelEvent) => zoom.current(e);
-    el.addEventListener('wheel', on, { passive: false });
-    return () => el.removeEventListener('wheel', on);
-  }, []);
-  return (
-    <li className={win.skip ? 'crop-tile is-skipped' : 'crop-tile'}>
-      <div ref={box} className="crop-box" style={{ aspectRatio: `${item.width} / ${item.height}` }} onPointerDown={down} onPointerMove={move} onPointerUp={() => (drag.current = null)}>
-        <img src={src} alt="" draggable={false} loading="lazy" />
-        {!win.skip && <div className="crop-window" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }} />}
-      </div>
-      <label className="check crop-tile-foot">
-        <input type="checkbox" checked={!win.skip} onChange={e => onChange({ skip: !e.target.checked })} />
-        <span className="ellipsis" title={item.file}>
-          {item.file}
-        </span>
-      </label>
     </li>
   );
 }

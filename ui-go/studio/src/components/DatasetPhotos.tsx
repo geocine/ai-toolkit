@@ -35,6 +35,7 @@ export function DatasetPhotos({
   kindPicker,
   onReview,
   show,
+  onCrop,
 }: {
   server: Server;
   name: string;
@@ -44,6 +45,8 @@ export function DatasetPhotos({
   onReview?: (r: PhotoReview) => void;
   /** A filter asked for from outside: applied, then the grid is scrolled to. */
   show?: { filter: PhotoFilter; at: number };
+  /** Crop one photo (the gallery's Crop): the page opens its crop editor on it. */
+  onCrop?: (file: string) => void;
 }) {
   const resKey = (resolution ?? []).join(',');
   const detail = useLoad(server, s => get<DatasetDetail>(s, `/v1/datasets/${encodeURIComponent(name)}?limit=1`), [name]);
@@ -163,6 +166,7 @@ export function DatasetPhotos({
     else if (a === 'keep' || a === 'intended') run(() => settings({ decisions: { [file]: a } }));
     else if (a === 'unkeep' || a === 'unintend') run(() => settings({ decisions: { [file]: null } }));
     else if (a === 'reference') run(() => settings({ reference: file }));
+    else if (a === 'crop') onCrop?.(file);
     else if (a === 'compare') {
       const other = partnerOf(
         review.items.find(i => i.file === file),
@@ -257,7 +261,9 @@ export function DatasetPhotos({
         />
       )}
       <ErrorNote error={error} />
-      {photos.length > 0 && <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} groups={review.groups} picking={!!pick} />}
+      {photos.length > 0 && (
+        <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} groups={review.groups} picking={!!pick} canCrop={!!onCrop} />
+      )}
       <DecidePairs review={review} photos={photos} onToggle={f => leaveOut([f])} onCompare={(x, y) => setCompare([x, y])} busy={busy} />
       {review.set_aside.length > 0 && (
         <details className="photo-aside">

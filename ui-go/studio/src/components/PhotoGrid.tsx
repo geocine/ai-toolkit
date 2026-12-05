@@ -26,7 +26,7 @@ export type GridPhoto = {
   reason?: string;
   stored: boolean;
 };
-export type PhotoAction = 'leave_out' | 'restore' | 'keep' | 'unkeep' | 'intended' | 'unintend' | 'reference' | 'compare';
+export type PhotoAction = 'leave_out' | 'restore' | 'keep' | 'unkeep' | 'intended' | 'unintend' | 'reference' | 'compare' | 'crop';
 export type PhotoFilter = PhotoFlag | 'flagged' | null;
 
 // The labels of internal/photocheck/flags.go Catalog (they read inside
@@ -355,6 +355,8 @@ export function PhotoGrid(p: {
   picking?: boolean;
   /** Whether "Compare with" can show a partner (default: always). */
   canCompare?(file: string): boolean;
+  /** Offer Crop in the gallery (stored photos): onAction('crop'). */
+  canCrop?: boolean;
 }) {
   const shown = p.photos.filter(x => matches(x, p.filter));
   const [open, setOpen] = useState<string | null>(null);
