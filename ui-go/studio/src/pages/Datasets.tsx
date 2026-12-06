@@ -4,7 +4,7 @@
 // captions beside them, and the tools as actions on it: add photos or a zip
 // (drop them anywhere), crop, caption with a model on a GPU server, train on
 // a GPU server, export as a zip.
-import { ArrowLeft, ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { BulkCaptions } from '../components/BulkCaptions';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
@@ -567,10 +567,6 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   return (
     <div className={drop.over ? 'ds-page is-over' : 'ds-page'} {...drop.props}>
       {drop.picker}
-      <a className="back-link" href={href({ page: 'datasets' })}>
-        <ArrowLeft />
-        Datasets
-      </a>
       <PageHeader
         title={name}
         description={d ? `${plural(images, 'photo')} · ${captioned >= images && images ? 'all captioned' : `${captioned} captioned`} · ${bytes(d.size)}` : undefined}

@@ -1,6 +1,7 @@
 import {
   Activity,
   Bell,
+  ChevronRight,
   BookOpen,
   Database,
   Images,
@@ -192,6 +193,7 @@ function Shell() {
         {menu && <div className="scrim" onClick={() => setMenu(false)} aria-hidden />}
         <main className="main">
           <div className="page" key={route.page + (route.page === 'run' ? route.id : '')}>
+            <Crumbs route={route} />
             {route.page !== 'lifecycle' && <LifeBanner />}
             {route.page === 'runs' && <Runs />}
             {route.page === 'run' && <RunRoute id={route.id} on={route.on} />}
@@ -374,4 +376,46 @@ function StorageRoute({ servers, home }: { servers: Server[]; home: Server | nul
   const { server, setPick } = usePick('storage', servers, home);
   if (!server) return <PageHeader title="Storage" description="Add a server first: storage is set on a server." />;
   return <Storage key={server.id} server={server} picker={servers.length > 1 ? <ServerPicker label="On" servers={servers} value={server} onChange={setPick} /> : null} />;
+}
+
+/**
+ * A page's parents, so no page stands alone: a run and New run sit under
+ * Runs, a dataset under Datasets, renting and everything about GPU servers
+ * under GPU servers. Top-level pages (in the sidebar on their own) have none.
+ */
+function crumbsFor(r: Route): { label: string; route: Route }[] {
+  const gpus = { label: 'GPU servers', route: { page: 'monitor' } as Route };
+  switch (r.page) {
+    case 'run':
+    case 'new':
+      return [{ label: 'Runs', route: { page: 'runs' } }];
+    case 'datasets':
+      return r.name ? [{ label: 'Datasets', route: { page: 'datasets' } }] : [];
+    case 'presets':
+      return r.edit ? [{ label: 'Presets', route: { page: 'presets' } }] : [];
+    case 'rent':
+    case 'profiles':
+    case 'lifecycle':
+      return [gpus];
+    case 'templates':
+      return r.kind ? [gpus, { label: 'Templates', route: { page: 'templates' } }] : [gpus];
+  }
+  return [];
+}
+
+function Crumbs({ route }: { route: Route }) {
+  const trail = crumbsFor(route);
+  if (!trail.length) return null;
+  return (
+    <nav aria-label="Breadcrumb">
+      <ol className="crumbs">
+        {trail.map(c => (
+          <li key={c.label}>
+            <a href={href(c.route)}>{c.label}</a>
+            <ChevronRight aria-hidden />
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
 }

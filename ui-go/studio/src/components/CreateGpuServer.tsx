@@ -784,6 +784,7 @@ function CreateForm({
   return (
     <Dialog
       wide
+      xl
       inline={page}
       title={page ? 'Rent a GPU' : 'Create a GPU server'}
       description={

@@ -3356,6 +3356,11 @@ a.runs-row:hover {
   width: min(720px, 100%);
 }
 
+/* follows the content: as wide as the window allows, up to a page's width */
+.dialog-xl {
+  width: min(1080px, 100%);
+}
+
 .dialog-head {
   display: flex;
   align-items: flex-start;
@@ -8999,4 +9004,35 @@ a.runs-row:hover {
 .info-tip-pop.to-left {
   left: auto;
   right: -8px;
+}
+
+/* where a page sits: its parents, each a link (App.tsx crumbsFor) */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.crumbs li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.crumbs a {
+  color: var(--text-2);
+  text-decoration: none;
+}
+.crumbs a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.crumbs svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
 }
