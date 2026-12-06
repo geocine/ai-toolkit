@@ -839,6 +839,7 @@ function CreateForm({
 
         {p && (
           <>
+            <div className="provider-row">
             <div className="field">
               <span>Provider</span>
               <div className="seg" role="radiogroup" aria-label="Provider">
@@ -870,7 +871,6 @@ function CreateForm({
                 </details>
               )}
             </div>
-            {p.simulated && <Callout kind="info">Simulated: nothing is rented and no money is spent. The new server is this server under another address.</Callout>}
 
             <KeyStep
               p={p}
@@ -894,6 +894,8 @@ function CreateForm({
               onRemove={p.key_source === 'api' ? dropKey : undefined}
               onReveal={p.key_source === 'api' || p.key_source === 'env' ? async () => (await revealKey(s, p.kind)).api_key : undefined}
             />
+            </div>
+            {p.simulated && <Callout kind="info">Simulated: nothing is rented and no money is spent. The new server is this server under another address.</Callout>}
           </>
         )}
 
@@ -1267,12 +1269,18 @@ function KeyStep({
 }) {
   if (configured)
     return (
-      <div className="field">
-        <span>API key</span>
-        <p className="key-line">
-          {p.key_source === 'sim' ? 'Simulated key' : p.key_hint ? `Key ending ${p.key_hint}` : 'Key set'}
+      <div className="provider-account" aria-label={`${p.label} account`}>
+        <span className="provider-account-head">
+          {p.label} account
           {p.key_source === 'env' && <span className="badge tone-quiet">From env</span>}
-          {credit != null && <span className="num"> · ${credit.toFixed(2)} credit</span>}
+        </span>
+        {credit != null && (
+          <p className="provider-account-credit">
+            <strong className="num">${credit.toFixed(2)}</strong> credit
+          </p>
+        )}
+        <p className="key-line">
+          {p.key_source === 'sim' ? 'Simulated key' : p.key_hint ? `Key ${p.key_hint}` : 'Key set'}
           {onReveal && (
             <>
               <span aria-hidden> · </span>
@@ -1443,7 +1451,7 @@ function OfferList({
             o.location || (kind === 'runpod' ? `${providerNames.runpod} picks the data center` : ''),
             o.reliability != null ? `${Math.round(o.reliability * 100)}% reliable` : '',
             availability[o.availability] ?? '',
-            o.https ? 'https' : 'plain http',
+            // no http/https here: every server reaches the studio through its own TLS tunnel
           ].filter(Boolean);
           return (
             <button

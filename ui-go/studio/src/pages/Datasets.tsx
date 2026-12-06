@@ -5,7 +5,7 @@
 // (drop them anywhere), crop, caption with a model on a GPU server, train on
 // a GPU server, export as a zip.
 import { ArrowLeft, ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { BulkCaptions } from '../components/BulkCaptions';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { Confirm, Dialog } from '../components/Dialog';
@@ -37,7 +37,8 @@ import {
 } from '../lib/api';
 import { useStudio } from '../lib/context';
 import { ago, bytes } from '../lib/format';
-import { linkVia } from '../lib/machines';
+import { isTransitional, linkVia, stateLabel } from '../lib/machines';
+import { CreateGpuServer } from '../components/CreateGpuServer';
 import { link, machines } from '../lib/provision';
 import type { Machine } from '../lib/provisionTypes';
 import { go, href } from '../lib/route';
@@ -485,7 +486,11 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   const [cropOnly, setCropOnly] = useState<string | null>(null);
   const [review, setReview] = useState<PhotoReview | null>(null);
   const [skipped, setSkipped] = useStored<string[]>(`aitk.studio.skip.${name}`, []);
-  const ready = useLoad(server, s => machines(s, true).then(list => list.filter(m => m.status === 'ready')), []);
+  // the GPU servers that are up, and the ones on their way (checked often while one starts)
+  const fleet = useLoad(server, s => machines(s, true), [], 15_000);
+  const ready = { data: fleet.data?.filter(m => m.status === 'ready') };
+  const starting = fleet.data?.filter(isTransitional).filter(m => !['stopping', 'terminating'].includes(m.status)) ?? [];
+  const [creatingGpu, setCreatingGpu] = useState(false);
   const mode = useLoad(server, s => get<{ mode?: string }>(s, '/v1/health').then(h => h.mode ?? 'server'), []).data;
 
   const [adding, setAdding] = useState<[number, number] | null>(null);
@@ -572,6 +577,11 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
         actions={
           <>
             <Menu label={`More for ${name}`}>
+              {/* the next-step card offers it once the photos are ready; here it is there any time */}
+              <button role="menuitem" onClick={() => setTool('train')} disabled={!images}>
+                <Rocket />
+                Train on it…
+              </button>
               <button role="menuitem" onClick={drop.choose}>
                 <FileArchive />
                 Add a zip or photos
@@ -589,10 +599,6 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
                 Delete dataset
               </button>
             </Menu>
-            <button className="btn" disabled={!images} onClick={() => setTool('train')}>
-              <Rocket />
-              Train on it
-            </button>
           </>
         }
       />
@@ -697,20 +703,34 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           onDone={changed}
         />
       )}
-      {tool === 'caption' && d && (
-        <CaptionDialog
-          server={server}
-          d={d}
-          files={capFiles}
-          gpus={ready.data ?? []}
-          onClose={() => {
-            setTool(null);
-            setCapFiles(null);
-          }}
-          onStarted={ds.reload}
-        />
-      )}
-      {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
+      <GpuFleet.Provider value={{ starting, create: () => setCreatingGpu(true) }}>
+        {tool === 'caption' && d && (
+          <CaptionDialog
+            server={server}
+            d={d}
+            files={capFiles}
+            gpus={ready.data ?? []}
+            onClose={() => {
+              setTool(null);
+              setCapFiles(null);
+            }}
+            onStarted={ds.reload}
+          />
+        )}
+        {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
+        {creatingGpu && (
+          <CreateGpuServer
+            owner={server}
+            onClose={() => setCreatingGpu(false)}
+            onCreated={() => {
+              setCreatingGpu(false);
+              fleet.reload();
+            }}
+            onGuide={kind => go({ page: 'templates', kind })}
+            onAddServer={() => go({ page: 'monitor' })}
+          />
+        )}
+      </GpuFleet.Provider>
       {tool === 'rename' && (
         <RenamePhotos
           server={server}
@@ -1104,12 +1124,34 @@ function CaptionRow({ server, d, item, picked, onPick, onOpen }: { server: Serve
 
 // ---- GPU server tools ----
 
+/** GPU servers on their way, and a way to create one, for the dialogs' GPU server field */
+const GpuFleet = createContext<{ starting: Machine[]; create: () => void }>({ starting: [], create: () => {} });
+
 function GpuPick({ gpus, value, onChange }: { gpus: Machine[]; value: string; onChange: (id: string) => void }) {
+  const { starting, create } = useContext(GpuFleet);
+  if (!gpus.length && starting.length)
+    return (
+      <div className="gpu-wait field-wide">
+        <Progress value={0} max={null} indeterminate />
+        <p>
+          <strong>{starting[0].name}</strong> is {stateLabel(starting[0].status).toLowerCase()}. It&apos;s picked here as soon as it&apos;s ready; keep this open, or come back to it.
+        </p>
+      </div>
+    );
   if (!gpus.length)
     return (
-      <Callout kind="info">
-        No GPU server is ready. <a href={href({ page: 'rent' })}>Rent one</a>, or start one from <a href={href({ page: 'monitor' })}>GPU servers</a>.
-      </Callout>
+      <div className="gpu-wait field-wide">
+        <p>No GPU server is running. Create one here: it&apos;s picked as soon as it&apos;s ready (a few minutes), and this stays open.</p>
+        <p>
+          <button type="button" className="btn btn-primary btn-sm" onClick={create}>
+            <Plus />
+            Create a GPU server
+          </button>{' '}
+          <a href={href({ page: 'monitor' })} className="muted">
+            or start a stopped one
+          </a>
+        </p>
+      </div>
     );
   return (
     <label className="field">
