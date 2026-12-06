@@ -6,6 +6,7 @@ import { KeyRound, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
+import { InfoTip } from '../components/InfoTip';
 import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { call, get, type Items, type Server } from '../lib/api';
@@ -47,11 +48,10 @@ export function Secrets() {
 function SecretsOn({ server }: { server: Server }) {
   const vault = useLoad(server, s => get<Vault>(s, '/v1/vault'), []);
   const settings = useLoad(server, s => get<{ hf_token_set: boolean }>(s, '/v1/settings'), []);
-  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
-  const [ask, setAsk] = useState<'rotate' | 'remove' | null>(null);
+  const [ask, setAsk] = useState<'rotate' | null>(null);
   const [suggested, setSuggested] = useState(newKey);
   const v = vault.data;
   const hfSet = !!settings.data?.hf_token_set;
@@ -72,11 +72,6 @@ function SecretsOn({ server }: { server: Server }) {
       setBusy(false);
     }
   };
-  const saveToken = () =>
-    act(async () => {
-      await call(server, 'PATCH', '/v1/settings', { hf_token: token.trim() });
-      setToken('');
-    }, 'Saved the Hugging Face token.');
 
   return (
     <>
@@ -151,53 +146,7 @@ function SecretsOn({ server }: { server: Server }) {
         )}
       </Section>
 
-      <Section
-        title="Hugging Face token"
-        description="For gated base models such as FLUX.1-dev. A GPU server gets it when you tick “Give it this server's Hugging Face token” or use a launch profile that does."
-      >
-        <form
-          className="card form-grid"
-          onSubmit={e => {
-            e.preventDefault();
-            if (token.trim()) saveToken();
-          }}
-        >
-          <label className="field field-wide">
-            <span>
-              {hfSet ? (
-                <>
-                  <KeyRound className="inline-icon" /> Saved. Paste a new token to replace it.
-                </>
-              ) : (
-                'Not set'
-              )}
-            </span>
-            <input
-              type="password"
-              className="mono"
-              value={token}
-              onChange={e => setToken(e.target.value)}
-              placeholder={hfSet ? 'saved: paste a new token to replace it' : 'hf_…'}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={locked}
-            />
-            <small>Create one at huggingface.co → Settings → Access Tokens (Read is enough), and accept the model's license on its page.</small>
-          </label>
-          <div className="field field-wide secret-actions">
-            <button className="btn btn-primary" type="submit" disabled={busy || locked || !token.trim()}>
-              {hfSet ? 'Replace' : 'Save'}
-            </button>
-            {hfSet && (
-              <button type="button" className="btn btn-ghost" disabled={busy || locked} onClick={() => setAsk('remove')}>
-                Remove
-              </button>
-            )}
-          </div>
-        </form>
-      </Section>
-
-      <YourSecrets server={server} locked={locked} hfSet={hfSet} onChanged={() => vault.reload()} />
+      <YourSecrets server={server} locked={locked} hfSet={hfSet} onChanged={() => Promise.all([vault.reload(), settings.reload()])} />
 
       <Section title="Kept on other pages" description="Also encrypted here, and set where they're used.">
         <ul className="card secret-links">
@@ -227,17 +176,6 @@ function SecretsOn({ server }: { server: Server }) {
           A new data key encrypts all {total} secrets. Nothing changes for you or your GPU servers, and the key in the server's environment stays the same.
         </Confirm>
       )}
-      {ask === 'remove' && (
-        <Confirm
-          title="Remove the Hugging Face token"
-          confirm="Remove"
-          busy={busy}
-          onClose={() => setAsk(null)}
-          onConfirm={() => act(() => call(server, 'PATCH', '/v1/settings', { hf_token: '' }), 'Removed the Hugging Face token.').then(() => setAsk(null))}
-        >
-          GPU servers created from now on won't get it. Ones already running keep theirs.
-        </Confirm>
-      )}
     </>
   );
 }
@@ -250,7 +188,10 @@ const NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
  * to every training and caption job. A GPU server gets them when it's created
  * (each one ticked), or now, through "Give to a GPU server".
  */
-function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; locked: boolean; hfSet: boolean; onChanged: () => void }) {
+/** the Hugging Face token's row among the secrets (kept as a setting, PATCH /v1/settings hf_token) */
+const HF = 'HF_TOKEN';
+
+function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; locked: boolean; hfSet: boolean; onChanged: () => unknown }) {
   const list = useLoad(server, s => get<Items<{ name: string }>>(s, '/v1/secrets').then(r => r.items.map(i => i.name)), []);
   const { gpuServers } = useStudio();
   const rented = gpuServers.filter(s => s.machine && s.machine.control === server.id);
@@ -283,7 +224,10 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
     }
   };
   const save = (n: string) =>
-    run(() => call(server, 'PUT', `/v1/secrets/${encodeURIComponent(n)}`, { value }), `Saved ${n}.`).then(ok => {
+    run(
+      () => (n === HF ? call(server, 'PATCH', '/v1/settings', { hf_token: value.trim() }) : call(server, 'PUT', `/v1/secrets/${encodeURIComponent(n)}`, { value })),
+      n === HF ? 'Saved the Hugging Face token.' : `Saved ${n}.`,
+    ).then(ok => {
       if (!ok) return;
       setName('');
       setValue('');
@@ -302,27 +246,49 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
   return (
     <Section
       title="Your secrets"
-      description="Keys your training scripts read from the environment, such as WANDB_API_KEY. Every run and caption job gets them; a GPU server gets the ones you tick when it's created, or all of them now from here."
+      description="The Hugging Face token, and keys your training scripts read from the environment, such as WANDB_API_KEY. Every run and caption job gets them; a GPU server gets the ones you tick when it's created, or all of them now from here."
     >
       <ErrorNote error={list.error ?? error} />
       {done && <Callout kind="ok">{done}</Callout>}
       <div className="card env-secrets">
-        {names.length > 0 && (
-          <ul className="env-secret-list">
-            {names.map(n => (
+        <ul className="env-secret-list">
+          {[HF, ...names].map(n => {
+            const isHF = n === HF;
+            const set = !isHF || hfSet;
+            return (
               <li key={n} className="env-secret">
                 <KeyRound className="inline-icon" aria-hidden />
-                <code className="mono">{n}</code>
+                {isHF ? (
+                  <span className="env-secret-name">
+                    Hugging Face token
+                    <InfoTip label="About the Hugging Face token">
+                      For gated base models such as FLUX.1-dev. Create one at huggingface.co → Settings → Access Tokens (Read is enough), and accept the model&apos;s license on its page. A GPU server
+                      gets it when you tick &ldquo;Give it this server&apos;s Hugging Face token&rdquo; or use a launch profile that does.
+                    </InfoTip>
+                    {!hfSet && <span className="muted">not set</span>}
+                  </span>
+                ) : (
+                  <code className="mono">{n}</code>
+                )}
                 {replacing === n ? (
                   <form
                     className="env-secret-edit"
                     onSubmit={e => {
                       e.preventDefault();
-                      if (value) save(n);
+                      if (value.trim()) save(n);
                     }}
                   >
-                    <input type="password" className="mono" value={value} onChange={e => setValue(e.target.value)} placeholder="new value" autoComplete="off" spellCheck={false} autoFocus />
-                    <button className="btn btn-sm btn-primary" type="submit" disabled={busy || !value}>
+                    <input
+                      type="password"
+                      className="mono"
+                      value={value}
+                      onChange={e => setValue(e.target.value)}
+                      placeholder={isHF ? 'hf_…' : 'new value'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      autoFocus
+                    />
+                    <button className="btn btn-sm btn-primary" type="submit" disabled={busy || !value.trim()}>
                       Save
                     </button>
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => (setReplacing(null), setValue(''))}>
@@ -332,17 +298,19 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
                 ) : (
                   <span className="env-secret-actions">
                     <button type="button" className="btn btn-sm btn-ghost" disabled={busy || locked} onClick={() => (setReplacing(n), setValue(''))}>
-                      Replace
+                      {set ? 'Replace' : 'Add'}
                     </button>
-                    <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setRemoving(n)} aria-label={`Remove ${n}`}>
-                      <Trash2 />
-                    </button>
+                    {set && (
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setRemoving(n)} aria-label={`Remove ${isHF ? 'the Hugging Face token' : n}`}>
+                        <Trash2 />
+                      </button>
+                    )}
                   </span>
                 )}
               </li>
-            ))}
-          </ul>
-        )}
+            );
+          })}
+        </ul>
         <form
           className="env-secret-add"
           onSubmit={e => {
@@ -395,11 +363,16 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
       </div>
       {removing && (
         <Confirm
-          title={`Remove ${removing}`}
+          title={removing === HF ? 'Remove the Hugging Face token' : `Remove ${removing}`}
           confirm="Remove"
           busy={busy}
           onClose={() => setRemoving(null)}
-          onConfirm={() => run(() => call(server, 'DELETE', `/v1/secrets/${encodeURIComponent(removing)}`), `Removed ${removing}.`).then(() => setRemoving(null))}
+          onConfirm={() =>
+            run(
+              () => (removing === HF ? call(server, 'PATCH', '/v1/settings', { hf_token: '' }) : call(server, 'DELETE', `/v1/secrets/${encodeURIComponent(removing)}`)),
+              removing === HF ? 'Removed the Hugging Face token.' : `Removed ${removing}.`,
+            ).then(() => setRemoving(null))
+          }
         >
           GPU servers created from now on won&apos;t get it. Ones it was given keep theirs until they&apos;re deleted.
         </Confirm>

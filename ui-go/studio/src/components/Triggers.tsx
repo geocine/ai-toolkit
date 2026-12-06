@@ -35,14 +35,7 @@ export function triggerFields(v: TriggerValue) {
 }
 
 /** From a profile, a launch request or a lifecycle status (missing fields are off). */
-export function triggersFrom(x: {
-  limit_h?: number;
-  limit_action?: TriggerAction;
-  idle_min?: number;
-  idle_action?: TriggerAction;
-  stall_min?: number;
-  stall_stop?: boolean;
-}): TriggerValue {
+export function triggersFrom(x: { limit_h?: number; limit_action?: TriggerAction; idle_min?: number; idle_action?: TriggerAction; stall_min?: number; stall_stop?: boolean }): TriggerValue {
   return {
     limitH: x.limit_h ?? 0,
     limitAction: x.limit_action ?? 'stop',
@@ -75,89 +68,85 @@ function ActionSelect({ value, onChange, disabled, label }: { value: TriggerActi
 /**
  * actionsOff: stopping or deleting is not possible here (QuickPod without
  * the key); why says so. The stall report still works.
+ *
+ * One row each: off, it says in a line what it does; on, its settings sit on
+ * the same row and the fine print goes under it.
  */
 export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerValue; onChange: (v: TriggerValue) => void; actionsOff?: boolean; why?: string }) {
   const set = (p: Partial<TriggerValue>) => onChange({ ...value, ...p });
   return (
-    <div className="triggers">
-      <div className="trigger">
+    <div className="trigger-list">
+      <Row
+        name="Time limit"
+        on={value.limitH > 0}
+        disabled={actionsOff}
+        onToggle={on => set({ limitH: on ? START.limitH : 0 })}
+        off="Stop or delete it after a set time, whatever is running."
+        note="Warns 10 minutes ahead. A delete becomes a stop while a run is going or its results are only on the server."
+      >
+        <ActionSelect value={value.limitAction} onChange={a => set({ limitAction: a })} label="Time limit action" />
+        <span>after</span>
+        <input className="num trigger-num" type="number" min={0.5} max={720} step={0.5} value={value.limitH} onChange={e => set({ limitH: num(e.target.value, 720) || 0.5 })} aria-label="Hours" />
+        <span>hours</span>
+      </Row>
+      <Row
+        name="When idle"
+        on={value.idleMin > 0}
+        disabled={actionsOff}
+        onToggle={on => set({ idleMin: on ? START.idleMin : 0 })}
+        off="Stop or delete it when you've left it on with nothing to do."
+        note="Idle: no run, and the GPU under 5%. Results that are only on the server keep it up."
+      >
+        <ActionSelect value={value.idleAction} onChange={a => set({ idleAction: a })} label="Idle action" />
+        <span>after</span>
+        <input className="num trigger-num" type="number" min={5} max={10080} step={5} value={value.idleMin} onChange={e => set({ idleMin: num(e.target.value, 10080) || 5 })} aria-label="Minutes" />
+        <span>idle minutes</span>
+      </Row>
+      <Row
+        name="Stalled run"
+        on={value.stallMin > 0}
+        onToggle={on => set({ stallMin: on ? START.stallMin : 0, stallStop: on && value.stallStop })}
+        off="Tell me when a run stops making progress: a hung run still bills."
+        note={value.stallStop ? 'The run ends, and When done sees it as failed.' : undefined}
+      >
+        <span>stuck on one step for</span>
+        <input className="num trigger-num" type="number" min={5} max={10080} step={5} value={value.stallMin} onChange={e => set({ stallMin: num(e.target.value, 10080) || 5 })} aria-label="Minutes" />
+        <span>minutes</span>
         <label className="check">
-          <input type="checkbox" checked={value.limitH > 0} disabled={actionsOff} onChange={e => set({ limitH: e.target.checked ? START.limitH : 0 })} />
-          Time limit
+          <input type="checkbox" checked={value.stallStop} onChange={e => set({ stallStop: e.target.checked })} />
+          and stop it
         </label>
-        {value.limitH > 0 && (
-          <div className="trigger-row">
-            <ActionSelect value={value.limitAction} onChange={a => set({ limitAction: a })} label="Time limit action" />
-            <span>after</span>
-            <input
-              className="num trigger-num"
-              type="number"
-              min={0.5}
-              max={720}
-              step={0.5}
-              value={value.limitH}
-              onChange={e => set({ limitH: num(e.target.value, 720) || 0.5 })}
-              aria-label="Hours"
-            />
-            <span>hours</span>
-          </div>
-        )}
-        <small>Whatever is running. Warns 10 minutes ahead; a delete becomes a stop if a run is still going or its results are only on the server.</small>
-      </div>
+      </Row>
+      {actionsOff && why && <p className="trigger-why">{why}</p>}
+    </div>
+  );
+}
 
-      <div className="trigger">
-        <label className="check">
-          <input type="checkbox" checked={value.idleMin > 0} disabled={actionsOff} onChange={e => set({ idleMin: e.target.checked ? START.idleMin : 0 })} />
-          When idle
-        </label>
-        {value.idleMin > 0 && (
-          <div className="trigger-row">
-            <ActionSelect value={value.idleAction} onChange={a => set({ idleAction: a })} label="Idle action" />
-            <span>after</span>
-            <input
-              className="num trigger-num"
-              type="number"
-              min={5}
-              max={10080}
-              step={5}
-              value={value.idleMin}
-              onChange={e => set({ idleMin: num(e.target.value, 10080) || 5 })}
-              aria-label="Minutes"
-            />
-            <span>minutes with no run and the GPU under 5%</span>
-          </div>
-        )}
-        <small>Catches a server left on after you stopped working. Results that are only on the server keep it up.</small>
-      </div>
-
-      <div className="trigger">
-        <label className="check">
-          <input type="checkbox" checked={value.stallMin > 0} onChange={e => set({ stallMin: e.target.checked ? START.stallMin : 0, stallStop: e.target.checked && value.stallStop })} />
-          Stalled run
-        </label>
-        {value.stallMin > 0 && (
-          <div className="trigger-row">
-            <span>Tell me when a run is stuck on one step for</span>
-            <input
-              className="num trigger-num"
-              type="number"
-              min={5}
-              max={10080}
-              step={5}
-              value={value.stallMin}
-              onChange={e => set({ stallMin: num(e.target.value, 10080) || 5 })}
-              aria-label="Minutes"
-            />
-            <span>minutes</span>
-            <label className="check">
-              <input type="checkbox" checked={value.stallStop} onChange={e => set({ stallStop: e.target.checked })} />
-              and stop it
-            </label>
-          </div>
-        )}
-        <small>A hung run keeps billing without training. With a stop, the run ends; When done then sees it as failed.</small>
-      </div>
-      {actionsOff && why && <small className="field-hint">{why}</small>}
+function Row({
+  name,
+  on,
+  disabled,
+  onToggle,
+  off,
+  note,
+  children,
+}: {
+  name: string;
+  on: boolean;
+  disabled?: boolean;
+  onToggle: (on: boolean) => void;
+  off: string;
+  note?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`trigger-item${on ? ' is-on' : ''}`}>
+      <label className="trigger-name check">
+        <input type="checkbox" checked={on} disabled={disabled} onChange={e => onToggle(e.target.checked)} />
+        {name}
+      </label>
+      {on ? <div className="trigger-row">{children}</div> : <span className="trigger-off">{off}</span>}
+      {on && note && <small className="trigger-note">{note}</small>}
     </div>
   );
 }

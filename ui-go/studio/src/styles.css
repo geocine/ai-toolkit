@@ -4495,11 +4495,39 @@ a.runs-row:hover {
   margin: 0;
 }
 
+/* what Create rents: GPU, image and disk side by side, each a value and its fine print */
 .create-summary {
   flex: 1 1 100%;
-  color: var(--text-2);
-  font-size: 13px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 20px;
+  margin: 0 0 4px;
   font-variant-numeric: tabular-nums;
+}
+.create-summary > div {
+  min-width: 0;
+}
+.create-summary dt {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+.create-summary dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-summary dd.muted {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.create-summary dd.is-short {
+  font-size: 12px;
+  color: var(--danger);
 }
 
 .create-empty-actions {
@@ -5378,10 +5406,6 @@ a.runs-row:hover {
   vertical-align: baseline;
 }
 
-.create-summary-image,
-.create-summary-disk {
-  display: block;
-}
 
 .channel-list {
   display: grid;
@@ -5811,41 +5835,93 @@ a.runs-row:hover {
 
 /* ---- when done triggers (components/Triggers.tsx) ---- */
 
-.triggers {
+.trigger-list,
+.end-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.end-card .trigger-list {
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 
-.trigger {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* a row: the toggle and its name on the left, its settings (or what it does) beside */
+.trigger-item,
+.end-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 48px;
+  padding: 8px 14px;
 }
-
-.trigger > small {
+.trigger-item + .trigger-item,
+.end-card > * + *,
+.end-card .trigger-item:first-child {
+  border-top: 1px solid var(--border);
+}
+.trigger-name {
+  font-weight: 500;
+}
+.trigger-off {
+  font-size: 13px;
   color: var(--text-3);
 }
-
 .trigger-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-2);
-  padding-left: 26px;
+}
+.trigger-note {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.trigger-why {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.end-row > strong {
+  font-weight: 500;
+}
+.end-row > small,
+.end-row > .callout {
+  grid-column: 2;
+}
+.end-row > small {
+  font-size: 12px;
+  color: var(--text-3);
+}
+@media (max-width: 640px) {
+  .trigger-item,
+  .end-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trigger-note,
+  .end-row > small,
+  .end-row > .callout {
+    grid-column: 1;
+  }
 }
 
-.trigger-row .check {
-  margin-left: 6px;
-}
-
-.trigger-num {
+.trigger-row .trigger-num {
+  flex: 0 0 84px;
   width: 84px;
 }
 
-.trigger-action {
+.trigger-row .trigger-action {
+  flex: 0 0 auto;
+  width: auto;
   min-width: 110px;
 }
 
@@ -8490,6 +8566,20 @@ a.runs-row:hover {
   align-items: end;
   gap: 10px;
 }
+.env-secret-add > .btn {
+  justify-self: end;
+  min-height: 38px;
+}
+.env-secret-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.env-secret-name .muted {
+  font-weight: 400;
+}
 .env-secret-add .field-error {
   grid-column: 1 / -1;
   color: var(--danger);
@@ -8848,4 +8938,65 @@ a.runs-row:hover {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--text-2);
+}
+
+/* a GPU server's name, filled in, with another one a click away */
+.name-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.name-field input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* a label with an (i) that opens its explanation (components/InfoTip.tsx) */
+.field-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.info-tip {
+  position: relative;
+  display: inline-flex;
+}
+.info-tip-btn {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.info-tip-btn:hover,
+.info-tip-btn[aria-expanded='true'] {
+  color: var(--text);
+}
+.info-tip-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.info-tip-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: -8px;
+  width: min(320px, 80vw);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-2);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.info-tip-pop.to-left {
+  left: auto;
+  right: -8px;
 }

@@ -149,6 +149,16 @@ export function FaceCheck(p: { server: Server; dataset: string; review: PhotoRev
         <span>
           Faces checked in <span className="num">{faces.checked}</span> photos.
         </span>
+        {/* a new check replaces only the face results: your keep/skip choices and the reference photo stay */}
+        <button
+          type="button"
+          className="link"
+          onClick={start}
+          disabled={busy || (onGpu && !gpu)}
+          title={onGpu && !gpu ? 'Start a GPU server first: the check runs there' : 'Your keep/skip choices and the reference photo stay'}
+        >
+          {busy ? 'Starting…' : onGpu && gpu ? `Check again on ${gpu.name}` : 'Check again'}
+        </button>
         {forgetLink}
       </p>
     );

@@ -1,4 +1,4 @@
-import { Cpu, RefreshCw } from 'lucide-react';
+import { Cpu, RefreshCw, Shuffle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, call, get, type Items, type Remote, type Server, type Settings } from '../lib/api';
 import type { NotifyConfig } from '../lib/lifecycle';
@@ -11,6 +11,7 @@ import type { CheckAction, ImageCheck, ImageCheckItem, ImageRecommendation, Imag
 import { Dialog } from './Dialog';
 import { FitBadge, VramBadge } from './FitBadge';
 import { GpuPicks, pickBadge, pickLine } from './GpuPicks';
+import { InfoTip } from './InfoTip';
 import { ImageDialog } from './ImageDialog';
 import { CopySecret } from './CopySecret';
 import { CheckList, diskBreakdown, diskParts, ImageRow, imageName } from './ImageRow';
@@ -626,9 +627,9 @@ function CreateForm({
   const whenHint = !remote
     ? 'Stop and Delete need a remote so results are kept.'
     : kind === 'quickpod' && !selfKey
-      ? 'QuickPod can stop the pod only with your key: tick the box below.'
+      ? 'QuickPod can stop the pod only with your key: tick “Use my key” below.'
       : kind === 'runpod' && whenDone === 'destroy' && !selfKey
-        ? 'Without your key it can only stop itself.'
+        ? 'Without your key (below) it can only stop itself.'
         : '';
 
   // env.go BuildEnv: token, machine id, CORS origin and studio URL, then what the settings add
@@ -662,8 +663,13 @@ function CreateForm({
   }, [problemChecks]);
   const rid = useRef(requestId()); // kept for the dialog's life, so a retried request rents once
   const label = p?.label ?? '';
-  // the server names it "<Color> <Animal> · <gpu>" (provision.defaultName)
-  const defaultName = offer ? `Two words and the GPU, like “Amber Otter · ${offer.gpu}”` : '';
+  // a name like the server's own (provision.defaultName): "<Color> <Animal> · <gpu>",
+  // filled in and following the GPU until it is typed over
+  const [words, setWords] = useState(nameWords);
+  const [nameTyped, setNameTyped] = useState(false);
+  const gpuPart = offer ? `${caps?.count_choice && count > 1 ? `${count}× ` : ''}${offer.gpu}`.slice(0, 40) : '';
+  const autoName = gpuPart ? `${words} · ${gpuPart}` : '';
+  const shownName = nameTyped ? name : autoName;
   const price = offer ? perHour(offerPrice) : '';
   const imageHolds = blocks.length > 0 || (checking && !slow);
   const ready = !!p && configured && !!offer && !diskError && !envParsed.error && (!caps?.template_required || !!templateId) && !!image.trim() && !imageHolds;
@@ -711,7 +717,7 @@ function CreateForm({
         offer_id: offer.id,
         max_price_per_hour: priceCap(offerPrice),
         request_id: rid.current,
-        name: name.trim() || undefined,
+        name: shownName.trim() || undefined,
         image: image.trim(),
         disk_gb: diskGb,
         gpu_count: caps?.count_choice ? count : undefined,
@@ -804,22 +810,36 @@ function CreateForm({
               </Callout>
             )}
             {offer && (
-              <p className="create-summary">
-                {offer.gpu}
-                {offer.gpu_count > 1 ? ` × ${offer.gpu_count}` : ''} on {label} · about {price} while running
-                {offer.stopped_price_per_hour != null ? `, ${perHour(offer.stopped_price_per_hour)} stopped` : ''}
+              <dl className="create-summary">
+                <div>
+                  <dt>GPU</dt>
+                  <dd>
+                    {offer.gpu}
+                    {offer.gpu_count > 1 ? ` × ${offer.gpu_count}` : ''} · {label}
+                  </dd>
+                  <dd className="muted">
+                    {price} running{offer.stopped_price_per_hour != null ? ` · ${perHour(offer.stopped_price_per_hour)} stopped` : ''}
+                  </dd>
+                </div>
                 {shown?.data?.image && (
-                  <span className="create-summary-image">
-                    Image: {imageName(shown.data.image, image)}
-                    {shown.data.image.download_bytes > 0 ? ` · ${gb(shown.data.image.download_bytes)}` : ''}
-                    {shown.data.pull ? `, about ${minutes(shown.data.pull.image_min)} to download` : ''}
-                  </span>
+                  <div>
+                    <dt>Image</dt>
+                    <dd>{imageName(shown.data.image, image)}</dd>
+                    <dd className="muted">
+                      {[shown.data.image.download_bytes > 0 ? gb(shown.data.image.download_bytes) : '', shown.data.pull ? `about ${minutes(shown.data.pull.image_min)} to download` : '']
+                        .filter(Boolean)
+                        .join(' · ') || ' '}
+                    </dd>
+                  </div>
                 )}
-                <span className="create-summary-disk">
-                  Disk: {diskGb} GB
-                  {need ? (diskGb >= need.disk_gb ? ` (${diskParts(need, arch ? archName(models.data, arch) : undefined)})` : ` (needs ${need.disk_gb} GB)`) : ''}
-                </span>
-              </p>
+                <div>
+                  <dt>Disk</dt>
+                  <dd>{diskGb} GB</dd>
+                  <dd className={need && diskGb < need.disk_gb ? 'is-short' : 'muted'}>
+                    {need ? (diskGb >= need.disk_gb ? diskParts(need, arch ? archName(models.data, arch) : undefined) : `needs ${need.disk_gb} GB`) : ' '}
+                  </dd>
+                </div>
+              </dl>
             )}
             <button className="btn btn-ghost" onClick={onClose}>
               Cancel
@@ -850,16 +870,24 @@ function CreateForm({
                   </button>
                 ))}
               </div>
-              {crossValue && (
-                <p className="pick-cross">
-                  <span>Best value across your providers: {pickLine(crossValue.offer)}</span>
-                  {!(crossValue.offer.provider === kind && crossValue.offer.id === offerId) && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => takeCross(crossValue.offer)}>
-                      Use it
-                    </button>
-                  )}
-                </p>
-              )}
+              {/* the cheapest fit on any account, unless what's picked is that GPU at about that price */}
+              {crossValue &&
+                !(
+                  offer &&
+                  offer.gpu === crossValue.offer.gpu &&
+                  offer.gpu_count === crossValue.offer.gpu_count &&
+                  offer.price_per_hour <= crossValue.offer.price_per_hour * 1.05
+                ) && (
+                  <p className="pick-cross">
+                    <span>
+                      Cheaper on {crossValue.offer.provider === kind ? 'this account' : 'your other account'}: {pickLine(crossValue.offer)}
+                      {' · '}
+                      <button type="button" className="link" onClick={() => takeCross(crossValue.offer)}>
+                        Pick it
+                      </button>
+                    </span>
+                  </p>
+                )}
               {(p.unconfirmed ?? []).length > 0 && (
                 <details className="create-unverified">
                   <summary>What is not verified</summary>
@@ -1055,12 +1083,42 @@ function CreateForm({
                   onAction={onAction}
                 />
               )}
-              <label className="field">
-                <span>Name</span>
-                <input value={name} onChange={e => setName(e.target.value)} placeholder={defaultName || 'Named after the GPU'} maxLength={64} />
-              </label>
-              <label className="field field-wide">
-                <span>Keep results on</span>
+              <div className="field">
+                <label htmlFor="gpu-name">Name</label>
+                <div className="name-field">
+                  <input
+                    id="gpu-name"
+                    value={shownName}
+                    onChange={e => {
+                      setNameTyped(true);
+                      setName(e.target.value);
+                    }}
+                    placeholder="Named after the GPU"
+                    maxLength={64}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Another name"
+                    aria-label="Another name"
+                    onClick={() => {
+                      setWords(nameWords());
+                      setNameTyped(false);
+                    }}
+                  >
+                    <Shuffle />
+                  </button>
+                </div>
+              </div>
+              <div className="field">
+                <span className="field-label-row">
+                  Keep results on
+                  <InfoTip label="What storage does">
+                    Storage (an S3 bucket or a Hugging Face repo) gets a copy of each run&apos;s checkpoints and samples while it trains, so they survive when the GPU
+                    server is deleted and a run can continue on another server. Its keys go into the new server&apos;s environment, where anyone with access to your
+                    provider account can read them.
+                  </InfoTip>
+                </span>
                 <Select
                   value={remote}
                   onChange={e => {
@@ -1091,25 +1149,17 @@ function CreateForm({
                     Make {remote} the default
                   </button>
                 )}
-                <small>
-                  {(extras.data?.remotes ?? []).length === 0 ? (
-                    <>
-                      Storage (an S3 bucket or a Hugging Face repo) gets a copy of each run's checkpoints and samples while it trains, so they survive when the GPU server is
-                      deleted, and a run can continue on another server. You have none yet: everything is lost when this server is deleted.{' '}
-                      <a className="link link-inline" href="#/storage">
-                        Add storage
-                      </a>
-                    </>
-                  ) : (
-                    <>
-                      {extras.data?.defaultRemote && remote === extras.data.defaultRemote ? 'Your default storage. ' : ''}
-                      Checkpoints and samples are copied here while the runs train, so they survive the server. Its keys go into the new server's environment, where
-                      anyone with access to your provider account can read them.
-                      {!remote && ' Without storage, everything on the server is lost when it is deleted.'}
-                    </>
-                  )}
-                </small>
-              </label>
+                {(extras.data?.remotes ?? []).length === 0 ? (
+                  <small>
+                    You have no storage: everything is lost when the server is deleted.{' '}
+                    <a className="link link-inline" href="#/storage">
+                      Add storage
+                    </a>
+                  </small>
+                ) : !remote ? (
+                  <small>Everything on the server is lost when it is deleted.</small>
+                ) : null}
+              </div>
               {((extras.data?.sinks ?? 0) > 0 || extras.data?.hfToken || (extras.data?.secrets.length ?? 0) > 0) && (
                 <div className="field field-wide checks">
                   {(extras.data?.sinks ?? 0) > 0 && (
@@ -1151,52 +1201,55 @@ function CreateForm({
                 </div>
               )}
               <div className="field field-wide">
-                <span>When done</span>
-                <div className="seg" role="radiogroup" aria-label="When done">
-                  {(
-                    [
-                      ['keep', 'Keep running'],
-                      ['stop', 'Stop'],
-                      ['destroy', 'Delete'],
-                    ] as const
-                  ).map(([v, l]) => (
-                    <button
-                      key={v}
-                      type="button"
-                      role="radio"
-                      aria-checked={whenDone === v}
-                      className={whenDone === v ? 'is-on' : ''}
-                      disabled={v !== 'keep' && !canAct}
-                      onClick={() => {
-                        if (v === whenDone) return; // only a change stops the seg following the remote
-                        setChosen(v);
-                        setTouched(true);
-                      }}
-                    >
-                      {l}
-                    </button>
-                  ))}
+                <span>When it&apos;s done</span>
+                <div className="end-card">
+                  <div className="end-row">
+                    <strong>After its last run</strong>
+                    <div className="seg" role="radiogroup" aria-label="After its last run">
+                      {(
+                        [
+                          ['keep', 'Keep running'],
+                          ['stop', 'Stop'],
+                          ['destroy', 'Delete'],
+                        ] as const
+                      ).map(([v, l]) => (
+                        <button
+                          key={v}
+                          type="button"
+                          role="radio"
+                          aria-checked={whenDone === v}
+                          className={whenDone === v ? 'is-on' : ''}
+                          disabled={v !== 'keep' && !canAct}
+                          onClick={() => {
+                            if (v === whenDone) return; // only a change stops the seg following the remote
+                            setChosen(v);
+                            setTouched(true);
+                          }}
+                        >
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                    <small>{whenHint || 'Once nothing is left to train.'}</small>
+                  </div>
+                  <Triggers
+                    value={triggers}
+                    onChange={setTriggers}
+                    actionsOff={kind === 'quickpod' && !selfKey}
+                    why="QuickPod can stop the pod only with your key: tick “Use my key” below to use a time limit or idle."
+                  />
+                  {keyDestroy && (
+                    <div className="end-row">
+                      <label className="check trigger-name">
+                        <input type="checkbox" checked={selfKey} onChange={e => setSelfKey(e.target.checked)} />
+                        Use my key
+                      </label>
+                      <span className="trigger-off">Lets it stop or delete itself with your {p.label} key, even when this studio is away.</span>
+                      {selfKey && <Callout kind="warn">Your provider key goes into the server&apos;s environment, visible in the provider console.</Callout>}
+                    </div>
+                  )}
                 </div>
-                <small>{whenHint || 'What the server does after its last run finishes.'}</small>
               </div>
-              <div className="field field-wide">
-                <span>Also end it</span>
-                <Triggers
-                  value={triggers}
-                  onChange={setTriggers}
-                  actionsOff={kind === 'quickpod' && !selfKey}
-                  why="QuickPod can stop the pod only with your key: tick the box below to use a time limit or idle."
-                />
-              </div>
-              {keyDestroy && (
-                <div className="field field-wide">
-                  <label className="check">
-                    <input type="checkbox" checked={selfKey} onChange={e => setSelfKey(e.target.checked)} />
-                    Let it stop or delete itself with my key
-                  </label>
-                  {selfKey && <Callout kind="warn">Your provider key goes into the server's environment, visible in the provider console.</Callout>}
-                </div>
-              )}
               <details className="field field-wide create-env">
                 <summary>More environment variables</summary>
                 <textarea
@@ -1553,4 +1606,12 @@ function TemplateStep({
       </small>
     </label>
   );
+}
+
+// the words provision.defaultName picks from, so a name filled in here reads like one it makes
+const NAME_COLORS = 'Amber Azure Coral Crimson Indigo Ivory Jade Lilac Maroon Mint Ochre Olive Onyx Pearl Plum Ruby Rust Saffron Sage Scarlet Silver Slate Teal Topaz Violet Cobalt Copper Golden Hazel Lemon'.split(' ');
+const NAME_ANIMALS = 'Otter Falcon Badger Heron Lynx Marten Osprey Panda Puffin Raven Seal Tiger Viper Walrus Wolf Yak Bison Crane Dingo Egret Ferret Gecko Ibex Koala Lemur Moose Newt Orca Quail Robin Stoat Tapir'.split(' ');
+const pickOne = (list: string[]) => list[Math.floor(Math.random() * list.length)];
+function nameWords() {
+  return `${pickOne(NAME_COLORS)} ${pickOne(NAME_ANIMALS)}`;
 }
