@@ -3,8 +3,8 @@
 // QuickPod's own source (the update API, host agent and proxy), and is
 // tested against quickpodmock.
 //
-// Pods always come from a template (the image, ports and env live there),
-// create answers with the pod_uuid (a pod is also found again by offers_id +
+// A pod runs an image named at create (no template: the image, its port and
+// an env object go in createpod itself, like RunPod and Vast), create answers with the pod_uuid (a pod is also found again by offers_id +
 // altname when that answer was lost), and every lifecycle call is a GET with
 // ?pod_uuid=<Names>.
 package quickpod
@@ -12,6 +12,7 @@ package quickpod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -40,14 +41,6 @@ var (
 	// UseProxy offers the proxy endpoint before the direct one; the probe
 	// falls back to the direct http endpoint when it does not answer.
 	UseProxy = true
-	// PodEnv sends the machine env as per-pod "-e K=V" docker_options.
-	// QuickPod appends them after the template's options, so a per-pod value
-	// wins over the template's (docker keeps the last -e).
-	PodEnv = true
-	// PodPortFlag also sends "-p 8675:8675" per pod. Off: the template
-	// publishes 8675 already, and a second -p would give it a second host
-	// port.
-	PodPortFlag = false
 )
 
 var gpuPrefixes = []string{"NVIDIA GeForce ", "NVIDIA "}
@@ -76,16 +69,15 @@ func (adapter) Info() provision.KindInfo {
 		Label: provision.Label(provision.QuickPod),
 		Stage: "stable",
 		Caps: provision.Caps{
-			TemplateRequired: true,
-			StopStart:        true,
-			StopKeepsDisk:    true,
-			HTTPS:            "yes",
-			SelfDestroy:      "key",
-			Credit:           true,
-			EnvFlagString:    true,
-			ImageDigestRef:   "yes",
-			ReportsInet:      true,
-			ReportsDiskBW:    true,
+			StopStart:     true,
+			StopKeepsDisk: true,
+			HTTPS:         "yes",
+			SelfDestroy:   "key",
+			Credit:        true,
+			// the image field is new: a tag is sent until a digest is known to work
+			ImageDigestRef: "unconfirmed",
+			ReportsInet:    true,
+			ReportsDiskBW:  true,
 		},
 		ConsoleURL: "https://console.quickpod.io",
 		KeysURL:    "https://console.quickpod.io/settings",
@@ -583,64 +575,38 @@ func (adapter) Templates(ctx context.Context, key string) ([]provision.Template,
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
-// envValueOK keeps a value to QuickPod's docker-options charset: the host
-// agent runs the options through sh -c unquoted, so a space, quote, glob or
-// shell character could split the string or change the command.
-func envValueOK(v string) bool { return provision.QuickPodValue.MatchString(v) }
+// podPort is the container port a pod publishes: the server's (provision.Port).
+var podPort = strconv.Itoa(provision.Port) + "/http"
 
-// dockerOptions is the per-pod docker_options for an env: "-e K=V" pairs in
-// key order (plus "-p 8675:8675" first with PodPortFlag). The service has
-// already applied QuickPod's strict charset; it is checked again here so no
-// value can ever smuggle another docker flag into the string.
-func dockerOptions(env map[string]string) (string, error) {
-	var parts []string
-	if PodPortFlag {
-		parts = append(parts, "-p 8675:8675")
-	}
-	if !PodEnv {
-		return strings.Join(parts, " "), nil
-	}
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		v := env[k]
-		if !envKey.MatchString(k) {
-			return "", provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "env name %q is not allowed on QuickPod", k)
-		}
-		if !envValueOK(v) {
-			return "", provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "the value of %s may hold only letters, digits and . _ / : @ %% + = , - on QuickPod", k)
-		}
-		parts = append(parts, "-e "+k+"="+v)
-	}
-	return strings.Join(parts, " "), nil
-}
-
+// createBody is createpod with the image instead of a template: the image
+// runs with its own entrypoint, ports are published as listed, and env is an
+// object QuickPod passes as sent (a value can't hold a line break).
 type createBody struct {
-	OffersID      int64  `json:"offers_id"`
-	TemplateUUID  string `json:"template_uuid"`
-	DiskSize      string `json:"disk_size"` // a string of GB on create (spec: quickpod.md §5.3)
-	Altname       string `json:"altname"`
-	DockerOptions string `json:"docker_options,omitempty"`
+	OffersID int64             `json:"offers_id"`
+	DiskSize string            `json:"disk_size"` // a string of GB on create (spec: quickpod.md §5.3)
+	Altname  string            `json:"altname"`
+	Image    string            `json:"image"`
+	Ports    []string          `json:"ports"`
+	Env      map[string]string `json:"env,omitempty"`
 }
 
-// Launch creates a pod from the template. The image is the template's
-// (createpod has no image field), so s.Image is not sent. The answer carries
-// the pod_uuid; when it does not, Get resolves the pod by offers_id +
-// altname.
+// Launch creates a pod running s.Image. The answer carries the pod_uuid;
+// when it does not, Get resolves the pod by offers_id + altname.
 func (adapter) Launch(ctx context.Context, key string, s provision.LaunchSpec) (provision.Ref, error) {
 	offer, err := strconv.ParseInt(s.OfferID, 10, 64)
 	if err != nil {
 		return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "offer id %q is not a QuickPod offer", s.OfferID)
 	}
-	if strings.TrimSpace(s.TemplateID) == "" {
-		return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "a QuickPod pod needs a template")
+	if strings.TrimSpace(s.Image) == "" {
+		return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "a QuickPod pod needs an image")
 	}
-	opts, err := dockerOptions(s.Env)
-	if err != nil {
-		return provision.Ref{}, err
+	for k, v := range s.Env {
+		if !envKey.MatchString(k) {
+			return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "env name %q is not allowed on QuickPod", k)
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, 0, "the value of %s has a line break, which QuickPod can't carry", k)
+		}
 	}
 	disk := s.DiskGB
 	if disk <= 0 {
@@ -654,8 +620,13 @@ func (adapter) Launch(ctx context.Context, key string, s provision.LaunchSpec) (
 			secrets = append(secrets, v)
 		}
 	}
-	body := createBody{OffersID: offer, TemplateUUID: s.TemplateID, DiskSize: strconv.Itoa(disk), Altname: s.Label, DockerOptions: opts}
+	body := createBody{OffersID: offer, DiskSize: strconv.Itoa(disk), Altname: s.Label, Image: s.Image, Ports: []string{podPort}, Env: s.Env}
 	b, err := call(ctx, "create", http.MethodPost, "/update/api/createpod", key, body, secrets...)
+	if e, ok := errors.AsType[*provision.Error](err); ok && e.Class == provision.ClassInvalid && strings.Contains(e.Message, "template_uuid") {
+		// QuickPod before its templateless create (announced, rolling out)
+		return provision.Ref{}, provision.Errorf(provision.QuickPod, provision.ClassInvalid, e.Status,
+			"QuickPod didn't take a pod made from an image (%s): its templateless create isn't on for your account yet. Try again later, or use RunPod or Vast.ai meanwhile", e.Message)
+	}
 	if err != nil {
 		return provision.Ref{}, err
 	}

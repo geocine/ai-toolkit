@@ -884,10 +884,7 @@ Shapes (`studio/src/lib/provisionTypes.ts` is the exact contract):
   `relay_path`. `secure` is true for https and for a tunnel.
 - `MachineLink = {name, base_url, token, secure, tunnel, relay_path}`;
   `MachineLogs = {text, source, truncated}`; `ProviderTemplate = {id, name,
-  image, ours, publishes_port, has_token}`; `SetupGuide = {kind, image, port,
-  disk_gb, env: [{name, value, secret, note}], env_block, docker_options,
-  fields: [{label, value, note}], steps, url_pattern, console_url, keys_url,
-  key_scopes, token?}`.
+  image, ours, publishes_port, has_token}`.
 - `ProviderInstance = {provider_id, label, status, provider_status, gpu,
   gpu_count, price_per_hour, machine_id, token_known, created_at}`: one
   `aitk-` labelled server on the provider account. `status` is the
@@ -913,7 +910,6 @@ Providers:
   keeps hosts with at least 500 Mbps download and 300 MB/s disk, where the
   provider reports them (an offer that reports neither passes).
 - `GET /v1/providers/{kind}/templates` → `{items: [ProviderTemplate]}` (QuickPod launches need one with `ours` and `publishes_port`)
-- `GET /v1/providers/{kind}/setup?image=&disk_gb=&cors_origin=&generate_token=1` → SetupGuide: the manual instructions for the provider's console (docs/providers.md). It needs no key and never accepts a token; `generate_token=1` fills in a fresh one (returned in `token`), otherwise a placeholder stays.
 - `GET /v1/providers/{kind}/instances` → `{items: [ProviderInstance]}`, newest first: every server on the account whose label starts with `aitk-`, terminated ones left out (one provider call; 400 without a key). Env values are never returned.
 - `POST /v1/providers/{kind}/adopt {provider_id, name?, token?}` → **201** Machine: tracks an untracked instance from that list here. Guarded.
 
@@ -940,8 +936,8 @@ self_destroy_key?, env?, skip_image_check?}`:
 - `name` defaults to `<gpu> on <provider>` (1-64 characters, unique among
   live machines); `image` defaults to `ghcr.io/geocine/aitoolkit-worker:latest`;
   `disk_gb` is 20-2000 and at most the offer's `max_disk_gb`;
-- `gpu_count` and `cloud` are RunPod only; QuickPod needs `template_id` from
-  its templates;
+- `gpu_count` and `cloud` are RunPod only; `template_id` is ignored (every
+  provider, QuickPod included, runs `image` directly);
 - `cors_origins` (each `scheme://host[:port]`) default to the request's
   `Origin`; `studio_url` becomes `AITK_STUDIO_URL` on the machine;
 - `copy_remote` names an S3 or Hugging Face remote whose settings and keys go

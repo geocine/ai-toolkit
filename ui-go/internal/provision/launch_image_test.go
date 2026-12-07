@@ -547,26 +547,3 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-// QuickPod runs the template's image: it is what gets checked, stored and
-// left as it is (createpod has no image field).
-func TestLaunchImageQuickPodTemplate(t *testing.T) {
-	e := newEnv(t)
-	pinned := imagecheck.DefaultRepo + ":" + registrymock.Revision
-	// a template whose image can't run here is refused before the create
-	e.clouds[QuickPod].templates = []Template{{ID: "tpl-aitk", Name: "aitk", Image: "ostris/aitoolkit:latest"}}
-	e.setKey(QuickPod, "qp-key-0001")
-	_, _, err := e.s.Launch(e.ctx, e.req(QuickPod), "")
-	blocked(t, err, "image_not_go")
-
-	e.clouds[QuickPod].templates = []Template{{ID: "tpl-aitk", Name: "aitk", Image: pinned, Ours: true, PublishesPort: true}}
-	m := e.launch(QuickPod, nil)
-	if m.Image != pinned || m.ImageLaunchRef == nil || *m.ImageLaunchRef != pinned || m.ImageDigest == nil {
-		t.Fatalf("image %q ref %v digest %v", m.Image, m.ImageLaunchRef, m.ImageDigest)
-	}
-	// a template on a moving tag stays on it
-	e.clouds[QuickPod].templates[0].Image = DefaultImage
-	m = e.launch(QuickPod, func(r *LaunchRequest) { r.Name = "second" })
-	if *m.ImageLaunchRef != DefaultImage || snapshotOf(e.row(m.ID)).Revision != registrymock.Revision {
-		t.Fatalf("ref %v", *m.ImageLaunchRef)
-	}
-}

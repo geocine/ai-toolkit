@@ -24,7 +24,6 @@ import (
 	"github.com/geocine/aitoolkit/internal/httpx"
 	"github.com/geocine/aitoolkit/internal/links"
 	"github.com/geocine/aitoolkit/internal/provision"
-	"github.com/geocine/aitoolkit/internal/provision/guide"
 	"github.com/geocine/aitoolkit/internal/provision/relay"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/secrets"
@@ -52,7 +51,6 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "POST /v1/providers/{kind}/key/reveal", revealKey)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/offers", offers)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/templates", templates)
-	httpx.Handle(mux, "GET /v1/providers/{kind}/setup", setup)
 	httpx.Handle(mux, "GET /v1/providers/{kind}/instances", instances)
 	httpx.Handle(mux, "POST /v1/providers/{kind}/adopt", adopt)
 
@@ -335,34 +333,6 @@ func templates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v1api.Items(w, items)
-}
-
-// setup is the manual setup guide. It needs no key and never accepts a
-// token: generate_token=1 makes a fresh one for this guide only.
-func setup(w http.ResponseWriter, r *http.Request) {
-	k, ok := kindOf(w, r)
-	if !ok {
-		return
-	}
-	qr := &queryReader{r: r}
-	o := guide.Options{
-		Image:      strings.TrimSpace(r.URL.Query().Get("image")),
-		DiskGB:     qr.int("disk_gb", 20, 2000),
-		CORSOrigin: strings.TrimSpace(r.URL.Query().Get("cors_origin")),
-	}
-	if qr.err != nil {
-		respond(w, r, qr.err)
-		return
-	}
-	if boolQ(r, "generate_token") {
-		o.Token = provision.NewToken()
-	}
-	g, err := guide.For(k, o)
-	if err != nil {
-		respond(w, r, err)
-		return
-	}
-	v1api.OK(w, g)
 }
 
 // ---- machines ----

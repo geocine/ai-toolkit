@@ -69,11 +69,7 @@ var provisionOps = []Op{
 			opt("show_all", "boolean", "query", "include offers the image cannot run, marked in fit"),
 			opt("fast", "boolean", "query", "only hosts with fast download and disk (offers that do not report them pass)")}},
 	{Group: "providers", Name: "templates", Method: "GET", Path: "/v1/providers/{kind}/templates", Result: "Items<ProviderTemplate>",
-		Doc: "The account's templates; QuickPod launches need template_id (pick one with ours and publishes_port).", Params: []Param{p("kind", "ProviderKind", "path", "")}},
-	{Group: "providers", Name: "setup", Method: "GET", Path: "/v1/providers/{kind}/setup", Result: "SetupGuide",
-		Doc: "The manual setup guide for the provider's console (image, port, env, the fields to fill): for a person who creates the server themselves. Needs no key and never takes a token.",
-		Params: []Param{p("kind", "ProviderKind", "path", ""), opt("image", "string", "query", ""), opt("disk_gb", "number", "query", ""),
-			opt("cors_origin", "string", "query", "the studio origin the server must allow"), opt("generate_token", "boolean", "query", "fill in a fresh AI_TOOLKIT_AUTH token (returned in token)")}},
+		Doc: "The account's templates at the provider (QuickPod). Launches don't use them: every provider runs the image directly.", Params: []Param{p("kind", "ProviderKind", "path", "")}},
 	{Group: "providers", Name: "instances", Method: "GET", Path: "/v1/providers/{kind}/instances", Result: "Items<ProviderInstance>",
 		Doc:    "Every aitk server (label aitk-...) on the provider account, newest first, including ones this server lost track of. machine_id is the machine here that tracks it; null means it is not tracked and may still be billing: providers.adopt it, or terminate it in the provider console. Never returns env values.",
 		Params: []Param{p("kind", "ProviderKind", "path", "")}},
@@ -92,7 +88,7 @@ var provisionOps = []Op{
 			opt("request_id", "string", "body", "8-64 of [A-Za-z0-9_-]; repeating it returns the same machine"),
 			opt("name", "string", "body", "default <gpu> on <provider>"), opt("image", "string", "body", "default ghcr.io/geocine/aitoolkit-worker:latest"),
 			opt("disk_gb", "number", "body", "20 to 2000, at most the offer's max_disk_gb"), opt("gpu_count", "number", "body", "RunPod only"),
-			opt("cloud", `"secure" | "community"`, "body", "RunPod only"), opt("template_id", "string", "body", "QuickPod: required (providers.templates)"),
+			opt("cloud", `"secure" | "community"`, "body", "RunPod only"), opt("template_id", "string", "body", "ignored: every provider runs image directly"),
 			opt("cors_origins", "string[]", "body", "origins the machine allows (default the caller's Origin)"), opt("studio_url", "string", "body", "AITK_STUDIO_URL on the machine"),
 			opt("copy_remote", "string", "body", "an S3 or Hugging Face remote whose keys the machine gets, to sync results"),
 			opt("copy_hf_token", "boolean", "body", "copy this server's Hugging Face token"), opt("copy_notify", "boolean", "body", "copy this server's notification sinks"),
@@ -196,9 +192,6 @@ interface MachinePatch { name?: string; token?: string }
 interface LaunchProfile { id: string; name: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: "secure" | "community"; template_id?: string; when_done?: WhenDone; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; self_destroy_key?: boolean; limit_h?: number; limit_action?: 'stop' | 'destroy'; idle_min?: number; idle_action?: 'stop' | 'destroy'; stall_min?: number; stall_stop?: boolean; env: { name: string; value: string | null; secret: boolean }[]; warnings: string[]; default: boolean; created_at: string; updated_at: string }
 interface MachineLink { name: string; base_url: string; token: string; secure: boolean; tunnel: boolean; relay_path: string }
 interface MachineLogs { text: string; source: string; truncated: boolean }
-interface GuideEnv { name: string; value: string; secret: boolean; note: string }
-interface GuideField { label: string; value: string; note: string }
-interface SetupGuide { kind: ProviderKind; image: string; port: number; disk_gb: number; env: GuideEnv[]; env_block: string; docker_options: string; fields: GuideField[]; steps: string[]; url_pattern: string; console_url: string; keys_url: string; key_scopes: string[]; token?: string }
 interface ProviderInstance { provider_id: string; label: string; status: MachineStatus; provider_status: string; gpu: string; gpu_count: number; price_per_hour: number | null; machine_id: string | null; token_known: boolean; created_at: string | null }
 interface AdoptRequest { provider_id: string; name?: string; token?: string }
 

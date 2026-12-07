@@ -213,13 +213,10 @@ func checkLaunchImage(ctx context.Context, k Kind, v imageView, offer Offer, dis
 	out := launchImage{launchRef: v.ref}
 	if v.img != nil && !v.fallback {
 		out.digest = v.img.Digest
-		// QuickPod runs the template's image as it is: createpod has no image field
-		if k != QuickPod {
-			ref, info := hostfit.LaunchRef(ctx, ImageChecker(), v.img, v.ref, capsOf(k).ImageDigestRef == "yes")
-			out.launchRef = ref
-			if info != nil {
-				checks = append(checks, *info)
-			}
+		ref, info := hostfit.LaunchRef(ctx, ImageChecker(), v.img, v.ref, capsOf(k).ImageDigestRef == "yes")
+		out.launchRef = ref
+		if info != nil {
+			checks = append(checks, *info)
 		}
 	}
 	if v.img != nil {

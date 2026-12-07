@@ -106,7 +106,7 @@ type Pod struct {
 	ID            int64
 	Altname       string
 	OfferID       int64
-	TemplateUUID  string
+	TemplateUUID  string // "" for a pod created from an image
 	DiskSize      string // as the create body sent it (billed at least 30 GB)
 	DockerOptions string // the per-pod docker_options as received
 	Env           map[string]string
@@ -139,6 +139,9 @@ type Mock struct {
 	// CreditStatus is the HTTP status of an insufficient_credit answer: 402,
 	// as QuickPod sends it; tests also try 400.
 	CreditStatus int
+	// NoImageCreate answers createpod with an image the way QuickPod did
+	// before its templateless create: template_uuid is required.
+	NoImageCreate bool
 
 	o         mockkit.Options
 	mu        sync.Mutex
@@ -610,9 +613,19 @@ func (m *Mock) createPod(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "error", "invalid request body")
 		return
 	}
+	// a template, or (QuickPod's templateless create) an image with its
+	// ports and an env object: one of the two, not both
 	tid := str(in, "template_uuid")
-	if tid == "" {
+	img := str(in, "image")
+	switch {
+	case img != "" && m.NoImageCreate:
 		fail(w, http.StatusBadRequest, "error", "template_uuid is required")
+		return
+	case tid != "" && img != "":
+		fail(w, http.StatusBadRequest, "error", "send either image or template_uuid, not both")
+		return
+	case tid == "" && img == "":
+		fail(w, http.StatusBadRequest, "error", "image or template_uuid is required")
 		return
 	}
 	ds, isStr := in["disk_size"].(string)
@@ -624,10 +637,13 @@ func (m *Mock) createPod(w http.ResponseWriter, r *http.Request) {
 	opts, _ := in["docker_options"].(string)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t, found := m.template(tid)
-	if !found {
-		fail(w, http.StatusBadRequest, "error", "template not found")
-		return
+	var t Template
+	if tid != "" {
+		var found bool
+		if t, found = m.template(tid); !found {
+			fail(w, http.StatusBadRequest, "error", "template not found")
+			return
+		}
 	}
 	oid := int64(num(in, "offers_id"))
 	o := m.offer(oid)
@@ -648,10 +664,35 @@ func (m *Mock) createPod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env, port := podEnv(f.PodEnv, t.DockerOptions, opts)
+	image := t.ImagePath // createpod runs image_path alone; version_tag is never read
+	if img != "" {
+		image, env, port = img, map[string]string{}, false
+		if obj, ok := in["env"].(map[string]any); ok {
+			for k, v := range obj {
+				sv, isStr := v.(string)
+				if !isStr || strings.ContainsAny(sv, "\r\n") {
+					fail(w, http.StatusBadRequest, "error", "env values must be strings without line breaks")
+					return
+				}
+				env[k] = sv
+			}
+		}
+		if list, ok := in["ports"].([]any); ok {
+			for _, x := range list {
+				ps := fmt.Sprint(x)
+				ps = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(ps, "/http"), "/tcp"), "/udp")
+				if _, c, ok := strings.Cut(ps, ":"); ok {
+					ps = c
+				}
+				if ps == "8675" {
+					port = true
+				}
+			}
+		}
+	}
 	if f.NoPortMapping {
 		port = false
 	}
-	image := t.ImagePath // createpod runs image_path alone; version_tag is never read
 	now := m.o.Clock.Now()
 	m.nextID++
 	p := &pod{

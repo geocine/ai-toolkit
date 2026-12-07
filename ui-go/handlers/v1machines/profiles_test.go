@@ -92,3 +92,27 @@ func TestLaunchProfiles(t *testing.T) {
 		}
 	}
 }
+
+// Every studio starts with the AI Toolkit worker template, as the default
+// and with no image of its own (the recommended build); deleted, it stays
+// deleted.
+func TestWorkerTemplate(t *testing.T) {
+	_, h := newEnv(t)
+	t.Setenv("AITK_MODE", "studio")
+	var l struct {
+		Items     []provision.Profile `json:"items"`
+		DefaultID *string             `json:"default_id"`
+	}
+	w := call(t, h, "GET", "/v1/launch-profiles", "")
+	json.Unmarshal(w.Body.Bytes(), &l)
+	if len(l.Items) != 1 || l.Items[0].Name != provision.WorkerTemplate || !l.Items[0].Default || l.Items[0].Image != nil ||
+		l.DefaultID == nil || *l.DefaultID != l.Items[0].ID {
+		t.Fatalf("list %d %s", w.Code, w.Body)
+	}
+	if w := call(t, h, "DELETE", "/v1/launch-profiles/"+l.Items[0].ID, ""); w.Code != 204 {
+		t.Fatalf("delete %d %s", w.Code, w.Body)
+	}
+	if w := call(t, h, "GET", "/v1/launch-profiles", ""); strings.Contains(w.Body.String(), provision.WorkerTemplate) {
+		t.Fatalf("the deleted template came back: %s", w.Body)
+	}
+}

@@ -324,6 +324,9 @@ func checkEnvLimits(kind Kind, caps Caps, env map[string]string) error {
 		if caps.EnvValueMax > 0 && len(v) > caps.EnvValueMax {
 			return envInvalid("env %s is %d characters; %s takes at most %d per value", k, len(v), p, caps.EnvValueMax)
 		}
+		if strings.ContainsAny(v, "\r\n") {
+			return envInvalid("env %s has a line break; an environment variable can't carry it", k)
+		}
 		if caps.EnvFlagString {
 			if !quickpodKey.MatchString(k) {
 				return envInvalid("env %s: %s takes only names of capital letters, digits and _", k, p)

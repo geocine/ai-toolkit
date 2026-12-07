@@ -49,7 +49,7 @@ func TestProvisionTypesMatchStudio(t *testing.T) {
 
 func TestProvisionDeclaration(t *testing.T) {
 	decl := Declaration("")
-	for _, typ := range []string{"interface Machine {", "interface Offer {", "type ProviderKind = ", "interface SetupGuide {", "interface GpuRecommendation {"} {
+	for _, typ := range []string{"interface Machine {", "interface Offer {", "type ProviderKind = ", "interface GpuRecommendation {"} {
 		if !strings.Contains(decl, typ) {
 			t.Errorf("declaration lacks %q", typ)
 		}

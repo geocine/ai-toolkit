@@ -640,36 +640,6 @@ type MachineLogs struct {
 	Truncated bool   `json:"truncated"`
 }
 
-type GuideEnv struct {
-	Name   string `json:"name"`
-	Value  string `json:"value"`
-	Secret bool   `json:"secret"`
-	Note   string `json:"note"`
-}
-
-type GuideField struct {
-	Label string `json:"label"` // console field label, verbatim
-	Value string `json:"value"`
-	Note  string `json:"note"`
-}
-
-type SetupGuide struct {
-	Kind          Kind         `json:"kind"`
-	Image         string       `json:"image"`
-	Port          int          `json:"port"`
-	DiskGB        int          `json:"disk_gb"`
-	Env           []GuideEnv   `json:"env"`
-	EnvBlock      string       `json:"env_block"`      // RunPod "K=V" lines
-	DockerOptions string       `json:"docker_options"` // Vast/QuickPod "-p 8675:8675 -e K=V ..."
-	Fields        []GuideField `json:"fields"`
-	Steps         []string     `json:"steps"`
-	URLPattern    string       `json:"url_pattern"`
-	ConsoleURL    string       `json:"console_url"`
-	KeysURL       string       `json:"keys_url"`
-	KeyScopes     []string     `json:"key_scopes"`
-	Token         string       `json:"token,omitempty"` // only with ?generate_token=1
-}
-
 // RelayTarget is what the relay needs about one machine.
 type RelayTarget struct {
 	MachineID string

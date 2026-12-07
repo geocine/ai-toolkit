@@ -13,14 +13,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/state"
-	"github.com/geocine/aitoolkit/internal/vault"
 	"github.com/geocine/aitoolkit/internal/v1api"
+	"github.com/geocine/aitoolkit/internal/vault"
 )
 
 // SettingDefaultProfile holds the id of the profile the studio preselects.
@@ -248,8 +250,38 @@ func defaultProfile(ctx context.Context) string {
 	return v
 }
 
+// WorkerTemplate is the template every studio starts with: the AI Toolkit
+// worker image as the studio recommends it for each host (no image of its
+// own), and nothing else set. It is made once and made the default; one the
+// user deletes or renames stays that way.
+const WorkerTemplate = "AI Toolkit worker"
+
+// settingWorkerSeeded marks that WorkerTemplate was made here once.
+const settingWorkerSeeded = "launch_profile_worker_seeded"
+
+func seedWorkerTemplate(ctx context.Context) {
+	if os.Getenv("AITK_MODE") == "worker" { // a GPU server: the studio holds the templates
+		return
+	}
+	if _, done, err := state.Setting(ctx, settingWorkerSeeded); err != nil || done {
+		return
+	}
+	p, err := CreateProfile(ctx, ProfileInput{Name: WorkerTemplate})
+	if err == nil && defaultProfile(ctx) == "" {
+		err = state.SetSetting(ctx, SettingDefaultProfile, p.ID)
+	}
+	if err != nil && !strings.Contains(err.Error(), "already") {
+		log.Printf("templates: making %q: %v", WorkerTemplate, err)
+		return
+	}
+	if err := state.SetSetting(ctx, settingWorkerSeeded, "1"); err != nil {
+		log.Printf("templates: %v", err)
+	}
+}
+
 // ListProfiles returns every profile by name, and the default's id ("" = none).
 func ListProfiles(ctx context.Context) ([]Profile, string, error) {
+	seedWorkerTemplate(ctx)
 	rows, err := state.DB.QueryContext(ctx, `SELECT `+profileCols+` FROM launch_profiles ORDER BY name`)
 	if err != nil {
 		return nil, "", err

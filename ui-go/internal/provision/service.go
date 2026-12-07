@@ -514,24 +514,8 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest, origin string) 
 	} else {
 		req.Cloud = ""
 	}
-	image := req.Image // what runs: on QuickPod the template's image (createpod has no image field)
-	if k == QuickPod {
-		if req.TemplateID == "" {
-			return Machine{}, false, bad("template_id is required on QuickPod: pick one of your templates")
-		}
-		ts, err := c.Templates(ctx, WireKey(key))
-		if err != nil {
-			s.noteRetry(k, err)
-			return Machine{}, false, scrub(err, key)
-		}
-		i := slices.IndexFunc(ts, func(t Template) bool { return t.ID == req.TemplateID })
-		if i < 0 {
-			return Machine{}, false, bad("template_id " + strconv.Quote(req.TemplateID) + " isn't one of your QuickPod templates")
-		}
-		if ts[i].Image != "" {
-			image = ts[i].Image
-		}
-	}
+	image := req.Image // what runs, on every provider (QuickPod too: no template)
+	req.TemplateID = ""
 	if len(req.CORSOrigins) == 0 && origin != "" && originRe.MatchString(origin) {
 		req.CORSOrigins = []string{origin}
 	}

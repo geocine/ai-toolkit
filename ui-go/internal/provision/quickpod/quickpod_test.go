@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,9 +33,9 @@ func setup(t *testing.T, o mockkit.Options) (*quickpodmock.Mock, *mockkit.FakeCl
 	m := quickpodmock.New(o)
 	u := m.Start()
 	t.Cleanup(m.Close)
-	oldAPI, oldNow, oldProxy, oldEnv, oldPort := API, now, UseProxy, PodEnv, PodPortFlag
+	oldAPI, oldNow, oldProxy := API, now, UseProxy
 	API, now = u, clock.Now
-	t.Cleanup(func() { API, now, UseProxy, PodEnv, PodPortFlag = oldAPI, oldNow, oldProxy, oldEnv, oldPort })
+	t.Cleanup(func() { API, now, UseProxy = oldAPI, oldNow, oldProxy })
 	return m, clock
 }
 
@@ -71,11 +72,11 @@ func TestRegisteredAndInfo(t *testing.T) {
 		t.Fatal("quickpod is not registered")
 	}
 	in := a.Info()
-	if in.Stage != "stable" || in.Label != "QuickPod" || !in.Caps.TemplateRequired || !in.Caps.EnvFlagString ||
+	if in.Stage != "stable" || in.Label != "QuickPod" || in.Caps.TemplateRequired || in.Caps.EnvFlagString ||
 		in.Caps.HTTPS != "yes" || in.Caps.SelfDestroy != "key" || !in.Caps.StopKeepsDisk {
 		t.Fatalf("info %+v", in)
 	}
-	if in.Caps.ImageDigestRef != "yes" || !in.Caps.ReportsInet || !in.Caps.ReportsDiskBW {
+	if in.Caps.ImageDigestRef != "unconfirmed" || !in.Caps.ReportsInet || !in.Caps.ReportsDiskBW {
 		t.Fatalf("image/bandwidth caps %+v", in.Caps)
 	}
 	if len(in.Unconfirmed) != 0 || slices.Contains(in.KeyScopes, "account:read") || !slices.Contains(in.KeyScopes, "templates:read") || in.KeysURL != "https://console.quickpod.io/settings" {
@@ -299,11 +300,13 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
+// createpod with the image, its port and env as an object: no template and
+// no docker_options string.
 func TestLaunchBody(t *testing.T) {
 	m, _ := setup(t, mockkit.Options{})
 	ctx := context.Background()
 	spec := provision.LaunchSpec{Label: "aitk-abc", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:f53a407", DiskGB: 150,
-		TemplateID: quickpodmock.AitkTemplateUUID, Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_tok", "AITK_STUDIO_URL": "https://studio.example.com/x"}}
+		Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_tok", "AITK_STUDIO_URL": "https://studio.example.com/x?a=1&b=2", "SPACED": "a b 'c' $HOME"}}
 	ref, err := a.Launch(ctx, key, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -319,59 +322,51 @@ func TestLaunchBody(t *testing.T) {
 	if err := json.Unmarshal(r.Body, &body); err != nil {
 		t.Fatal(err)
 	}
-	// offers_id an int, disk_size a string, docker_options only -e pairs in key order.
-	want := map[string]any{"offers_id": 6302336.0, "template_uuid": quickpodmock.AitkTemplateUUID, "disk_size": "150", "altname": "aitk-abc",
-		"docker_options": "-e AITK_STUDIO_URL=https://studio.example.com/x -e AI_TOOLKIT_AUTH=aitk_tok"}
-	if len(body) != len(want) {
-		t.Fatalf("body %v, want %v", body, want)
+	if len(body) != 6 || body["offers_id"] != 6302336.0 || body["disk_size"] != "150" || body["altname"] != "aitk-abc" ||
+		body["image"] != "ghcr.io/geocine/aitoolkit-worker:f53a407" || fmt.Sprint(body["ports"]) != "[8675/http]" {
+		t.Fatalf("body %v", body)
 	}
-	for k, v := range want {
-		if body[k] != v {
-			t.Errorf("%s = %#v, want %#v", k, body[k], v)
-		}
+	if _, has := body["template_uuid"]; has {
+		t.Fatal("a template was sent with the image")
 	}
-	if strings.Contains(string(r.Body), "aitoolkit-worker") {
-		t.Error("the image comes from the template and must not be sent")
+	env, _ := body["env"].(map[string]any)
+	if len(env) != 3 || env["SPACED"] != "a b 'c' $HOME" || env["AITK_STUDIO_URL"] != "https://studio.example.com/x?a=1&b=2" {
+		t.Fatalf("env %v (values go as sent)", env)
+	}
+	p := m.Instances()[0]
+	if p.Image != spec.Image || !p.Ports || p.Env["AI_TOOLKIT_AUTH"] != "aitk_tok" || p.TemplateUUID != "" {
+		t.Fatalf("pod %+v", p)
 	}
 
 	// Another create on the same offer: busy.
 	_, err = a.Launch(ctx, key, spec)
 	class(t, err, provision.ClassCapacity)
+}
 
-	// PodPortFlag adds the port mapping first; PodEnv=false drops the pairs.
-	PodPortFlag = true
-	spec.OfferID = "7000001"
-	if _, err := a.Launch(ctx, key, spec); err != nil {
-		t.Fatal(err)
+// QuickPod before its templateless create: the image is refused, and the
+// error says so without echoing a secret.
+func TestLaunchImageRefused(t *testing.T) {
+	m, _ := setup(t, mockkit.Options{})
+	m.NoImageCreate = true
+	_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "x/y:1", Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_secret_token"}})
+	class(t, err, provision.ClassInvalid)
+	if !strings.Contains(err.Error(), "templateless create isn't on") {
+		t.Fatalf("error %v doesn't say why", err)
 	}
-	json.Unmarshal(lastReq(m, "/update/api/createpod").Body, &body)
-	if s, _ := body["docker_options"].(string); !strings.HasPrefix(s, "-p 8675:8675 -e ") {
-		t.Fatalf("docker_options %q", s)
-	}
-	PodPortFlag, PodEnv = false, false
-	spec.OfferID = "6289141"
-	if _, err := a.Launch(ctx, key, spec); err != nil {
-		t.Fatal(err)
-	}
-	body = nil
-	json.Unmarshal(lastReq(m, "/update/api/createpod").Body, &body)
-	if _, has := body["docker_options"]; has {
-		t.Fatalf("PodEnv off still sent %v", body["docker_options"])
+	if strings.Contains(err.Error(), "aitk_secret_token") {
+		t.Fatalf("error leaked the token: %v", err)
 	}
 }
 
 func TestLaunchRefusesUnsafeEnv(t *testing.T) {
 	m, _ := setup(t, mockkit.Options{})
-	for _, env := range []map[string]string{
-		{"A": "a b"}, {"A": "1\v-v\v/:/host"}, {"A": "1\f-v"}, {"A": "1\u0085-v"}, {"A": "1\u00a0-v"}, {"A": "1\x00"},
-		{"A": "x;rm"}, {"A": "$(id)"}, {"a": "1"}, {"A-B": "1"},
-	} {
-		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID, Env: env})
+	for _, env := range []map[string]string{{"A": "1\nB=2"}, {"A": "1\r"}, {"a": "1"}, {"A-B": "1"}} {
+		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "x/y:1", Env: env})
 		class(t, err, provision.ClassInvalid)
 	}
 	_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336"})
 	class(t, err, provision.ClassInvalid)
-	_, err = a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "abc", TemplateID: "t"})
+	_, err = a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "abc", Image: "x/y:1"})
 	class(t, err, provision.ClassInvalid)
 	if n := len(m.Rec.Requests()); n != 0 {
 		t.Fatalf("%d requests sent for refused launches", n)
@@ -382,7 +377,7 @@ func TestLifecycle(t *testing.T) {
 	m, clock := setup(t, mockkit.Options{Delays: mockkit.Delays{Provision: 3 * time.Second, Start: 6 * time.Second}})
 	ctx := context.Background()
 	ref, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-life", OfferID: "6289141", DiskGB: 100,
-		TemplateID: quickpodmock.AitkTemplateUUID, Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_tok"}})
+		Image: "ghcr.io/geocine/aitoolkit-worker:latest", Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_tok"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +567,7 @@ func TestCreditErrors(t *testing.T) {
 		m, _ := setup(t, mockkit.Options{})
 		m.CreditStatus = status
 		m.SetCredit(0.05) // 30 minutes of the 3090 at $0.19/h need $0.10
-		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID})
+		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest"})
 		class(t, err, provision.ClassCredit)
 		var e *provision.Error
 		if !errors.As(err, &e) || e.Status != status || !strings.Contains(e.Message, "$0.05 left") {
@@ -580,14 +575,14 @@ func TestCreditErrors(t *testing.T) {
 		}
 	}
 	setup(t, mockkit.Options{Faults: mockkit.Faults{NoCredit: true}})
-	_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID})
+	_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest"})
 	class(t, err, provision.ClassCredit)
 }
 
 func TestCapacityAuthConflict(t *testing.T) {
 	ctx := context.Background()
 	setup(t, mockkit.Options{Faults: mockkit.Faults{NoCapacity: true}})
-	_, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID})
+	_, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest"})
 	class(t, err, provision.ClassCapacity)
 	if e := err.(*provision.Error); e.Status != http.StatusNotAcceptable {
 		t.Fatalf("status %d", e.Status)
@@ -598,7 +593,7 @@ func TestCapacityAuthConflict(t *testing.T) {
 	class(t, err, provision.ClassAuth)
 
 	m, _ := setup(t, mockkit.Options{})
-	if _, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID}); err != nil {
+	if _, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest"}); err != nil {
 		t.Fatal(err)
 	}
 	pods := m.Instances()
@@ -702,7 +697,7 @@ func TestLaunchRedactsEnv(t *testing.T) {
 			w.WriteHeader(status)
 			json.NewEncoder(w).Encode(map[string]string{"error": "bad docker_options in " + string(b) + " for " + r.Header.Get("X-API-Key")})
 		})
-		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", TemplateID: "t",
+		_, err := a.Launch(context.Background(), key, provision.LaunchSpec{Label: "aitk-x", OfferID: "6302336", Image: "x/y:1",
 			Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_SECRETTOKEN123", "AITK_S3_SECRET_ACCESS_KEY": "S3SECRETVALUE", "AITK_X": "1"}})
 		class(t, err, provision.ClassInvalid)
 		msg := err.Error()
@@ -711,7 +706,7 @@ func TestLaunchRedactsEnv(t *testing.T) {
 				t.Fatalf("%d: %q leaked: %s", status, sec, msg)
 			}
 		}
-		if !strings.Contains(msg, "AI_TOOLKIT_AUTH=[redacted]") || !strings.Contains(msg, "AITK_X=1") {
+		if !strings.Contains(msg, `"AI_TOOLKIT_AUTH":"[redacted]"`) || !strings.Contains(msg, `"AITK_X":"1"`) {
 			t.Fatalf("%d: message %s", status, msg)
 		}
 	}
@@ -730,7 +725,7 @@ func TestCrashAfterRunning(t *testing.T) {
 	}
 	setup(t, mockkit.Options{Faults: mockkit.Faults{CrashAfterRunning: true}, Node: factory})
 	ctx := context.Background()
-	ref, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-crash", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID,
+	ref, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-crash", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest",
 		Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_tok"}})
 	if err != nil {
 		t.Fatal(err)
@@ -755,55 +750,32 @@ func TestCrashAfterRunning(t *testing.T) {
 	}
 }
 
-// PodEnv append/replace/ignore, asserted at the mock level: the node env has
-// our token; no 8675 mapping; the template's token.
-func TestPodEnvModes(t *testing.T) {
-	for _, c := range []struct {
-		mode      mockkit.PodEnvMode
-		token     string // "" = no node starts
-		portThere bool
-	}{
-		{mockkit.PodEnvAppend, "aitk_ours", true},
-		{mockkit.PodEnvReplace, "", false},
-		{mockkit.PodEnvIgnore, quickpodmock.TemplateToken, true},
-	} {
-		var mu sync.Mutex
-		var nodes []mockkit.NodeSpec
-		factory := func(n mockkit.NodeSpec) (string, func()) {
-			mu.Lock()
-			nodes = append(nodes, n)
-			mu.Unlock()
-			return "http://127.0.0.1:45001", func() {}
-		}
-		setup(t, mockkit.Options{Faults: mockkit.Faults{PodEnv: c.mode}, Node: factory})
-		ctx := context.Background()
-		ref, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-env", OfferID: "6302336", TemplateID: quickpodmock.AitkTemplateUUID,
-			Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_ours", "AITK_X": "1"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		in, err := a.Get(ctx, key, ref)
-		if err != nil || in.Status != provision.StatusRunning {
-			t.Fatalf("%q: %+v %v", c.mode, in, err)
-		}
-		if in.PortMissing == c.portThere {
-			t.Errorf("%q: PortMissing %v", c.mode, in.PortMissing)
-		}
+// The pod runs the image with the env as sent and 8675 published: the node
+// starts with our token.
+func TestImagePodNode(t *testing.T) {
+	var mu sync.Mutex
+	var nodes []mockkit.NodeSpec
+	factory := func(n mockkit.NodeSpec) (string, func()) {
 		mu.Lock()
-		if c.token == "" {
-			if len(nodes) != 0 {
-				t.Errorf("%q: a node started without a port mapping", c.mode)
-			}
-		} else if len(nodes) != 1 || nodes[0].Env["AI_TOOLKIT_AUTH"] != c.token || nodes[0].Kind != "quickpod" ||
-			nodes[0].Image != "ghcr.io/geocine/aitoolkit-worker:latest" || nodes[0].VRAMGB != 24 {
-			t.Errorf("%q: nodes %+v", c.mode, nodes)
-		}
+		nodes = append(nodes, n)
 		mu.Unlock()
-		if c.portThere {
-			if len(in.Endpoints) != 2 || in.Endpoints[1].URL != "http://127.0.0.1:45001" {
-				t.Errorf("%q: endpoints %+v", c.mode, in.Endpoints)
-			}
-		}
+		return "http://127.0.0.1:45001", func() {}
+	}
+	setup(t, mockkit.Options{Node: factory})
+	ctx := context.Background()
+	ref, err := a.Launch(ctx, key, provision.LaunchSpec{Label: "aitk-env", OfferID: "6302336", Image: "ghcr.io/geocine/aitoolkit-worker:latest",
+		Env: map[string]string{"AI_TOOLKIT_AUTH": "aitk_ours", "AITK_X": "a b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := a.Get(ctx, key, ref)
+	if err != nil || in.Status != provision.StatusRunning || in.PortMissing {
+		t.Fatalf("%+v %v", in, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(nodes) != 1 || nodes[0].Env["AI_TOOLKIT_AUTH"] != "aitk_ours" || nodes[0].Env["AITK_X"] != "a b" || nodes[0].Image != "ghcr.io/geocine/aitoolkit-worker:latest" {
+		t.Fatalf("nodes %+v", nodes)
 	}
 }
 

@@ -296,7 +296,7 @@ func TestLaunchCreatedOrRepeated(t *testing.T) {
 
 func TestUnknownProvider(t *testing.T) {
 	f, h := newEnv(t)
-	for _, p := range []string{"/v1/providers/nope/offers", "/v1/providers/RunPod/templates", "/v1/providers/x/setup"} {
+	for _, p := range []string{"/v1/providers/nope/offers", "/v1/providers/RunPod/templates"} {
 		if w := call(t, h, "GET", p, ""); w.Code != 404 || errCode(t, w) != v1api.CodeNotFound || !strings.Contains(w.Body.String(), "unknown provider") {
 			t.Errorf("%s: %d %s", p, w.Code, w.Body)
 		}
@@ -384,27 +384,6 @@ func TestOfferQueryParams(t *testing.T) {
 	}
 }
 
-func TestSetupGuide(t *testing.T) {
-	_, h := newEnv(t)
-	var g provision.SetupGuide
-	w := call(t, h, "GET", "/v1/providers/vast/setup?disk_gb=150&cors_origin=https://studio.example&generate_token=1", "")
-	if err := json.Unmarshal(w.Body.Bytes(), &g); err != nil || w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	if g.Kind != provision.Vast || g.DiskGB != 150 || !strings.HasPrefix(g.Token, "aitk_") || !strings.Contains(g.Env[0].Value, g.Token) {
-		t.Errorf("guide %+v", g)
-	}
-	// it never takes a token from the caller
-	w = call(t, h, "GET", "/v1/providers/runpod/setup?token=aitk_mine_1234567", "")
-	if w.Code != 200 || strings.Contains(w.Body.String(), "aitk_mine_1234567") || strings.Contains(w.Body.String(), `"token"`) {
-		t.Errorf("token param: %d %s", w.Code, w.Body)
-	}
-	for _, q := range []string{"disk_gb=5", "cors_origin=nope", "image=a%3Bb"} {
-		if w := call(t, h, "GET", "/v1/providers/runpod/setup?"+q, ""); w.Code != 400 {
-			t.Errorf("%s: %d %s", q, w.Code, w.Body)
-		}
-	}
-}
 
 func TestTerminateBody(t *testing.T) {
 	f, h := newEnv(t)

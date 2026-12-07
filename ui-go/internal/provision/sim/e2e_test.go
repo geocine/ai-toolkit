@@ -102,17 +102,6 @@ func (e *simEnv) launch(k provision.Kind, key string) (provision.Machine, error)
 	}
 	o := offers[0]
 	req := provision.LaunchRequest{Provider: k, OfferID: o.ID, MaxPricePerHour: o.PricePerHour + 1}
-	if k == provision.QuickPod {
-		ts, err := e.svc.Templates(e.ctx, k)
-		if err != nil {
-			e.t.Fatal(err)
-		}
-		i := slices.IndexFunc(ts, func(t provision.Template) bool { return t.Ours })
-		if i < 0 {
-			e.t.Fatalf("no aitk template among %+v", ts)
-		}
-		req.TemplateID = ts[i].ID
-	}
 	m, _, err := e.svc.Launch(e.ctx, req, "")
 	return m, err
 }
@@ -294,24 +283,6 @@ func TestSimMachineFaults(t *testing.T) {
 			t.Fatalf("no_port before the 3 min grace: %s", e.clock.Now().Sub(m.CreatedAt))
 		}
 	})
-	t.Run("quickpod ignore", func(t *testing.T) {
-		e := newSim(t)
-		m := e.mustLaunch(provision.QuickPod, "sim_ignore")
-		e.until(m.ID, 6, "token_mismatch", problem(provision.ProblemTokenMismatch))
-		tok := quickpodmock.TemplateToken
-		if _, err := e.svc.Update(e.ctx, m.ID, provision.MachinePatch{Token: &tok}); err != nil {
-			t.Fatal(err)
-		}
-		m, _ = e.svc.Get(e.ctx, m.ID, false)
-		if !ready(m) {
-			m = e.until(m.ID, 3, "ready with the template token", ready)
-		}
-	})
-	t.Run("quickpod replace", func(t *testing.T) {
-		e := newSim(t)
-		m := e.mustLaunch(provision.QuickPod, "sim_replace")
-		e.until(m.ID, 25, "no_port", problem(provision.ProblemNoPort))
-	})
 	for _, k := range kinds {
 		t.Run(string(k)+" open", func(t *testing.T) {
 			e := newSim(t)
@@ -455,9 +426,6 @@ func TestSimImageCheckOffline(t *testing.T) {
 			}
 			m := e.mustLaunch(k, "")
 			want := imagecheck.DefaultRepo + ":" + registrymock.Revision
-			if k == provision.QuickPod {
-				want = quickpodmock.AitkTemplateImage // the template's image, as it is
-			}
 			if m.ImageLaunchRef == nil || *m.ImageLaunchRef != want {
 				t.Fatalf("launch ref %v, want %s", deref2(m.ImageLaunchRef), want)
 			}
