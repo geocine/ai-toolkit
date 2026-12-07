@@ -1,8 +1,8 @@
 import {
   Activity,
   Bell,
+  ChevronDown,
   ChevronRight,
-  BookOpen,
   Database,
   Images,
   KeyRound,
@@ -14,7 +14,6 @@ import {
   Menu,
   Monitor,
   Moon,
-  Plus,
   Server as ServerIcon,
   Sparkles,
   Sun,
@@ -29,6 +28,7 @@ import { get, type Health, type Server } from './lib/api';
 import { adoptHome, getSession, isHosted, SIGNED_OUT, signOut, takeSignInError, type AuthSession } from './lib/auth';
 import { byKey, ServerScope, StudioProvider, usePick, useStudio } from './lib/context';
 import { LifecycleProvider } from './lib/lifecycle';
+import { useStored } from './lib/store';
 import { href, useRoute, type Route } from './lib/route';
 import { useTheme, type Theme } from './lib/theme';
 import { Lifecycle } from './pages/Lifecycle';
@@ -42,29 +42,31 @@ import { UpdateNotice } from './components/UpdateNotice';
 import { McpPage } from './pages/Mcp';
 import { DatasetsPage } from './pages/Datasets';
 import { Generate } from './pages/Generate';
-import { Templates } from './pages/Templates';
 import { Rent } from './pages/Rent';
 import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
 import { Secrets } from './pages/Secrets';
 
-const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][] }[] = [
-  { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run'] },
-  { label: 'New run', icon: <Plus />, route: { page: 'new' }, match: ['new'] },
+// sub: an item under the one above it (the breadcrumbs say the same, crumbsFor)
+const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][]; sub?: boolean }[] = [
+  // New run is the Runs page's own button: it sits under Runs (crumbsFor)
+  { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run', 'new'] },
   { label: 'Generate', icon: <Sparkles />, route: { page: 'generate' }, match: ['generate'] },
   { label: 'Datasets', icon: <Images />, route: { page: 'datasets' }, match: ['datasets'] },
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
-  { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'] },
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor', 'rent'] },
-  { label: 'Launch profiles', icon: <SlidersHorizontal />, route: { page: 'profiles' }, match: ['profiles'] },
-  { label: 'Templates', icon: <BookOpen />, route: { page: 'templates' }, match: ['templates'] },
+  { label: 'Templates', icon: <SlidersHorizontal />, route: { page: 'templates' }, match: ['templates'], sub: true },
+  { label: 'When done', icon: <Timer />, route: { page: 'lifecycle' }, match: ['lifecycle'], sub: true },
   { label: 'Servers', icon: <ServerIcon />, route: { page: 'servers' }, match: ['servers'] },
   { label: 'Storage', icon: <Database />, route: { page: 'storage' }, match: ['storage'] },
   { label: 'Secrets', icon: <KeyRound />, route: { page: 'secrets' }, match: ['secrets'] },
   { label: 'Notifications', icon: <Bell />, route: { page: 'notify' }, match: ['notify'] },
   { label: 'MCP', icon: <Plug />, route: { page: 'mcp' }, match: ['mcp'] },
 ];
+
+/** GPU servers is the section of its sub-items: lit (softly) while one of them is open */
+const inSection = (parent: Route['page'], page: Route['page']) => parent === 'monitor' && ['templates', 'lifecycle'].includes(page);
 
 function Mark() {
   return (
@@ -122,6 +124,8 @@ function Shell() {
   const route = useRoute();
   const { servers, home, gpuServers, health } = useStudio();
   const hosted = isHosted(useContext(AuthCtx).session);
+  // GPU servers' sub-items (Templates, When done), folded or not, remembered
+  const [navFolded, setNavFolded] = useStored<boolean>('aitk.studio.navFolded', false);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [route]);
   // "when done" belongs to one GPU server: the one the When done page shows.
@@ -151,14 +155,37 @@ function Shell() {
               {nav
                 // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
                 .filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')))
+                // folded: GPU servers' sub-items hide, unless one of them is open
+                .filter(t => !t.sub || !navFolded || t.match.includes(route.page))
                 .map(t => {
                   // hosted: the servers route shows the GPU servers page (the Servers item is hidden)
                   const on = t.match.includes(route.page) || (hosted && route.page === 'servers' && t.route.page === 'monitor');
-                  return (
-                    <a key={t.label} href={href(t.route)} className={on ? 'nav-item is-active' : 'nav-item'} aria-current={on ? 'page' : undefined}>
+                  const parent = t.route.page === 'monitor';
+                  const link = (
+                    <a
+                      key={t.label}
+                      href={href(t.route)}
+                      className={`nav-item${t.sub ? ' nav-sub' : ''}${on ? ' is-active' : !t.sub && inSection(t.route.page, route.page) ? ' is-section' : ''}`}
+                      aria-current={on ? 'page' : undefined}
+                    >
                       {t.icon}
                       {t.label}
                     </a>
+                  );
+                  if (!parent) return link;
+                  return (
+                    <div key={t.label} className="nav-group-head">
+                      {link}
+                      <button
+                        type="button"
+                        className="nav-fold"
+                        aria-label={navFolded ? 'Show Templates and When done' : 'Hide Templates and When done'}
+                        aria-expanded={!navFolded}
+                        onClick={() => setNavFolded(f => !f)}
+                      >
+                        <ChevronDown className={navFolded ? 'is-folded' : undefined} aria-hidden />
+                      </button>
+                    </div>
                   );
                 })}
             </nav>
@@ -199,7 +226,7 @@ function Shell() {
             {route.page === 'run' && <RunRoute id={route.id} on={route.on} />}
             {route.page === 'generate' && <GenerateRoute />}
             {route.page === 'new' && <NewRun />}
-            {route.page === 'presets' && (route.edit ? <PresetEditRoute id={route.edit} /> : <Presets tab={route.tab === 'data' ? 'data' : 'settings'} />)}
+            {route.page === 'presets' && (route.edit ? <PresetEditRoute id={route.edit} /> : <Presets />)}
             {route.page === 'lifecycle' &&
               (lifeServer ? (
                 <ServerScope server={lifeServer}>
@@ -209,10 +236,9 @@ function Shell() {
                 <NeedGpu title="When done" />
               ))}
             {route.page === 'monitor' && <GpuMonitor find={route.find} />}
-            {route.page === 'templates' && <Templates kind={route.kind} />}
+            {route.page === 'templates' && <Profiles />}
             {route.page === 'datasets' && <DatasetsPage name={route.name} />}
             {route.page === 'notify' && <NotifyPage />}
-            {route.page === 'profiles' && <Profiles />}
             {route.page === 'mcp' && <McpPage />}
             {route.page === 'rent' && <Rent />}
             {route.page === 'servers' && (hosted ? <GpuMonitor create={route.create} /> : <Servers create={route.create} />)}
@@ -379,8 +405,7 @@ function StorageRoute({ servers, home }: { servers: Server[]; home: Server | nul
 }
 
 /**
- * A page's parents, so no page stands alone: a run and New run sit under
- * Runs, a dataset under Datasets, renting and everything about GPU servers
+ * A page's parents, so no page stands alone: a run and New run sit under Runs, a dataset under Datasets, renting and everything about GPU servers
  * under GPU servers. Top-level pages (in the sidebar on their own) have none.
  */
 function crumbsFor(r: Route): { label: string; route: Route }[] {
@@ -394,11 +419,9 @@ function crumbsFor(r: Route): { label: string; route: Route }[] {
     case 'presets':
       return r.edit ? [{ label: 'Presets', route: { page: 'presets' } }] : [];
     case 'rent':
-    case 'profiles':
     case 'lifecycle':
-      return [gpus];
     case 'templates':
-      return r.kind ? [gpus, { label: 'Templates', route: { page: 'templates' } }] : [gpus];
+      return [gpus];
   }
   return [];
 }

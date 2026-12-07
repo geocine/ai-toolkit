@@ -1,15 +1,13 @@
-import { BookOpen, Cpu, Plus, Search } from 'lucide-react';
+import { Cpu, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { FindMachines } from '../components/FindMachines';
 import { MachineRow } from '../components/MachineRow';
-import { ProviderGuide } from '../components/ProviderGuide';
 import { ErrorNote, PageHeader, Section } from '../components/ui';
 import { get, type Health, type Server, type SystemInfo } from '../lib/api';
 import { useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, mayBill, providerNames, relinked, useMachines, type Tracked } from '../lib/machines';
 import { providers } from '../lib/provision';
-import type { ProviderKind } from '../lib/provisionTypes';
 import { go, href } from '../lib/route';
 import { load, save, uid, useStored } from '../lib/store';
 
@@ -50,7 +48,6 @@ export function Servers({ create }: { create?: boolean }) {
   // keeps its badge when it is not the active one or cannot be reached right now
   const [modes, setModes] = useStored<Record<string, Mode>>('aitk.studio.serverModes', {});
   const [creating, setCreating] = useState(false);
-  const [guide, setGuide] = useState<{ kind?: ProviderKind } | null>(null);
   const [finding, setFinding] = useState(false);
   // the studio's own server has a provider key: only then can it find GPU servers
   const [canFind, setCanFind] = useState(false);
@@ -147,7 +144,6 @@ export function Servers({ create }: { create?: boolean }) {
   }, [toast]);
 
   const openForm = (token = '') => {
-    setGuide(null);
     setDraft(blank(token));
     scrollTo('server-form');
   };
@@ -162,10 +158,6 @@ export function Servers({ create }: { create?: boolean }) {
         }
         actions={
           <>
-            <button className="btn btn-ghost" onClick={() => setGuide({})}>
-              <BookOpen />
-              Set up a template yourself
-            </button>
             {!draft && (
               <button className="btn" onClick={() => openForm()}>
                 <Plus />
@@ -346,17 +338,12 @@ export function Servers({ create }: { create?: boolean }) {
             tracked.put(owner.id, m);
             scrollTo(`machine-${m.id}`);
           }}
-          onGuide={kind => {
-            setCreating(false);
-            setGuide({ kind });
-          }}
           onAddServer={() => {
             setCreating(false);
             openForm();
           }}
         />
       )}
-      {guide && <ProviderGuide owner={active} initial={guide.kind} onClose={() => setGuide(null)} onAddServer={openForm} />}
       {toast && (
         <div className="toast" role="status">
           <span>

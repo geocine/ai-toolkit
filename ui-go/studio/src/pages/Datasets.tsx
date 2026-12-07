@@ -722,7 +722,6 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
               setCreatingGpu(false);
               fleet.reload();
             }}
-            onGuide={kind => go({ page: 'templates', kind })}
             onAddServer={() => go({ page: 'monitor' })}
           />
         )}

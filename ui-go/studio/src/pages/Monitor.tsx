@@ -3,7 +3,7 @@
 // card per saved server added by hand. A card whose server the studio can
 // reach polls it every 5 s while the page is visible: GPU use, VRAM,
 // temperature and power (GET /v1/system) and the run it is on (GET /v1/jobs).
-import { Activity, BookOpen, Cpu, ExternalLink, Link2, Play, ScrollText, Square, Timer, Trash2 } from 'lucide-react';
+import { Activity, Cpu, ExternalLink, Link2, Play, ScrollText, Square, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
 import { Confirm } from '../components/Dialog';
@@ -433,10 +433,6 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
         description="Every GPU server you rented or added, live: what each GPU is doing, the run it is on, and what it costs. Updates every 5 seconds."
         actions={
           <>
-            <button className="btn btn-ghost" onClick={() => go({ page: 'templates' })}>
-              <BookOpen />
-              Set up a template yourself
-            </button>
             <button className="btn btn-primary" onClick={() => go({ page: 'rent' })}>
               <Cpu />
               Create a GPU server
@@ -474,7 +470,6 @@ export function Monitor({ create, find }: { create?: boolean; find?: boolean } =
           owner={owner}
           onClose={() => setCreating(false)}
           onCreated={(m, o) => tracked.put(o.id, m)}
-          onGuide={kind => go({ page: 'templates', kind })}
           onAddServer={() => {
             setCreating(false);
             // with a provider key, a server started from a template shows above as untracked

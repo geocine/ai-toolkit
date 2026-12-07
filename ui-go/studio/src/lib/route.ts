@@ -6,15 +6,14 @@ export type Route =
   | { page: 'run'; id: string; on?: string } // on: serverKey of the GPU server the run is on; absent in older links
   | { page: 'new' }
   | { page: 'generate' }
-  | { page: 'presets'; tab?: 'data'; edit?: string }
+  | { page: 'presets'; edit?: string }
   | { page: 'lifecycle'; on?: string }
   | { page: 'storage' }
   | { page: 'secrets' }
   | { page: 'monitor'; find?: boolean }
-  | { page: 'templates'; kind?: 'runpod' | 'vast' | 'quickpod' }
+  | { page: 'templates' }
   | { page: 'datasets'; name?: string }
   | { page: 'notify' }
-  | { page: 'profiles' }
   | { page: 'mcp' }
   | { page: 'rent' }
   | { page: 'servers'; create?: boolean };
@@ -32,7 +31,7 @@ export function parse(hash: string): Route {
       return { page: 'new' };
     case 'presets':
       if (parts[1] === 'edit' && parts[2]) return { page: 'presets', edit: parts[2] };
-      return parts[1] === 'data' ? { page: 'presets', tab: 'data' } : { page: 'presets' };
+      return { page: 'presets' };
     case 'lifecycle':
       return new URLSearchParams(query).get('on') ? { page: 'lifecycle', on: new URLSearchParams(query).get('on')! } : { page: 'lifecycle' };
     case 'storage':
@@ -45,11 +44,9 @@ export function parse(hash: string): Route {
     case 'datasets':
       return parts[1] ? { page: 'datasets', name: parts[1] } : { page: 'datasets' };
     case 'templates':
-      return parts[1] === 'runpod' || parts[1] === 'vast' || parts[1] === 'quickpod' ? { page: 'templates', kind: parts[1] } : { page: 'templates' };
+      return { page: 'templates' };
     case 'notify':
       return { page: 'notify' };
-    case 'profiles':
-      return { page: 'profiles' };
     case 'mcp':
       return { page: 'mcp' };
     case 'rent':
@@ -65,10 +62,8 @@ export function href(r: Route): string {
   if (r.page === 'run') return `#/runs/${encodeURIComponent(r.id)}${r.on ? `?on=${encodeURIComponent(r.on)}` : ''}`;
   if (r.page === 'lifecycle' && r.on) return `#/lifecycle?on=${encodeURIComponent(r.on)}`;
   if (r.page === 'presets' && r.edit) return `#/presets/edit/${encodeURIComponent(r.edit)}`;
-  if (r.page === 'presets' && r.tab) return `#/presets/${r.tab}`;
   if (r.page === 'servers' && r.create) return '#/servers?create=1';
   if (r.page === 'monitor' && r.find) return '#/monitor?find=1';
-  if (r.page === 'templates' && r.kind) return `#/templates/${r.kind}`;
   if (r.page === 'datasets' && r.name) return `#/datasets/${encodeURIComponent(r.name)}`;
   return `#/${r.page}`;
 }

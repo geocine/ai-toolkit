@@ -301,6 +301,47 @@ code {
   color: var(--text);
 }
 
+/* an item under the one above it (GPU servers' Launch profiles, Templates, When done) */
+.nav-item.nav-sub {
+  margin-left: 14px;
+}
+/* GPU servers, with the chevron that folds its sub-items at the far right */
+.nav-group-head {
+  position: relative;
+}
+.nav-group-head .nav-item {
+  padding-right: 32px;
+}
+.nav-fold {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.nav-fold:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.nav-fold svg {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--ease);
+}
+.nav-fold svg.is-folded {
+  transform: rotate(-90deg);
+}
+/* the section one of its sub-items is open in */
+.nav-item.is-section {
+  color: var(--text);
+}
+
 .sidebar-foot {
   margin-top: auto;
   display: grid;
@@ -985,6 +1026,19 @@ input[type='checkbox'] {
 
 .callout-ok {
   --tone: var(--ok);
+}
+
+/* dark: a strong tint muddies (amber turns brown); a faint one, with the
+   colour carried by the border and the icon */
+:root[data-theme='dark'] .callout {
+  background: color-mix(in srgb, var(--tone) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--tone) 35%, var(--border));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .callout {
+    background: color-mix(in srgb, var(--tone) 6%, var(--surface));
+    border-color: color-mix(in srgb, var(--tone) 35%, var(--border));
+  }
 }
 
 .badge {
@@ -7325,13 +7379,27 @@ a.runs-row:hover {
   gap: 8px;
 }
 
+/* engine off: the start sits where the image will appear, over any earlier result */
+.gen-start-wrap {
+  position: absolute;
+  inset: 48px 12px 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(2px);
+}
 .gen-start {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
-  padding: 28px 20px;
+  max-width: 460px;
+  padding: 20px;
   text-align: center;
 }
 
@@ -7341,11 +7409,17 @@ a.runs-row:hover {
 }
 
 .gen-start p {
-  max-width: 520px;
   margin: 0;
 }
 
-.gen-start .select {
+.gen-start-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.gen-start-row .select {
   min-width: 220px;
 }
 
@@ -7362,7 +7436,9 @@ a.runs-row:hover {
   height: max(560px, calc(100vh - 220px));
 }
 
-.gen-body.is-off {
+/* engine off: the settings wait, dimmed; the stage carries the start */
+.gen-body.is-off .gen-side,
+.gen-body.is-off .gen-history {
   opacity: 0.5;
 }
 
@@ -9035,4 +9111,22 @@ a.runs-row:hover {
   width: 14px;
   height: 14px;
   color: var(--text-3);
+}
+
+/* Runs: runs kept on storage and run zips, below the runs on GPU servers */
+.saved-runs {
+  margin-top: 36px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.saved-runs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.saved-runs-head h2 {
+  margin: 0;
+  font-size: 18px;
 }

@@ -11,14 +11,7 @@ export function Rent() {
   const tracked = useMachines(servers);
   return (
     <>
-      <CreateGpuServer
-        page
-        owner={owner}
-        onClose={() => go({ page: 'monitor' })}
-        onCreated={(m, o) => tracked.put(o.id, m)}
-        onGuide={kind => go({ page: 'templates', kind })}
-        onAddServer={() => go({ page: 'monitor' })}
-      />
+      <CreateGpuServer page owner={owner} onClose={() => go({ page: 'monitor' })} onCreated={(m, o) => tracked.put(o.id, m)} onAddServer={() => go({ page: 'monitor' })} />
     </>
   );
 }

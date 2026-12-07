@@ -95,13 +95,11 @@ function SecretsOn({ server }: { server: Server }) {
         {v?.state === 'open' && v.key_source === 'file' && (
           <Callout kind="warn">
             <p>
-              The key is in <code className="mono">{v.key_file}</code>, on the same volume as the data. That keeps secrets out of a copy of the database alone, but anyone with the whole volume or its
-              backup can read them.
+              The key sits beside the data in <code className="mono">{v.key_file}</code>, so a backup of that volume can read your secrets.
             </p>
             <p>
-              To move the key off the volume, set <code>AITK_VAULT_KEY</code> in the server's environment (Dokploy: the app → Environment) and redeploy. Any 32 random bytes in base64 will do: the one
-              below is made in your browser, a new one each visit, so copy it once and keep that copy. The server moves your secrets onto it and deletes the file; nothing needs entering again. Still
-              shown after a redeploy? The variable isn&apos;t reaching the container.
+              Move it off: set <code>AITK_VAULT_KEY</code> to the key below in the server&apos;s environment (Dokploy: app → Environment) and redeploy. Keep a copy; it&apos;s made in your browser and
+              changes each visit. Still shown after a redeploy? The variable isn&apos;t reaching the container.
             </p>
             <div className="secret-key">
               <code className="mono">{suggested}</code>
@@ -154,7 +152,7 @@ function SecretsOn({ server }: { server: Server }) {
             <a href={href({ page: 'storage' })}>Storage</a>: the bucket's access and secret keys.
           </li>
           <li>
-            <a href={href({ page: 'profiles' })}>Launch profiles</a>: variables for GPU servers made from a profile; tick “secret” on each one.
+            <a href={href({ page: 'templates' })}>Templates</a>: variables for GPU servers made from a template; tick “secret” on each one.
           </li>
           <li>
             <a href={href({ page: 'monitor' })}>GPU servers</a>: your RunPod, Vast.ai and QuickPod API keys, and each server's access token.

@@ -20,9 +20,6 @@ export interface MachinePatch { name?: string; token?: string }
 export interface LaunchProfile { id: string; name: string; image?: string; disk_gb?: number; gpu_count?: number; cloud?: "secure" | "community"; template_id?: string; when_done?: WhenDone; copy_remote?: string; copy_hf_token?: boolean; copy_notify?: boolean; self_destroy_key?: boolean; limit_h?: number; limit_action?: 'stop' | 'destroy'; idle_min?: number; idle_action?: 'stop' | 'destroy'; stall_min?: number; stall_stop?: boolean; env: { name: string; value: string | null; secret: boolean }[]; warnings: string[]; default: boolean; created_at: string; updated_at: string }
 export interface MachineLink { name: string; base_url: string; token: string; secure: boolean; tunnel: boolean; relay_path: string }
 export interface MachineLogs { text: string; source: string; truncated: boolean }
-export interface GuideEnv { name: string; value: string; secret: boolean; note: string }
-export interface GuideField { label: string; value: string; note: string }
-export interface SetupGuide { kind: ProviderKind; image: string; port: number; disk_gb: number; env: GuideEnv[]; env_block: string; docker_options: string; fields: GuideField[]; steps: string[]; url_pattern: string; console_url: string; keys_url: string; key_scopes: string[]; token?: string }
 export interface ProviderInstance { provider_id: string; label: string; status: MachineStatus; provider_status: string; gpu: string; gpu_count: number; price_per_hour: number | null; machine_id: string | null; token_known: boolean; created_at: string | null }
 export interface AdoptRequest { provider_id: string; name?: string; token?: string }
 

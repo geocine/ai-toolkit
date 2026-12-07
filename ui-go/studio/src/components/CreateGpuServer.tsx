@@ -4,9 +4,9 @@ import { ApiError, call, get, type Items, type Remote, type Server, type Setting
 import type { NotifyConfig } from '../lib/lifecycle';
 import { perHour, providerNames } from '../lib/machines';
 import { priceCap } from '../lib/priceCap';
-import { launch, launchProfiles, offers as listOffers, providers, recommend, recommendAll, removeKey, revealKey, setKey, templates as listTemplates, testKey } from '../lib/provision';
-import type { GpuRecommendation, LaunchProfile, Machine, Offer, OfferQuery, Provider, ProviderKind, ProviderTemplate, RecommendQuery, WhenDone } from '../lib/provisionTypes';
-import { archName, checkImage, DEFAULT_IMAGE, gb, hostModels, imageTag, minutes, modelGroups, recommendImage, type ImageCheckRequest, type ImageRecommendRequest } from '../lib/serverImage';
+import { launch, launchProfiles, offers as listOffers, providers, recommend, recommendAll, removeKey, revealKey, setKey, testKey } from '../lib/provision';
+import type { GpuRecommendation, LaunchProfile, Machine, Offer, OfferQuery, Provider, ProviderKind, RecommendQuery, WhenDone } from '../lib/provisionTypes';
+import { archName, checkImage, DEFAULT_IMAGE, gb, hostModels, minutes, modelGroups, recommendImage, type ImageCheckRequest, type ImageRecommendRequest } from '../lib/serverImage';
 import type { CheckAction, ImageCheck, ImageCheckItem, ImageRecommendation, ImageRequirements } from '../lib/serverImageTypes';
 import { Dialog } from './Dialog';
 import { FitBadge, VramBadge } from './FitBadge';
@@ -107,7 +107,6 @@ export function CreateGpuServer({
   model,
   onClose,
   onCreated,
-  onGuide,
   onAddServer,
   page,
 }: {
@@ -118,7 +117,6 @@ export function CreateGpuServer({
   model?: string;
   onClose: () => void;
   onCreated: (m: Machine, owner: Server) => void;
-  onGuide: (kind?: ProviderKind) => void;
   onAddServer: () => void;
 }) {
   if (!owner)
@@ -128,20 +126,17 @@ export function CreateGpuServer({
           icon={<Cpu />}
           action={
             <div className="row create-empty-actions">
-              <button className="btn" onClick={() => onGuide()}>
-                Set up a template yourself
-              </button>
               <button className="btn btn-primary" onClick={onAddServer}>
                 Add server
               </button>
             </div>
           }
         >
-          GPU servers are created through one of your servers. Add one first, or set up your first GPU server by hand.
+          GPU servers are created through one of your servers. Add one first.
         </Empty>
       </Dialog>
     );
-  return <CreateForm owner={owner} model={model} onClose={onClose} onCreated={onCreated} onGuide={onGuide} page={page} />;
+  return <CreateForm owner={owner} model={model} onClose={onClose} onCreated={onCreated} page={page} />;
 }
 
 function CreateForm({
@@ -149,14 +144,12 @@ function CreateForm({
   model,
   onClose,
   onCreated,
-  onGuide,
   page,
 }: {
   owner: Server;
   model?: string;
   onClose: () => void;
   onCreated: (m: Machine, owner: Server) => void;
-  onGuide: (kind?: ProviderKind) => void;
   page?: boolean;
 }) {
   const provs = useLoad(s, providers, []);
@@ -261,17 +254,11 @@ function CreateForm({
   const diskGb = Number(disk) || 0;
   const diskOk = diskGb >= 20 && diskGb <= 2000;
 
-  // QuickPod templates (loaded below) decide the image there
-  const [tpls, setTpls] = useState<ProviderTemplate[] | null>(null);
-  const [tplError, setTplError] = useState<unknown>(null);
-  const [templateId, setTemplateId] = useState('');
-  const tpl = tpls?.find(t => t.id === templateId) ?? null;
-  const fromTemplate = !!caps?.template_required;
   // the image the user picked in the Change dialog; null follows images.recommend
   const [picked, setPicked] = useState<string | null>(null);
 
   // The offers are judged against the image the Image row settles on: the
-  // template's, the picked one, or what images.recommend picks with no host
+  // picked one, or what images.recommend picks with no host
   // (this server's build when it is published, else latest). The row's own
   // recommend follows the chosen offer, so it cannot feed the offers query.
   // It also settles the image for the cross-provider line, so that line asks
@@ -279,7 +266,7 @@ function CreateForm({
   const configuredKinds = list.filter(x => x.configured).map(x => x.kind);
   const wantCross = configuredKinds.length >= 2;
   const [baseRec, setBaseRec] = useState<Answer<ImageRecommendation> | null>(null);
-  const wantBase = (!!p && configured && !fromTemplate) || wantCross;
+  const wantBase = (!!p && configured) || wantCross;
   useEffect(() => {
     if (!wantBase || baseRec?.key === s.id) return;
     let live = true;
@@ -301,8 +288,8 @@ function CreateForm({
   }, [s.id, wantBase]); // eslint-disable-line react-hooks/exhaustive-deps
   const baseNow = baseRec?.key === s.id ? baseRec : null;
   // a failed or empty answer leaves image unset: the server then judges its default
-  const offersImage = fromTemplate ? tpl?.image : (picked ?? baseNow?.data?.choice?.image);
-  const offersSettled = fromTemplate ? tpls != null || tplError != null : picked != null || !!baseNow;
+  const offersImage = picked ?? baseNow?.data?.choice?.image;
+  const offersSettled = picked != null || !!baseNow;
 
   const q: OfferQuery = {
     gpu: gpu.trim() || undefined,
@@ -377,7 +364,7 @@ function CreateForm({
   const crossSettled = picked != null || !!baseNow;
   const crossQ: RecommendQuery = {
     model: arch || undefined,
-    // the Image row's image off QuickPod (a template's image is for QuickPod only)
+    // the Image row's image
     image: (picked ?? baseNow?.data?.choice?.image) || undefined,
     disk_gb: diskOk ? diskGb : undefined,
     cloud: cloud === 'community' ? cloud : undefined,
@@ -448,30 +435,16 @@ function CreateForm({
   const [requote, setRequote] = useState<{ id: string; was: number; price: number } | null>(null);
   const offerPrice = !offer ? 0 : requote?.id === offer.id && requote.was === offer.price_per_hour ? requote.price : offer.price_per_hour;
 
-  // QuickPod templates
-  useEffect(() => {
-    setTpls(null);
-    setTplError(null);
-    if (!p || !configured || !p.capabilities.template_required) return;
-    listTemplates(s, p.kind).then(
-      t => {
-        setTpls(t);
-        setTemplateId((t.find(x => x.ours && x.publishes_port) ?? t[0])?.id ?? '');
-      },
-      setTplError,
-    );
-  }, [s.id, p?.kind, configured]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // image: images.recommend picks it for the offer (QuickPod: checks the
-  // template's), then images.check judges it on the offer's host
+  // image: images.recommend picks it for the offer, then images.check judges
+  // it on the offer's host
   const modelRef = arch ? { arch } : undefined;
   const offerRef = offer && p ? { provider: p.kind, offer_id: offer.id } : undefined;
   // the disk is left out: it follows the check's need, and the check judges it
-  const recReq: ImageRecommendRequest = fromTemplate ? { template_id: templateId || undefined, offer: offerRef, model: modelRef } : { offer: offerRef, model: modelRef };
+  const recReq: ImageRecommendRequest = { offer: offerRef, model: modelRef };
   const recKey = JSON.stringify([s.id, recReq]);
   const [rec, setRec] = useState<Answer<ImageRecommendation> | null>(null);
   const recSeq = useRef(0);
-  const wantRec = !!p && configured && (!fromTemplate || !!templateId);
+  const wantRec = !!p && configured;
   useEffect(() => {
     if (!wantRec) return;
     const n = ++recSeq.current;
@@ -484,9 +457,9 @@ function CreateForm({
     return () => clearTimeout(t);
   }, [recKey, wantRec]); // eslint-disable-line react-hooks/exhaustive-deps
   const recNow = rec?.key === recKey ? rec : null;
-  const image = fromTemplate ? (tpl?.image ?? '') : (picked ?? rec?.data?.choice?.image ?? DEFAULT_IMAGE);
+  const image = picked ?? rec?.data?.choice?.image ?? DEFAULT_IMAGE;
   // the recommended image is checked once it is known, not the default first
-  const imageSettled = fromTemplate || picked != null || !!recNow;
+  const imageSettled = picked != null || !!recNow;
 
   const checkReq: ImageCheckRequest = { image, offer: offerRef, model: modelRef, disk_gb: diskOk ? diskGb : undefined };
   const [recheck, setRecheck] = useState(0); // bumped when a launch was refused for the image
@@ -527,24 +500,13 @@ function CreateForm({
   }, [need?.disk_gb, offer?.max_disk_gb, diskTouched]); // eslint-disable-line react-hooks/exhaustive-deps
   const [changing, setChanging] = useState(false);
   const offersAnchor = useRef<HTMLDivElement>(null);
-  // QuickPod: the template's tag note (edit_template), which images.check does not give;
-  // otherwise the resolver's notes on the recommended build
-  const recNotes = (recNow?.data?.checks ?? []).filter(c =>
-    fromTemplate ? c.action?.kind === 'edit_template' : picked == null && (c.code === 'image_same_unpublished' || c.code === 'image_skew'),
-  );
+  // the resolver's notes on the recommended build
+  const recNotes = (recNow?.data?.checks ?? []).filter(c => picked == null && (c.code === 'image_same_unpublished' || c.code === 'image_skew'));
   // this server's build won't run on the host, so the choice is a newer one:
   // the resolver says so only in the first why line, and it is never silent
   const recChoice = recNow?.data?.choice;
-  if (!fromTemplate && picked == null && recChoice?.channel === 'latest' && recChoice.why[0]?.startsWith('Newer build than this server'))
+  if (picked == null && recChoice?.channel === 'latest' && recChoice.why[0]?.startsWith('Newer build than this server'))
     recNotes.push({ level: 'info', code: 'image_newer_build', message: `${recChoice.why[0]}.` });
-  // QuickPod runs only the template's image, so a "use this image" fix means editing the template
-  const forTemplate = (checks: ImageCheckItem[]): ImageCheckItem[] =>
-    !fromTemplate
-      ? checks
-      : checks.map(c =>
-          c.action?.kind === 'use_image' ? { ...c, action: { kind: 'edit_template', value: typeof c.action.value === 'string' ? imageTag(c.action.value) || undefined : undefined } } : c,
-        );
-
   // settings
   const [name, setName] = useState('');
   const [remote, setRemote] = useState('');
@@ -584,7 +546,6 @@ function CreateForm({
     }
     if (pr.gpu_count) setCount(pr.gpu_count);
     if (pr.cloud) setCloud(pr.cloud);
-    if (pr.template_id) setTemplateId(pr.template_id);
     if (pr.copy_remote !== undefined) {
       setRemote(pr.copy_remote);
       setRemotePicked(true);
@@ -672,7 +633,7 @@ function CreateForm({
   const shownName = nameTyped ? name : autoName;
   const price = offer ? perHour(offerPrice) : '';
   const imageHolds = blocks.length > 0 || (checking && !slow);
-  const ready = !!p && configured && !!offer && !diskError && !envParsed.error && (!caps?.template_required || !!templateId) && !!image.trim() && !imageHolds;
+  const ready = !!p && configured && !!offer && !diskError && !envParsed.error && !!image.trim() && !imageHolds;
 
   const onAction = (a: CheckAction) => {
     switch (a.kind) {
@@ -690,17 +651,12 @@ function CreateForm({
         }
         break;
       case 'use_image':
-        if (fromTemplate) {
-          if (p?.console_url) window.open(p.console_url, '_blank', 'noreferrer');
-        } else if (typeof a.value === 'string' && a.value) setPicked(a.value);
+        if (typeof a.value === 'string' && a.value) setPicked(a.value);
         break;
       case 'pick_gpu':
         setOfferId(null);
         setUserChose(true);
         offersAnchor.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        break;
-      case 'edit_template':
-        if (p?.console_url) window.open(p.console_url, '_blank', 'noreferrer');
         break;
     }
   };
@@ -722,7 +678,6 @@ function CreateForm({
         disk_gb: diskGb,
         gpu_count: caps?.count_choice ? count : undefined,
         cloud: caps?.cloud_choice ? cloud : undefined,
-        template_id: caps?.template_required ? templateId : undefined,
         cors_origins: [window.location.origin],
         studio_url: window.location.origin + window.location.pathname,
         // always sent: "" is an explicit "none" (the server applies its default only when this is absent)
@@ -1043,14 +998,10 @@ function CreateForm({
               />
             </div>
 
-            {caps?.template_required && (
-              <TemplateStep tpls={tpls} error={tplError} templateId={templateId} setTemplateId={setTemplateId} tpl={tpl} onGuide={() => onGuide(p.kind)} />
-            )}
-
             <div className="form-grid create-settings">
               {(profiles.data?.items.length ?? 0) > 0 && (
                 <label className="field field-wide">
-                  <span>Launch profile</span>
+                  <span>Template</span>
                   <Select value={profileId} onChange={e => (e.target.value ? applyProfile(e.target.value) : setProfileId(''))}>
                     <option value="">None: set everything here</option>
                     {profiles.data!.items.map(x => (
@@ -1063,27 +1014,25 @@ function CreateForm({
                   <small>
                     {profile
                       ? `Fills the settings below${profile.env.length ? ` and adds its ${profile.env.length} environment variable${profile.env.length === 1 ? '' : 's'}` : ''}; what you change here wins. `
-                      : 'Saved settings and environment variables for new servers. '}
-                    <a className="link link-inline" href="#/profiles">
-                      Manage profiles
+                      : 'Your saved image, settings and environment variables for new servers. '}
+                    <a className="link link-inline" href="#/templates">
+                      Manage templates
                     </a>
                   </small>
                   {profile && profile.warnings.length > 0 && <Callout kind="warn">{profile.warnings.join(' ')}</Callout>}
                 </label>
               )}
-              {(!fromTemplate || tpl) && (
-                <ImageRow
-                  label={fromTemplate && tpl ? `Image (from template ${tpl.name})` : 'Image'}
-                  image={image}
-                  check={shown?.data ? { ...shown.data, checks: forTemplate(shown.data.checks) } : null}
-                  checking={checking}
-                  error={shown?.error ?? null}
-                  hasHost={!!offer}
-                  extra={recNotes}
-                  onChange={fromTemplate ? undefined : () => setChanging(true)}
-                  onAction={onAction}
-                />
-              )}
+              <ImageRow
+                label="Image"
+                image={image}
+                check={shown?.data ?? null}
+                checking={checking}
+                error={shown?.error ?? null}
+                hasHost={!!offer}
+                extra={recNotes}
+                onChange={() => setChanging(true)}
+                onAction={onAction}
+              />
               <div className="field">
                 <label htmlFor="gpu-name">Name</label>
                 <div className="name-field">
@@ -1282,7 +1231,7 @@ function CreateForm({
 
             {problemChecks && (
               <div ref={problemAnchor}>
-                <CheckList checks={forTemplate(problemChecks)} onAction={onAction} />
+                <CheckList checks={problemChecks} onAction={onAction} />
               </div>
             )}
           </>
@@ -1543,69 +1492,6 @@ function OfferList({
       {/* the pinned pick stands alone while the list loads, fails or is empty */}
       {pinned && error ? <ErrorNote error={error} /> : pinned && !loading && offers && !offers.length ? <p className="quiet-note offer-empty">No other offers match. Loosen the filters.</p> : null}
     </>
-  );
-}
-
-function TemplateStep({
-  tpls,
-  error,
-  templateId,
-  setTemplateId,
-  tpl,
-  onGuide,
-}: {
-  tpls: ProviderTemplate[] | null;
-  error: unknown;
-  templateId: string;
-  setTemplateId: (id: string) => void;
-  tpl: ProviderTemplate | null;
-  onGuide: () => void;
-}) {
-  // only templates that run the AI Toolkit worker, unless asked: an account
-  // collects templates for everything else it rents
-  const [all, setAll] = useState(false);
-  if (error) return <ErrorNote error={error} />;
-  if (!tpls) return <p className="quiet-note">Loading templates…</p>;
-  const ours = tpls.filter(t => t.ours);
-  const shown = all || !ours.length ? tpls : ours.some(t => t.id === templateId) || !templateId ? ours : [...ours, ...tpls.filter(t => t.id === templateId)];
-  const others = tpls.length - ours.length;
-  if (!tpls.length)
-    return (
-      <Callout kind="info">
-        QuickPod starts pods from a template you create in its console.{' '}
-        <button type="button" className="link" onClick={onGuide}>
-          Show me how
-        </button>
-      </Callout>
-    );
-  return (
-    <label className="field">
-      <span>Template</span>
-      <Select value={templateId} onChange={e => setTemplateId(e.target.value)}>
-        {shown.map(t => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-            {t.ours ? '' : ' (not AI Toolkit)'}
-          </option>
-        ))}
-      </Select>
-      {!ours.length && <Callout kind="warn">None of your QuickPod templates runs the AI Toolkit worker image. Make one first.</Callout>}
-      {tpl && !tpl.publishes_port && <Callout kind="warn">This template doesn't publish port 8675.</Callout>}
-      {tpl && !tpl.has_token && <Callout kind="warn">Add -e AI_TOOLKIT_AUTH to the template so the server never starts open.</Callout>}
-      <small>
-        {ours.length > 0 && others > 0 && (
-          <>
-            <button type="button" className="link" onClick={() => setAll(a => !a)}>
-              {all ? 'Only AI Toolkit templates' : `Show all ${tpls.length} templates`}
-            </button>
-            {' · '}
-          </>
-        )}
-        <button type="button" className="link" onClick={onGuide}>
-          How to make one
-        </button>
-      </small>
-    </label>
   );
 }
 

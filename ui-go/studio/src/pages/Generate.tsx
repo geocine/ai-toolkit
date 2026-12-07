@@ -591,43 +591,6 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
       />
       <ErrorNote error={engineError ?? statusError} />
 
-      {!ready && (
-        <div className="card gen-start">
-          <Sparkles className="gen-start-icon" />
-          <h2>Inference engine</h2>
-          <p className="muted">
-            {isStarting
-              ? status?.engine?.status === 'queued'
-                ? 'Waiting for the GPU to be free (a run may be training on it).'
-                : 'Starting. The first model load downloads its weights, which can take a while.'
-              : "Start the engine on one of this server's GPUs. It keeps models loaded between generations and runs until you stop it."}
-          </p>
-          {isStarting ? (
-            <div className="row">
-              <button className="btn btn-primary" disabled>
-                <Loader2 className="spin" /> {status?.engine ? `Engine ${status.engine.status}…` : 'Starting…'}
-              </button>
-              <button className="btn" onClick={cancelStart}>
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <div className="row">
-              <Select value={gpuId} onChange={e => setGpuId(e.target.value)} aria-label="GPU">
-                {gpus.map(g => (
-                  <option key={g.index} value={String(g.index)}>
-                    GPU {g.index} · {g.name}
-                  </option>
-                ))}
-              </Select>
-              <button className="btn btn-primary" onClick={startEngine} disabled={busy}>
-                <Play /> Start engine
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
       <div className={`gen-body${ready ? '' : ' is-off'}`}>
         <div className="gen-stage-col">
           <div className="gen-stage">
@@ -669,8 +632,48 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
             ) : null}
             <div className={`gen-canvas${showPreview ? '' : ' is-hidden'}`}>
               <canvas ref={canvasRef} />
-              {!running && framesRef.current.length === 0 && <span className="muted">Your generation appears here.</span>}
+              {ready && !running && framesRef.current.length === 0 && <span className="muted">Your generation appears here.</span>}
             </div>
+            {!ready && (
+              <div className="gen-start-wrap">
+                <div className="gen-start">
+                  <Sparkles className="gen-start-icon" aria-hidden />
+                  <h2>Start the engine to generate</h2>
+                  <p className="muted">
+                    {isStarting
+                      ? status?.engine?.status === 'queued'
+                        ? 'Waiting for the GPU to be free (a run may be training on it).'
+                        : 'Starting. The first model load downloads its weights, which can take a while.'
+                      : 'It keeps models loaded between generations and runs until you stop it.'}
+                  </p>
+                  {isStarting ? (
+                    <div className="gen-start-row">
+                      <button className="btn btn-primary" disabled>
+                        <Loader2 className="spin" /> {status?.engine ? `Engine ${status.engine.status}…` : 'Starting…'}
+                      </button>
+                      <button className="btn" onClick={cancelStart}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="gen-start-row">
+                      {gpus.length > 1 && (
+                        <Select value={gpuId} onChange={e => setGpuId(e.target.value)} aria-label="GPU">
+                          {gpus.map(g => (
+                            <option key={g.index} value={String(g.index)}>
+                              GPU {g.index} · {g.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                      <button className="btn btn-primary" onClick={startEngine} disabled={busy}>
+                        <Play /> Start engine{gpus.length === 1 ? ` on ${gpus[0].name}` : ''}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             {!showPreview && selected && (
               <div className="gen-result">
                 {selected.kind === 'video' ? (

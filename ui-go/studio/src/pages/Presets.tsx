@@ -5,11 +5,10 @@ import { upstreamDefaults } from '../components/editor/state';
 import { Callout, useLoad } from '../components/ui';
 import { get, type Dataset, type Items, type JobConfig, type Server } from '../lib/api';
 import { serverArchs } from '../lib/archs';
-import { ErrorNote, NeedServer, PageHeader, ServerPicker } from '../components/ui';
-import { usePick, useStudio } from '../lib/context';
+import { ErrorNote, PageHeader } from '../components/ui';
+import { useStudio } from '../lib/context';
 import { duplicatePreset, editPreset, editPresetConfig, presetConfigYAML, presetFromText, presetToYAML, type Preset } from '../lib/presets';
 import { go, href } from '../lib/route';
-import { DataPresets } from './DataPresets';
 
 const ConfigEditor = lazy(() => import('../components/ConfigEditor'));
 
@@ -105,47 +104,8 @@ function PresetEditor({ preset, onSave, onCancel }: { preset: Preset; onSave: (p
   );
 }
 
-function PresetTabs({ tab }: { tab: 'settings' | 'data' }) {
-  return (
-    <nav className="tabs" aria-label="Preset kinds">
-      <a className={tab === 'settings' ? 'tab is-active' : 'tab'} href={href({ page: 'presets' })} aria-current={tab === 'settings' ? 'page' : undefined}>
-        Settings
-      </a>
-      <a className={tab === 'data' ? 'tab is-active' : 'tab'} href={href({ page: 'presets', tab: 'data' })} aria-current={tab === 'data' ? 'page' : undefined}>
-        Data
-      </a>
-    </nav>
-  );
-}
-
-/**
- * The data tab works on one server: the studio's own (on the studio API, only
- * the runs kept on a remote) or a GPU server to load data presets onto.
- */
-export function Presets({ tab = 'settings' }: { tab?: 'settings' | 'data' }) {
-  const { home, gpuServers, health } = useStudio();
-  const among = [...(home ? [home] : []), ...gpuServers.filter(s => s.id !== home?.id)];
-  const { server: active, setPick } = usePick('presets.data', among, home);
-  const h = active ? health[active.id] : undefined;
-  const runsOnly = !!h && h !== 'down' && h.mode === 'studio-api';
-  if (tab === 'data') {
-    if (!active) return <NeedServer title="Presets" />;
-    return (
-      <>
-        <PageHeader
-          title="Presets"
-          actions={<ServerPicker label="On" servers={among} value={active} onChange={setPick} hint="Your storage as the studio sees it, or a GPU server to load a data preset onto" />}
-          description={
-            runsOnly
-              ? 'Runs your GPU servers synced to your storage: the finished LoRA, the newest checkpoint and samples, kept after the servers are gone.'
-              : 'A data preset is a whole run in one zip: the dataset with its caches, checkpoints, optimizer state and samples. Load one onto any server and training continues where it stopped.'
-          }
-        />
-        <PresetTabs tab="data" />
-        <DataPresets key={active.id} server={active} runsOnly={runsOnly} />
-      </>
-    );
-  }
+/** Training configs: ai-toolkit job configs and the knobs changed per run. Whole runs kept on storage are on Runs. */
+export function Presets() {
   return <SettingsPresets />;
 }
 
@@ -191,7 +151,6 @@ function SettingsPresets() {
           </>
         }
       />
-      <PresetTabs tab="settings" />
       <ErrorNote error={error} />
       <div className="preset-list">
         {presets.map(p => {

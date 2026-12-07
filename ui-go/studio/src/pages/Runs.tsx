@@ -1,9 +1,10 @@
 import { Activity, Plus } from 'lucide-react';
-import { useRef } from 'react';
-import { LeftOnStorage } from '../components/LeftOnStorage';
-import { Callout, Empty, NeedGpu, PageHeader, Progress, StatePill, useLoad } from '../components/ui';
+import { useRef, useState } from 'react';
+import { ContinueDialog, type Left } from '../components/LeftOnStorage';
+import { DataPresets } from './DataPresets';
+import { Callout, Empty, NeedGpu, PageHeader, Progress, ServerPicker, StatePill, useLoad } from '../components/ui';
 import { get, type Items, type Job, type Server } from '../lib/api';
-import { serverKey, useStudio } from '../lib/context';
+import { serverKey, usePick, useStudio } from '../lib/context';
 import { ago } from '../lib/format';
 import { href } from '../lib/route';
 
@@ -13,7 +14,7 @@ export const totalSteps = (j: Job): number | null => j.total_steps ?? j.config?.
 type Fleet = { server: Server; jobs: Job[] | null; error: unknown }[];
 
 export function Runs() {
-  const { gpuServers, fleetReady, home } = useStudio();
+  const { gpuServers, fleetReady } = useStudio();
   const keys = gpuServers.map(s => `${s.id} ${s.base} ${s.token}`).join('|');
   // every GPU server at once; one that does not answer only loses its own rows
   const fleet = useLoad(
@@ -124,7 +125,32 @@ export function Runs() {
           })}
         </div>
       )}
-      {fleet.data && <LeftOnStorage home={home} ready={ready} known={known} />}
+      {fleet.data && <SavedRuns ready={ready} known={known} />}
     </>
+  );
+}
+
+/**
+ * Runs kept on storage and run zips: what outlives a GPU server. Read from
+ * the studio's own server (on the studio API, only what's on storage) or a
+ * GPU server picked here, to load a zip onto it.
+ */
+function SavedRuns({ ready, known }: { ready: Server[]; known: Set<string> }) {
+  const { home, gpuServers, health } = useStudio();
+  const among = [...(home ? [home] : []), ...gpuServers.filter(s => s.id !== home?.id)];
+  const { server, setPick } = usePick('runs.saved', among, home);
+  const [cont, setCont] = useState<Left | null>(null);
+  if (!server) return null;
+  const h = health[server.id];
+  const runsOnly = !!h && h !== 'down' && h.mode === 'studio-api';
+  return (
+    <section className="saved-runs" aria-label="Saved runs">
+      <div className="saved-runs-head">
+        <h2>Saved runs</h2>
+        {among.length > 1 && <ServerPicker label="On" servers={among} value={server} onChange={setPick} hint="Your storage as the studio sees it, or a GPU server to load a run zip onto" />}
+      </div>
+      <DataPresets key={server.id} server={server} runsOnly={runsOnly} known={known} onContinue={(job, remote) => setCont({ job, remote })} />
+      {cont && <ContinueDialog left={cont} ready={ready} onClose={() => setCont(null)} />}
+    </section>
   );
 }

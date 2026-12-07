@@ -22,7 +22,6 @@ import type {
   ProviderTest,
   ProviderUpdate,
   RecommendQuery,
-  SetupGuide,
 } from './provisionTypes';
 
 const k = (kind: ProviderKind) => encodeURIComponent(kind);
@@ -77,9 +76,6 @@ export const recommendAll = (s: Server, q: RecommendQuery & { providers?: Provid
   return get<GpuRecommendation>(s, `/v1/hosts/recommend${query({ providers: only?.join(','), ...rest })}`);
 };
 export const templates = async (s: Server, kind: ProviderKind) => (await get<Items<ProviderTemplate>>(s, `/v1/providers/${k(kind)}/templates`)).items;
-/** The manual template guide. It never takes a token; the studio fills it in. */
-export const setup = (s: Server, kind: ProviderKind, o: { image?: string; disk_gb?: number; cors_origin?: string; generate_token?: boolean } = {}) =>
-  get<SetupGuide>(s, `/v1/providers/${k(kind)}/setup${query(o)}`);
 /**
  * Every aitk-labelled server on the provider account, newest first, also the
  * ones no server tracks any more (machine_id null). One provider call.

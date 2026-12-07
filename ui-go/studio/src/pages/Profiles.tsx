@@ -1,4 +1,4 @@
-// Launch profiles: saved settings a new GPU server starts from (image, disk,
+// Templates (the API's launch profiles): saved settings a new GPU server starts from (image, disk,
 // storage, when done, environment variables). Kept on the studio's own
 // server; secret values are write-only and only read back to copy them.
 import { Plus, SlidersHorizontal, Star, Trash2, X } from 'lucide-react';
@@ -10,7 +10,7 @@ import { noTriggers, triggersFrom, Triggers, type TriggerValue } from '../compon
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { get, type Items, type Remote, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
-import { createProfile, deleteProfile, launchProfiles, providers, revealProfile, setDefaultProfile, templates, updateProfile, type ProfileInput } from '../lib/provision';
+import { createProfile, deleteProfile, launchProfiles, revealProfile, setDefaultProfile, updateProfile, type ProfileInput } from '../lib/provision';
 import type { LaunchProfile, WhenDone } from '../lib/provisionTypes';
 
 type EnvRow = { name: string; value: string; secret: boolean; stored: boolean };
@@ -24,12 +24,11 @@ type Form = {
   hf: '' | 'yes' | 'no';
   notify: '' | 'yes' | 'no';
   cloud: '' | 'secure' | 'community';
-  template: string; // QuickPod template id ('' = pick when creating)
   triggers: TriggerValue;
   env: EnvRow[];
 };
 
-const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', template: '', triggers: noTriggers, env: [] };
+const blank: Form = { id: null, name: '', image: '', disk: '', whenDone: '', remote: '*', hf: '', notify: '', cloud: '', triggers: noTriggers, env: [] };
 const whenLabel: Record<WhenDone, string> = { keep: 'Keep running', stop: 'Stop it', destroy: 'Delete it' };
 const tri = (v: boolean | undefined): '' | 'yes' | 'no' => (v === undefined ? '' : v ? 'yes' : 'no');
 
@@ -44,7 +43,6 @@ function toForm(p: LaunchProfile): Form {
     hf: tri(p.copy_hf_token),
     notify: tri(p.copy_notify),
     cloud: p.cloud ?? '',
-    template: p.template_id ?? '',
     triggers: triggersFrom(p),
     env: p.env.map(e => ({ name: e.name, value: e.value ?? '', secret: e.secret, stored: e.secret })),
   };
@@ -61,7 +59,6 @@ function toInput(f: Form): ProfileInput {
     copy_hf_token: b(f.hf),
     copy_notify: b(f.notify),
     cloud: f.cloud || undefined,
-    template_id: f.template || undefined,
     // a trigger left off is not part of the profile
     limit_h: f.triggers.limitH || undefined,
     limit_action: f.triggers.limitH ? f.triggers.limitAction : undefined,
@@ -79,7 +76,7 @@ function toInput(f: Form): ProfileInput {
 /** One line: what the profile sets. */
 function summary(p: LaunchProfile): string {
   const parts = [
-    p.image ? p.image.replace(/^ghcr\.io\//, '') : 'default image',
+    p.image ? p.image.replace(/^ghcr\.io\//, '') : 'AI Toolkit worker, the build that fits each host',
     p.disk_gb ? `${p.disk_gb} GB disk` : '',
     p.when_done ? `when done: ${whenLabel[p.when_done].toLowerCase()}` : '',
     p.limit_h ? `${p.limit_action === 'destroy' ? 'delete' : 'stop'} after ${p.limit_h} h` : '',
@@ -93,19 +90,13 @@ function summary(p: LaunchProfile): string {
 
 export function Profiles() {
   const { home } = useStudio();
-  if (!home) return <PageHeader title="Launch profiles" description="Add a server first." />;
+  if (!home) return <PageHeader title="Templates" description="Add a server first." />;
   return <ProfilesFor key={home.id} server={home} />;
 }
 
 function ProfilesFor({ server }: { server: Server }) {
   const list = useLoad(server, launchProfiles, []);
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes').then(r => r.items.filter(x => x.kind !== 'fs')), []);
-  // QuickPod templates that run the AI Toolkit worker, when a QuickPod key is set
-  const qpTemplates = useLoad(
-    server,
-    async s => ((await providers(s)).some(p => p.kind === 'quickpod' && p.configured) ? (await templates(s, 'quickpod')).filter(t => t.ours) : null),
-    [],
-  );
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -142,13 +133,13 @@ function ProfilesFor({ server }: { server: Server }) {
   return (
     <>
       <PageHeader
-        title="Launch profiles"
-        description="Saved settings for new GPU servers: image, disk, storage, what happens when the runs are done, and environment variables such as API keys. Pick one when you create a server. Secret values stay on this server."
+        title="Templates"
+        description="Your own templates for new GPU servers: the image, disk, storage, what happens when the runs are done, and environment variables such as API keys. Pick one when you create a server, on any provider. Secret values stay on this server."
         actions={
           !form && (
             <button className="btn btn-primary" onClick={() => setForm({ ...blank, env: [] })}>
               <Plus />
-              New profile
+              New template
             </button>
           )
         }
@@ -156,7 +147,7 @@ function ProfilesFor({ server }: { server: Server }) {
       <ErrorNote error={list.error || (!form && error)} />
 
       {form && (
-        <Section title={form.id ? `Edit ${form.name}` : 'New profile'}>
+        <Section title={form.id ? `Edit ${form.name}` : 'New template'}>
           <form
             className="card form-grid profile-form"
             onSubmit={e => {
@@ -229,18 +220,6 @@ function ProfilesFor({ server }: { server: Server }) {
                 <option value="community">Community (cheaper, individual hosts)</option>
               </Select>
             </label>
-            <label className="field">
-              <span>QuickPod template</span>
-              <Select value={form.template} onChange={e => set({ template: e.target.value })} disabled={!qpTemplates.data?.length && !form.template}>
-                <option value="">{qpTemplates.data === null ? 'No QuickPod key on this server' : 'Decide when creating'}</option>
-                {form.template && !qpTemplates.data?.some(t => t.id === form.template) && <option value={form.template}>{form.template}</option>}
-                {(qpTemplates.data ?? []).map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
 
             <div className="field field-wide">
               <span>Environment variables</span>
@@ -299,7 +278,7 @@ function ProfilesFor({ server }: { server: Server }) {
                 Cancel
               </button>
               <button className="btn btn-primary" type="submit" disabled={busy || !form.name.trim()}>
-                {busy ? 'Saving…' : 'Save profile'}
+                {busy ? 'Saving…' : 'Save template'}
               </button>
             </div>
           </form>
@@ -307,7 +286,7 @@ function ProfilesFor({ server }: { server: Server }) {
       )}
 
       {list.data && !items.length && !form && (
-        <Empty icon={<SlidersHorizontal />}>No profiles yet. Save the settings you use most, and pick them when you create a GPU server.</Empty>
+        <Empty icon={<SlidersHorizontal />}>No templates yet. Save the image and settings you use most, and pick one when you create a GPU server.</Empty>
       )}
       {items.length > 0 && (
         <ul className="task-list">
@@ -359,7 +338,7 @@ function ProfilesFor({ server }: { server: Server }) {
       )}
       {drop && (
         <Confirm
-          title="Delete this profile"
+          title="Delete this template"
           confirm="Delete"
           onClose={() => setDrop(null)}
           onConfirm={async () => {

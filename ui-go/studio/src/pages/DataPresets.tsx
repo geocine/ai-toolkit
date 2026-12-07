@@ -50,7 +50,19 @@ const RECENT_MS = 3600 * 1000;
  * runsOnly (the studio API, which trains nothing): only the runs GPU servers
  * synced to the remote, to download or delete.
  */
-export function DataPresets({ server, runsOnly = false }: { server: Server; runsOnly?: boolean }) {
+export function DataPresets({
+  server,
+  runsOnly = false,
+  known,
+  onContinue,
+}: {
+  server: Server;
+  runsOnly?: boolean;
+  /** the runs a GPU server has now (by name): the others are only on storage */
+  known?: Set<string>;
+  /** continue a run kept on storage on a GPU server */
+  onContinue?: (job: PortableJob, remote: string) => void;
+}) {
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes'), []);
   const [picked, setPicked] = useStored<string>(`aitk.studio.library.${server.id}`, '');
   const list = remotes.data?.items ?? [];
@@ -175,8 +187,7 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
       {runsOnly && <ErrorNote error={remotes.error} />}
       {runsOnly && remotes.data && !list.length && (
         <Empty icon={<Archive />}>
-          No remote on this server yet. Set AITK_S3_ENDPOINT, AITK_S3_BUCKET and its keys (Cloudflare R2, MEGA S4 or a Hugging Face storage bucket), and the runs GPU servers sync there show up here to
-          download.
+          No storage yet. <a href={href({ page: 'storage' })}>Add storage</a> (Cloudflare R2, MEGA S4 or a Hugging Face bucket): runs your GPU servers sync there show up here.
         </Empty>
       )}
       {runsOnly && <ErrorNote error={error} />}
@@ -267,8 +278,8 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
           )}
 
           <Section
-            title="Library"
-            description={remote ? <>Run bundles in the bundles folder of {remote}. Save one from a run's Export menu.</> : undefined}
+            title="Run zips"
+            description={remote ? <>Whole runs packed in one zip, in the bundles folder of {remote}. Save one from a run&apos;s Export menu; load one onto a server to continue it.</> : undefined}
             actions={
               list.length > 1 && (
                 <label className="field field-inline">
@@ -287,7 +298,8 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
             <ErrorNote error={remotes.error || library.error} />
             {remotes.data && !list.length && (
               <Empty icon={<Archive />}>
-                A library lives in a remote: an S3 bucket, a Hugging Face repo or a shared folder. Add one in the console under Remotes (or with AITK_S3_* on the server), then save runs to it.
+                Run zips are kept on storage: an S3 bucket, a Hugging Face repo or a shared folder. <a href={href({ page: 'storage' })}>Add storage</a>, then save a run to it from the run&apos;s
+                Export menu.
               </Empty>
             )}
             {remote && library.data && !items.length && <Empty icon={<Archive />}>Nothing in {remote} yet. Open a run, choose Export, then Save to library.</Empty>}
@@ -311,8 +323,8 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
 
       {remote && (
         <Section
-          title="Runs kept on this remote"
-          description={<>Checkpoints, logs and datasets that GPU servers synced to {remote}. Download the finished LoRA or any checkpoint; delete a run you no longer need to free its storage.</>}
+          title={`Kept on ${remote}`}
+          description={<>Runs your GPU servers synced to {remote}, kept after the servers are gone. Continue one on a GPU server, download the LoRA or a checkpoint, or delete it to free the space.</>}
           actions={runsOnly ? picker : undefined}
         >
           <ErrorNote error={runs.error} />
@@ -337,10 +349,17 @@ export function DataPresets({ server, runsOnly = false }: { server: Server; runs
                       {j.chosen?.file && <> · chosen {j.chosen.file}</>}
                       {(j.dataset_files ?? 0) > 0 && <> · trained on {j.dataset_files} files</>}
                       {live(j) && <> · training on {j.lease?.node_label}</>}
+                      {!live(j) && known && !known.has(j.name) && j.state !== 'completed' && <> · on no GPU server now</>}
                       {j.datasets.length > 0 && <> · dataset {j.datasets.join(', ')}</>}
                     </p>
                   </div>
                   <div className="task-actions">
+                    {onContinue && !live(j) && j.state !== 'completed' && (
+                      <button className="btn btn-sm" onClick={() => onContinue(j, remote)}>
+                        <Play />
+                        Continue on…
+                      </button>
+                    )}
                     <button className="btn btn-sm btn-ghost" aria-expanded={openRun === j.name} onClick={() => setOpenRun(o => (o === j.name ? null : j.name))}>
                       {openRun === j.name ? <ChevronDown /> : <ChevronRight />}
                       Files
