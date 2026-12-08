@@ -31,6 +31,9 @@ type Service struct {
 	// Now is the clock; nil means time.Now. Tests and the simulate e2e set a
 	// FakeClock's Now so every timeout below is deterministic.
 	Now func() time.Time
+	// LaunchWait is how long Launch waits for the provider's create before
+	// it returns the creating machine; 0 means launchWait.
+	LaunchWait time.Duration
 
 	cache    caches
 	launchMu sync.Mutex // launches validate (request_id, names, max_running) and insert one at a time
@@ -43,6 +46,7 @@ type Service struct {
 	pausedTil map[Kind]time.Time     // a Retry-After pauses the watcher for that provider
 	cudaTries map[string]int         // CUDA checks asked of a ready machine (or cudaSettled, cudaRunning)
 	checks    sync.WaitGroup         // background CUDA checks
+	launches  sync.WaitGroup         // creates still running after Launch returned
 }
 
 func init() {
@@ -89,6 +93,7 @@ const (
 	// launchCallTimeout bounds the create and its bookkeeping, which run
 	// detached from the caller's request.
 	launchCallTimeout = 2 * time.Minute
+	launchWait        = 6 * time.Second
 	defaultReady      = 20 * time.Minute
 	logsMax           = 256 << 10
 	logsTailMax       = 2000
@@ -659,13 +664,53 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest, origin string) 
 	// Once the row exists, a client that goes away neither aborts a create
 	// the provider may already have accepted nor skips recording its outcome.
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launchCallTimeout)
-	defer cancel()
 	s.launchMu.Unlock()
 	locked = false
 
-	// launch
+	// launch: the caller waits a few seconds, so a quick refusal still comes
+	// back as the error; a slower create (QuickPod can take a minute) goes on
+	// here and the caller gets the creating machine now.
+	type result struct {
+		m     Machine
+		fresh bool
+		err   error
+	}
 	unlock := s.lockMachine(id)
-	defer unlock()
+	creating := *r // the goroutine owns r from here
+	done := make(chan result, 1)
+	s.launches.Add(1)
+	go func() {
+		defer s.launches.Done()
+		defer cancel()
+		defer unlock()
+		m, fresh, err := s.createAt(lctx, c, key, k, r, req, li, env)
+		done <- result{m, fresh, err}
+	}()
+	wait := s.LaunchWait
+	if wait <= 0 {
+		wait = launchWait
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case res := <-done:
+		return res.m, res.fresh, res.err
+	case <-t.C:
+		m := s.machine(&creating)
+		m.Detail = "Waiting for " + Label(k) + " to accept the create."
+		return m, true, nil
+	}
+}
+
+// WaitLaunches waits for the creates still running after their caller got
+// the creating machine (tests and the simulate e2e).
+func (s *Service) WaitLaunches() { s.launches.Wait() }
+
+// createAt asks the provider for the machine and records the outcome. A
+// failure ends the row (failed) and is announced, since the caller may have
+// stopped waiting for it.
+func (s *Service) createAt(lctx context.Context, c Cloud, key string, k Kind, r *row, req LaunchRequest, li launchImage, env map[string]string) (Machine, bool, error) {
+	id := r.ID
 	ref, err := c.Launch(WithLaunchCUDA(lctx, li.cudaMin), WireKey(key), LaunchSpec{
 		Label: r.Label, OfferID: req.OfferID, Image: li.launchRef, DiskGB: req.DiskGB, TemplateID: req.TemplateID, Env: env,
 	})
@@ -691,6 +736,8 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest, origin string) 
 		r.Status, r.Detail, r.EndedAt = StatusFailed, launchDetail(err), ms(s.now())
 		if serr := s.save(lctx, r, before); serr != nil {
 			log.Printf("provision: record failed launch %s: %v", id, serr)
+		} else {
+			s.emit(lctx, r)
 		}
 		return Machine{}, false, err
 	}

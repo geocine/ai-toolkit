@@ -11,6 +11,7 @@ export function Dialog({
   footer,
   wide,
   xl,
+  terminal,
   inline,
 }: {
   title: ReactNode;
@@ -21,6 +22,8 @@ export function Dialog({
   wide?: boolean;
   /** wider still: a form that lists offers side by side (Create a GPU server) */
   xl?: boolean;
+  /** a terminal window: wide, dark edge to edge, the body is the log */
+  terminal?: boolean;
   /** A page instead of a modal: no backdrop, no focus trap, the footer sticks to the bottom. */
   inline?: boolean;
 }) {
@@ -55,7 +58,7 @@ export function Dialog({
     );
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} className={xl ? 'dialog dialog-xl' : wide ? 'dialog dialog-wide' : 'dialog'} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} tabIndex={-1}>
+      <div ref={panel} className={terminal ? 'dialog dialog-term' : xl ? 'dialog dialog-xl' : wide ? 'dialog dialog-wide' : 'dialog'} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} tabIndex={-1}>
         <header className="dialog-head">
           <div className="dialog-titles">
             <h2>{title}</h2>

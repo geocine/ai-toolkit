@@ -10,7 +10,7 @@ import { href } from '../lib/route';
 // dataset); the server's judge decides what is wrong, this only orders it.
 
 type Act = { label: string; icon: ReactNode; run: () => void; primary?: boolean };
-type Step = { id: string; stage: 0 | 1 | 2; title: string; detail?: string; acts: Act[]; wait?: boolean; skip?: boolean };
+type Step = { id: string; stage: 0 | 1 | 2; title: string; detail?: string; acts: Act[]; wait?: boolean; skip?: boolean; note?: string };
 
 export type NextStepProps = {
   review: PhotoReview | null;
@@ -19,6 +19,8 @@ export type NextStepProps = {
   gpus: number;
   /** the first ready GPU server's name (a face check on the studio API runs there) */
   gpuName?: string;
+  /** a GPU server on its way, while none is ready ("Slate Tiger · RTX 3090 is renting") */
+  renting?: string;
   studioApi: boolean;
   busy: boolean;
   skipped: string[];
@@ -146,6 +148,8 @@ export function nextSteps(p: NextStepProps): Step[] {
     stage: 2,
     title: `Ready to train: grade ${r.grade}, ${n(r.usable, 'usable photo')}.`,
     detail: (r.grade_line || '') + faceNote,
+    // the GPU server the train dialog waits for: its progress stays in view after the dialog closes
+    note: !p.gpus && p.renting ? `${p.renting}. Train on it picks it as soon as it's ready.` : undefined,
     acts: [{ label: 'Train on it', icon: <Rocket />, primary: true, run: p.onTrain }],
   });
   return steps;
@@ -177,6 +181,12 @@ export function NextStep(p: NextStepProps) {
             {step.title}
           </p>
           {step.detail && <p className="muted next-detail">{step.detail}</p>}
+          {step.note && (
+            <p className="next-note">
+              <span className="next-spin" aria-hidden />
+              {step.note}
+            </p>
+          )}
           {(left > 0 || hidden > 0) && (
             <p className="quiet-note next-more">
               {left > 0 && <>{n(left, 'more thing', 'more things')} to look at after this</>}

@@ -945,6 +945,25 @@ func TestLaunchSurvivesCallerCancel(t *testing.T) {
 	}
 }
 
+// A create slower than LaunchWait: the caller gets the creating machine at
+// once, and the create still finishes and is recorded.
+func TestLaunchReturnsWhileTheCreateRuns(t *testing.T) {
+	e := newEnv(t)
+	e.s.LaunchWait = 20 * time.Millisecond
+	e.setKey(RunPod, "rpa_key_0001")
+	entered, gate := make(chan struct{}), make(chan struct{})
+	t.Cleanup(SetForTest(&slowLaunch{stubCloud: e.clouds[RunPod], entered: entered, gate: gate}))
+	m, fresh, err := e.s.Launch(e.ctx, e.req(RunPod), "")
+	if err != nil || !fresh || m.Status != StatusCreating || !strings.Contains(m.Detail, "Waiting for") {
+		t.Fatalf("got %+v %v %v", m, fresh, err)
+	}
+	close(gate)
+	e.s.WaitLaunches()
+	if r := e.row(m.ID); r.ProviderID != "pod1" || r.Status != StatusCreating || r.EndedAt != nil {
+		t.Fatalf("the create was not recorded: %+v", r)
+	}
+}
+
 // slowLaunch holds a create until gate opens and fails it the way an HTTP
 // call does when its context ends meanwhile.
 type slowLaunch struct {

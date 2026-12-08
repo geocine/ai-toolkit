@@ -319,19 +319,21 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Dialog
-      wide
+      terminal
       title={`Logs of ${machine.name}`}
-      description={data ? `From ${providerNames[data.source as keyof typeof providerNames] ?? data.source}${data.truncated ? ', the last part only' : ''}` : undefined}
+      description={data ? `From ${providerNames[data.source as keyof typeof providerNames] ?? data.source}${data.truncated ? ', the last part only' : ''} · refreshes every 5 s` : undefined}
       onClose={onClose}
-      footer={
-        <button className="btn" onClick={read}>
-          Refresh
-        </button>
-      }
     >
-      <ErrorNote error={error} />
+      {!!error && (
+        <div className="term-error">
+          <ErrorNote error={error} />
+          <button className="btn btn-sm" onClick={read}>
+            Try again
+          </button>
+        </div>
+      )}
       {!error && (
-        <pre className="log is-tall" ref={box}>
+        <pre className="log term-log" ref={box}>
           {data ? data.text.replace(ANSI, '') || 'Nothing logged yet.' : 'Loading…'}
         </pre>
       )}

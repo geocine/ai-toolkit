@@ -128,6 +128,10 @@ function Shell() {
   const [navFolded, setNavFolded] = useStored<boolean>('aitk.studio.navFolded', false);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [route]);
+  // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
+  const shownNav = nav.filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')));
+  // one sub-item alone sits at the top level: a group of one is a detour
+  const nested = shownNav.filter(t => t.sub).length > 1;
   // "when done" belongs to one GPU server: the one the When done page shows.
   // Hosted, it is set from the GPU servers page and only asked for there.
   const life = usePick('lifecycle', gpuServers);
@@ -152,20 +156,19 @@ function Shell() {
           </div>
           <div className="sidebar-body">
             <nav className="nav">
-              {nav
-                // hosted: no other servers to add, and when done is set on each GPU server (GPU servers page)
-                .filter(t => !(hosted && (t.route.page === 'servers' || t.route.page === 'lifecycle')))
+              {shownNav
                 // folded: GPU servers' sub-items hide, unless one of them is open
-                .filter(t => !t.sub || !navFolded || t.match.includes(route.page))
+                .filter(t => !nested || !t.sub || !navFolded || t.match.includes(route.page))
                 .map(t => {
                   // hosted: the servers route shows the GPU servers page (the Servers item is hidden)
                   const on = t.match.includes(route.page) || (hosted && route.page === 'servers' && t.route.page === 'monitor');
-                  const parent = t.route.page === 'monitor';
+                  const parent = nested && t.route.page === 'monitor';
+                  const sub = nested && t.sub;
                   const link = (
                     <a
                       key={t.label}
                       href={href(t.route)}
-                      className={`nav-item${t.sub ? ' nav-sub' : ''}${on ? ' is-active' : !t.sub && inSection(t.route.page, route.page) ? ' is-section' : ''}`}
+                      className={`nav-item${sub ? ' nav-sub' : ''}${on ? ' is-active' : nested && !t.sub && inSection(t.route.page, route.page) ? ' is-section' : ''}`}
                       aria-current={on ? 'page' : undefined}
                     >
                       {t.icon}
@@ -179,7 +182,7 @@ function Shell() {
                       <button
                         type="button"
                         className="nav-fold"
-                        aria-label={navFolded ? 'Show Templates and When done' : 'Hide Templates and When done'}
+                        aria-label={navFolded ? 'Show the GPU server pages' : 'Hide the GPU server pages'}
                         aria-expanded={!navFolded}
                         onClick={() => setNavFolded(f => !f)}
                       >

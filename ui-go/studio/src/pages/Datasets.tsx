@@ -609,6 +609,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           captioned={captioned}
           gpus={ready.data?.length ?? 0}
           gpuName={ready.data?.[0]?.name}
+          renting={starting[0] && `${starting[0].name} is ${stateLabel(starting[0].status).toLowerCase()}`}
           studioApi={mode === 'studio-api'}
           busy={busy || !!adding}
           skipped={skipped}
