@@ -208,21 +208,9 @@ function ProfilesFor({ server }: { server: Server }) {
                 <option value="no">Don't</option>
               </Select>
             </label>
-            <div className="field field-wide profile-group">
-              <span>Provider-specific</span>
-              <small>Everything above applies on RunPod, Vast.ai and QuickPod. These only matter on one of them.</small>
-            </div>
-            <label className="field">
-              <span>RunPod cloud</span>
-              <Select value={form.cloud} onChange={e => set({ cloud: e.target.value as Form['cloud'] })}>
-                <option value="">Decide when creating</option>
-                <option value="secure">Secure (data centers)</option>
-                <option value="community">Community (cheaper, individual hosts)</option>
-              </Select>
-            </label>
-
             <div className="field field-wide">
               <span>Environment variables</span>
+              {form.env.length === 0 && <small>None yet: this template adds no variables of its own.</small>}
               {form.env.length > 0 && (
                 <div className="env-rows">
                   {form.env.map((e, i) => (
@@ -262,8 +250,24 @@ function ProfilesFor({ server }: { server: Server }) {
                   Add variable
                 </button>
               </div>
-              <small>Names: AITK_…, HF_…, WANDB_…, USER_…, TZ, PYTORCH_CUDA_ALLOC_CONF. Storage and Hugging Face keys come from the options above, not from here.</small>
+              <small>
+                A name starts with AITK_, HF_, WANDB_ or USER_, or is TZ or PYTORCH_CUDA_ALLOC_CONF. Storage keys come with Keep results on and the Hugging Face token with its own field above, so
+                don&apos;t add them here.
+              </small>
             </div>
+
+            <div className="field field-wide profile-group">
+              <span>Provider-specific</span>
+              <small>Everything above applies on RunPod, Vast.ai and QuickPod. These only matter on one of them.</small>
+            </div>
+            <label className="field">
+              <span>RunPod cloud</span>
+              <Select value={form.cloud} onChange={e => set({ cloud: e.target.value as Form['cloud'] })}>
+                <option value="">Decide when creating</option>
+                <option value="secure">Secure (data centers)</option>
+                <option value="community">Community (cheaper, individual hosts)</option>
+              </Select>
+            </label>
 
             <ErrorNote error={error} />
             <div className="form-actions">
