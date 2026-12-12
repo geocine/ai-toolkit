@@ -36,7 +36,13 @@ export function Runs() {
   for (const f of fleet.data ?? []) if (f.jobs) last.current.set(f.server.id, f.jobs);
   if (!gpuServers.length) {
     if (!fleetReady) return <PageHeader title="Runs" />;
-    return <NeedGpu title="Runs">Training runs on a GPU server. Rent one, then start a run on it.</NeedGpu>;
+    // runs kept on storage outlive every GPU server: still listed (and deletable) with none
+    return (
+      <>
+        <NeedGpu title="Runs">Training runs on a GPU server. Rent one, then start a run on it.</NeedGpu>
+        <SavedRuns ready={[]} known={new Set()} />
+      </>
+    );
   }
   const many = gpuServers.length > 1;
   const items = (fleet.data ?? [])
