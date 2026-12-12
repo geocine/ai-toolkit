@@ -240,6 +240,7 @@ export function MachineRow({
           title="Terminate GPU server"
           confirm="Terminate"
           busy={busy}
+          busyText="Terminating…"
           onClose={() => setAsk(null)}
           onConfirm={async () => {
             if (await act(() => terminate(s, m.id, m.self), onTerminated)) setAsk(null);
@@ -249,6 +250,7 @@ export function MachineRow({
             Terminate <strong>{m.name}</strong>? The machine and its disk are deleted at {label}. Results not synced to a remote are lost.
           </p>
           {m.self && <p className="machine-self">This is the server you are using right now.</p>}
+          {busy && <p className="confirm-wait">Asking {label} to delete it. This can take up to a minute; the card shows Terminating, then Terminated.</p>}
           <ErrorNote error={error} />
         </Confirm>
       )}

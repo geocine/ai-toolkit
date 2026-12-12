@@ -176,7 +176,10 @@ func syncJob(ctx context.Context, j *store.Job, r *remote.Remote, c remote.Clien
 		done := pushed[key]
 		pushedMu.Unlock()
 		if done && reason != ReasonStart && reason != ReasonManual {
-			continue
+			// pushed before, unless deleting another run took it off the remote since
+			if _, err := c.Stat(ctx, datasetKey(n)); err == nil {
+				continue
+			}
 		}
 		files, err := pushDataset(ctx, c, dsRoot, n)
 		if err != nil {

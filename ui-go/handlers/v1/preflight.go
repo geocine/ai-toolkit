@@ -18,6 +18,7 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/lifecycle"
 	"github.com/geocine/aitoolkit/internal/photocheck"
+	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
@@ -74,12 +75,16 @@ func preflightJob(w http.ResponseWriter, r *http.Request) {
 		JobID  string          `json:"job_id"`
 		// the policy the job will be created with (as on POST /v1/jobs)
 		Policy json.RawMessage `json:"policy"`
+		// the name the job will be created with: a run the sync remote already
+		// keeps under it blocks (its sync would be refused)
+		Name string `json:"name"`
 	}
 	if !v1api.Decode(w, r, &b) {
 		return
 	}
 	raw := b.Config
 	var pol state.Policy
+	name := strings.TrimSpace(b.Name)
 	if b.JobID != "" {
 		j, err := store.GetJob(ctx, b.JobID)
 		if err != nil {
@@ -93,6 +98,7 @@ func preflightJob(w http.ResponseWriter, r *http.Request) {
 		if len(raw) == 0 {
 			raw = json.RawMessage(j.JobConfig)
 		}
+		name = j.Name
 		if pol, err = state.GetPolicy(ctx, j.ID); err != nil {
 			v1api.Internal(w, r, err)
 			return
@@ -116,7 +122,7 @@ func preflightJob(w http.ResponseWriter, r *http.Request) {
 	}
 	var cfg map[string]any
 	json.Unmarshal(raw, &cfg)
-	checks := runPreflight(ctx, cfg, pol, hasPolicy)
+	checks := runPreflight(ctx, cfg, pol, hasPolicy, name, b.JobID)
 	ok := true
 	for _, c := range checks {
 		if c.Level == LevelBlock {
@@ -130,7 +136,7 @@ func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
 func asNum(v any) (float64, bool) { f, ok := v.(float64); return f, ok }
 
-func runPreflight(ctx context.Context, cfg map[string]any, pol state.Policy, hasJob bool) []preflightCheck {
+func runPreflight(ctx context.Context, cfg map[string]any, pol state.Policy, hasJob bool, name, jobID string) []preflightCheck {
 	checks := []preflightCheck{}
 	add := func(level, msg, fix string) { checks = append(checks, preflightCheck{level, msg, fix}) }
 
@@ -281,6 +287,9 @@ func runPreflight(ctx context.Context, cfg map[string]any, pol state.Policy, has
 			add(LevelWarn, "sync remote "+syncRemote+": "+err.Error(), "")
 		} else if _, err := c.Stat(ctx, "aitk-preflight"); err != nil && !errors.Is(err, remote.ErrNotFound) {
 			add(LevelWarn, "sync remote "+rem.Name+" is not reachable: "+err.Error(), "check its credentials and endpoint")
+		} else if other, err := otherRunOn(ctx, c, name, jobID); other != nil && err == nil {
+			add(LevelBlock, fmt.Sprintf("%s already keeps a different run named %s (step %d, %s): this one would not sync, so it is held back", rem.Name, name, other.Step, other.State),
+				"pick another name, continue that run (Runs, Saved runs, Continue on), or delete it there")
 		} else if n, ok := state.KeepCheckpoints(ctx, pol); !ok || n == 0 {
 			add(LevelInfo, "the sync remote keeps only the newest checkpoint", "keep all checkpoints (policy.keep_checkpoints -1) to pick the best step after the server is gone")
 		}
@@ -509,4 +518,12 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return string(unicode.ToLower(r)) + s[n:]
+}
+
+// otherRunOn is the run c keeps under name that the job would clash with.
+func otherRunOn(ctx context.Context, c remote.Client, name, jobID string) (*portable.Manifest, error) {
+	if name == "" || portable.ValidName(name) != nil {
+		return nil, nil
+	}
+	return portable.OtherRun(ctx, c, name, jobID)
 }

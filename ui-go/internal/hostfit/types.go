@@ -55,6 +55,7 @@ type Filter struct {
 	MinDiskGB       int     `json:"min_disk_gb"`         // Need.DiskGB
 	ImagePeakGB     float64 `json:"image_peak_gb"`       // Need.ImagePeakGB: a disk below it plus headroom cannot even pull the image
 	MinVRAMGB       float64 `json:"min_vram_gb"`         // from the model's "tight" tier when a model is given; 0 otherwise
+	MinRAMGB        float64 `json:"min_ram_gb"`          // the model's download size (it is read through RAM to load); 0 without a model
 	MinInetDownMbps float64 `json:"min_inet_down_mbps"`  // 0 unless Policy.Fast (then FastInetDownMbps)
 	MinDiskBWMBps   float64 `json:"min_disk_bw_mbps"`    // 0 unless Policy.Fast (then FastDiskBWMBps)
 	AllowTuring     bool    `json:"allow_turing"`

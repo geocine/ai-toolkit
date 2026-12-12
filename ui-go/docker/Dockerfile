@@ -73,6 +73,9 @@ RUN sed -i 's/\r$//' /start.sh /tmp/ui-go/start-go.sh && \
 # trainer on one node you open directly, or standalone for upstream's own app. The studio
 # API (no trainer) is its own image: this binary refuses AITK_MODE=studio-api.
 ENV AITK_MODE=worker
+# fewer out-of-memory failures from fragmentation on large models; a
+# template's PYTORCH_CUDA_ALLOC_CONF still wins
+ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 EXPOSE 8675
 WORKDIR /
 CMD ["/start.sh"]

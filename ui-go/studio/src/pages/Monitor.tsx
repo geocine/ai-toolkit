@@ -340,6 +340,7 @@ function MonitorCard({
           title="Terminate GPU server"
           confirm="Terminate"
           busy={busy}
+          busyText="Terminating…"
           onClose={() => setAsk(false)}
           onConfirm={async () => {
             if (await act(() => terminate(t.owner, m.id, m.self), onTerminated)) setAsk(false);
@@ -350,6 +351,7 @@ function MonitorCard({
           </p>
           {run && <p className="machine-self">It is training {run.name} right now.</p>}
           {m.self && <p className="machine-self">This is the server you are using right now.</p>}
+          {busy && <p className="confirm-wait">Asking {provider} to delete it. This can take up to a minute; the card shows Terminating, then Terminated.</p>}
           <ErrorNote error={error} />
         </Confirm>
       )}

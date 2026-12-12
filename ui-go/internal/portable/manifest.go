@@ -193,3 +193,17 @@ func newLease(ctx context.Context) (*Lease, error) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	return &Lease{NodeID: id, NodeLabel: nodeLabel(), HeartbeatAt: now, ExpiresAt: now.Add(LeaseTTL)}, nil
 }
+
+// OtherRun reads the run the remote keeps under name, when it is not the
+// run jobID continues ("" for a job not created yet): syncing that job
+// would be refused and its start held (ErrOtherRun). nil when there is none.
+func OtherRun(ctx context.Context, c remote.Client, name, jobID string) (*Manifest, error) {
+	m, err := readManifest(ctx, c, name)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	if jobID != "" && (m.RunID == "" || m.RunID == RunID(ctx, jobID)) {
+		return nil, nil
+	}
+	return m, nil
+}

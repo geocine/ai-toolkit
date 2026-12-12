@@ -21,6 +21,8 @@ export type NextStepProps = {
   gpuName?: string;
   /** a GPU server on its way, while none is ready ("Slate Tiger · RTX 3090 is renting") */
   renting?: string;
+  /** the renting server was rented from Train on it: the page carries on by itself */
+  rentingForTrain?: boolean;
   studioApi: boolean;
   busy: boolean;
   skipped: string[];
@@ -149,7 +151,12 @@ export function nextSteps(p: NextStepProps): Step[] {
     title: `Ready to train: grade ${r.grade}, ${n(r.usable, 'usable photo')}.`,
     detail: (r.grade_line || '') + faceNote,
     // the GPU server the train dialog waits for: its progress stays in view after the dialog closes
-    note: !p.gpus && p.renting ? `${p.renting}. Train on it picks it as soon as it's ready.` : undefined,
+    note:
+      !p.gpus && p.renting
+        ? p.rentingForTrain
+          ? `${p.renting}. When it's ready, this page copies the photos there and opens New run.`
+          : `${p.renting}. Train on it picks it as soon as it's ready.`
+        : undefined,
     acts: [{ label: 'Train on it', icon: <Rocket />, primary: true, run: p.onTrain }],
   });
   return steps;

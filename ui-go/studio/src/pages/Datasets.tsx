@@ -491,6 +491,15 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
   const ready = { data: fleet.data?.filter(m => m.status === 'ready') };
   const starting = fleet.data?.filter(isTransitional).filter(m => !['stopping', 'terminating'].includes(m.status)) ?? [];
   const [creatingGpu, setCreatingGpu] = useState(false);
+  // a GPU server rented from Train on it: once it is ready, the copy and New
+  // run follow by themselves, even after the dialog was closed meanwhile
+  const [trainIntent, setTrainIntent] = useStored<boolean>(`aitk.studio.trainOn.${name}`, false);
+  useEffect(() => {
+    if (!trainIntent || !fleet.data) return;
+    if (ready.data?.length) {
+      if (tool !== 'train') setTool('train');
+    } else if (!starting.length) setTrainIntent(false); // the server went away
+  }, [trainIntent, fleet.data, tool]); // eslint-disable-line react-hooks/exhaustive-deps
   const mode = useLoad(server, s => get<{ mode?: string }>(s, '/v1/health').then(h => h.mode ?? 'server'), []).data;
 
   const [adding, setAdding] = useState<[number, number] | null>(null);
@@ -610,6 +619,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           gpus={ready.data?.length ?? 0}
           gpuName={ready.data?.[0]?.name}
           renting={starting[0] && `${starting[0].name} is ${stateLabel(starting[0].status).toLowerCase()}`}
+          rentingForTrain={trainIntent}
           studioApi={mode === 'studio-api'}
           busy={busy || !!adding}
           skipped={skipped}
@@ -700,7 +710,15 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           onDone={changed}
         />
       )}
-      <GpuFleet.Provider value={{ starting, create: () => setCreatingGpu(true) }}>
+      <GpuFleet.Provider
+        value={{
+          starting,
+          create: () => {
+            if (tool === 'train') setTrainIntent(true);
+            setCreatingGpu(true);
+          },
+        }}
+      >
         {tool === 'caption' && d && (
           <CaptionDialog
             server={server}
@@ -714,7 +732,18 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
             onStarted={ds.reload}
           />
         )}
-        {tool === 'train' && d && <TrainDialog server={server} d={d} gpus={ready.data ?? []} trainsHere={!!mode && mode !== 'studio-api'} onClose={() => setTool(null)} onChange={ds.reload} />}
+        {tool === 'train' && d && (
+          <TrainDialog
+            server={server}
+            d={d}
+            gpus={ready.data ?? []}
+            trainsHere={!!mode && mode !== 'studio-api'}
+            auto={trainIntent}
+            onAutoDone={() => setTrainIntent(false)}
+            onClose={() => setTool(null)}
+            onChange={ds.reload}
+          />
+        )}
         {creatingGpu && (
           <CreateGpuServer
             owner={server}
@@ -1130,7 +1159,7 @@ function GpuPick({ gpus, value, onChange }: { gpus: Machine[]; value: string; on
       <div className="gpu-wait field-wide">
         <Progress value={0} max={null} indeterminate />
         <p>
-          <strong>{starting[0].name}</strong> is {stateLabel(starting[0].status).toLowerCase()}. It&apos;s picked here as soon as it&apos;s ready; keep this open, or come back to it.
+          <strong>{starting[0].name}</strong> is {stateLabel(starting[0].status).toLowerCase()}. As soon as it&apos;s ready the photos are copied there and New run opens; you can close this, the dataset page carries on.
         </p>
       </div>
     );
@@ -1412,7 +1441,26 @@ const DRAFT_KEY = 'aitk.studio.draft';
  * server first (the server runs the copy; this follows it) and that server
  * is the one New run trains on; a server that trains itself uses it in place.
  */
-function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { server: Server; d: Detail; gpus: Machine[]; trainsHere: boolean; onClose: () => void; onChange: () => void }) {
+function TrainDialog({
+  server,
+  d,
+  gpus,
+  trainsHere,
+  auto,
+  onAutoDone,
+  onClose,
+  onChange,
+}: {
+  server: Server;
+  d: Detail;
+  gpus: Machine[];
+  trainsHere: boolean;
+  /** a GPU server was rented for this: copy and open New run once it is picked */
+  auto?: boolean;
+  onAutoDone?: () => void;
+  onClose: () => void;
+  onChange: () => void;
+}) {
   const { servers, setServers } = useStudio();
   const [where, setWhere] = useState<'here' | 'gpu'>(trainsHere && !gpus.length ? 'here' : 'gpu');
   const [gpu, setGpu] = useState('');
@@ -1489,6 +1537,14 @@ function TrainDialog({ server, d, gpus, trainsHere, onClose, onChange }: { serve
       if (alive.current) setSending(null);
     }
   };
+
+  // rented for this run: carry on as soon as the server is picked
+  useEffect(() => {
+    if (!auto || !pick || sending || where !== 'gpu' || there.data === undefined) return;
+    onAutoDone?.();
+    if (there.data) setError(new Error(`${pick.name} already has a dataset named ${there.data.name}: tick Replace, or pick another name, then Copy and start a run.`));
+    else send(true);
+  }, [auto, pick?.id, there.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog

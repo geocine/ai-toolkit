@@ -177,9 +177,15 @@ func TestFitDiskPullVRAM(t *testing.T) {
 	if c := checkOf(t, checks, "vram_no"); c.Level != imagecheck.LevelWarn || c.Message != "FLUX.2 doesn't fit in 24 GB." || c.Fix != "Pick a 48 GB or larger GPU." {
 		t.Errorf("vram_no: %+v", c)
 	}
-	if c := checkOf(t, checks, "ram_tight"); c.Message != "This host has 16 GB RAM; offloading FLUX.2 may swap." {
-		t.Errorf("ram_tight: %+v", c)
+	if c := checkOf(t, checks, "ram_low"); c.Level != imagecheck.LevelWarn || !strings.HasPrefix(c.Message, "This server gets 16 GB of RAM; loading FLUX.2 (about ") ||
+		!strings.Contains(c.Message, "Cannot allocate memory") || !strings.HasPrefix(c.Fix, "Pick a host with at least ") {
+		t.Errorf("ram_low: %+v", c)
 	}
+	h.RAMGB = 512
+	if hasCode(Fit(img, h, FitOptions{Model: flux2}), "ram_low") {
+		t.Error("ram_low with plenty of RAM")
+	}
+	h.RAMGB = 16
 	if c := checkOf(t, Fit(img, h, FitOptions{Model: flux2, Launch: true}), "vram_no"); c.Level != imagecheck.LevelInfo {
 		t.Errorf("vram_no at launch: %+v", c)
 	}

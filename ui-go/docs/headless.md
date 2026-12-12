@@ -114,11 +114,12 @@ with step 0 and no trainer progress yet).
 - `GET /v1/jobs/{id}/dataset-snapshot` → `{recorded, datasets: [{name, files, images, added, removed, changed, missing}]}`:
   every dataset file (captions included) as the latest attempt started (recorded at the start sync of a job with
   `sync_remote`), against the dataset now. The manifest keeps the same list as `datasets_at_start`.
-- `POST /v1/jobs/preflight {config | job_id}` → `{ok, checks: [{level: block|warn|info, message, fix?}]}`: what
+- `POST /v1/jobs/preflight {config | job_id, policy?, name?}` → `{ok, checks: [{level: block|warn|info, message, fix?}]}`: what
   would go wrong or be wasted before a GPU is paid for: keys the trainer ignores, a missing dataset
   folder, images it skips (it reads jpg, jpeg, png, webp), uncaptioned, trigger-less or cut-off
   captions, little disk, a missing local model, an unreachable sync remote, checkpoints that will not
-  be kept, when done set to stop/destroy with no remote for the results. `ok` is false when a check blocks.
+  be kept, when done set to stop/destroy with no remote for the results, and (with `name`, or a
+  `job_id`) a different run the sync remote already keeps under that name. `ok` is false when a check blocks.
 - `DELETE /v1/jobs/{id}?files=true|false` → 204 (409 while running); the output folder is deleted only with `files=true`
 - `POST /v1/jobs/{id}/start` → Job. Queues it and makes sure its GPU queue runs.
   Starting a job that has checkpoints resumes from the latest one (ai-toolkit
@@ -529,7 +530,13 @@ blobs/<sha256>                           dataset file contents, uploaded once, s
 
 Sync (on the server running the job):
 - When the job starts: datasets are pushed (only blobs the remote lacks), the
-  manifest is written and the lease taken (`expires_at` = now + 5 min).
+  manifest is written and the lease taken (`expires_at` = now + 5 min). A
+  remote that keeps a different run under the job's name (a new job reusing
+  a saved run's name, not one continued from it) holds the start: the job
+  stays queued with `info` saying so until it is renamed or that run is
+  deleted, and nothing is written to the other run's manifest.
+- A dataset pushed before is pushed again when it is no longer on the remote
+  (deleting another run can take an unused dataset with it).
 - On every `job.checkpoint`: the checkpoint and `optimizer.pt` (and the loss
   log and log) are uploaded, then the manifest is updated. Only the newest
   checkpoint is required for resuming; older ones are pruned remotely unless

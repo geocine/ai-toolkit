@@ -13,6 +13,9 @@
   "cpu_arch": {
     "eq": "amd64"
   },
+  "cpu_ram": {
+    "gte": 34508
+  },
   "cuda_max_good": {
     "gte": 13
   },

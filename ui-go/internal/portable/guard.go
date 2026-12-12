@@ -3,6 +3,7 @@ package portable
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -27,7 +28,11 @@ type guardEntry struct {
 }
 
 // StartGuard is installed as worker.StartGuard: a synced job may start only
-// when no other live node holds its lease, and starting takes the lease.
+// when no other live node holds its lease, and starting takes the lease. A
+// remote that holds a different run under the job's name also holds the
+// start: training it unsynced would be a surprise, and replacing that run is
+// the user's call (rename the new run, or delete the saved one; it starts by
+// itself after).
 // When the remote cannot be reached the job starts anyway (the error is
 // recorded): a storage outage must not stall training.
 func StartGuard(ctx context.Context, j *store.Job) (bool, string) {
@@ -39,7 +44,7 @@ func StartGuard(ctx context.Context, j *store.Job) (bool, string) {
 	delete(guardBlocked, j.ID)
 	guardMu.Unlock()
 
-	_, c, _, err := syncTarget(ctx, j)
+	r, c, _, err := syncTarget(ctx, j)
 	if errors.Is(err, ErrNotSynced) {
 		return true, ""
 	}
@@ -48,6 +53,13 @@ func StartGuard(ctx context.Context, j *store.Job) (bool, string) {
 		return true, ""
 	}
 	held, err := takeLease(ctx, c, j)
+	if errors.Is(err, ErrOtherRun) {
+		info := "Waiting: " + r.Name + " already keeps a different run named " + j.Name + ". Rename this run, or delete that one under Runs, Saved runs; this one then starts by itself."
+		guardMu.Lock()
+		guardBlocked[j.ID] = guardEntry{info: info, until: time.Now().Add(guardCache)}
+		guardMu.Unlock()
+		return false, info
+	}
 	if err != nil {
 		recordGuardError(ctx, j, err)
 		return true, ""
@@ -86,6 +98,10 @@ func takeLease(ctx context.Context, c remote.Client, j *store.Job) (*Lease, erro
 	}
 	if m != nil && m.Lease.Held(me, time.Now()) {
 		return m.Lease, nil
+	}
+	if m != nil && m.RunID != "" && m.RunID != RunID(ctx, j.ID) {
+		// another run's manifest: never put this job's lease in it
+		return nil, fmt.Errorf("%w: %q", ErrOtherRun, j.Name)
 	}
 	if m == nil {
 		if m, err = baseManifest(ctx, j); err != nil {

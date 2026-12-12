@@ -21,6 +21,7 @@ func FilterFor(req imagecheck.Requirements, need Need, model *ModelRef, policy P
 		MinDiskGB:   need.DiskGB,
 		ImagePeakGB: need.ImagePeakGB,
 		MinVRAMGB:   MinVRAMGB(model),
+		MinRAMGB:    MinRAMGB(need),
 		AllowTuring: policy.AllowTuring,
 		ShowAll:     policy.ShowAll,
 	}
@@ -84,6 +85,9 @@ func VastQuery(f Filter, base map[string]any) map[string]any {
 	}
 	if f.MinVRAMGB > 0 && !f.ShowAll {
 		merge(out, "gpu_ram", map[string]any{"gte": int(math.Floor(f.MinVRAMGB * 1024))})
+	}
+	if f.MinRAMGB > 0 && !f.ShowAll {
+		merge(out, "cpu_ram", map[string]any{"gte": int(math.Floor(f.MinRAMGB * 1024))})
 	}
 	if f.MinInetDownMbps > 0 {
 		merge(out, "inet_down", map[string]any{"gte": f.MinInetDownMbps})
@@ -224,6 +228,10 @@ func Keeps(f Filter, h Host) (keep bool, level string) {
 	}
 	if f.MinVRAMGB > 0 && h.VRAMGB > 0 && h.VRAMGB < f.MinVRAMGB {
 		flag(imagecheck.LevelWarn) // vram_no
+		incompatible = true
+	}
+	if f.MinRAMGB > 0 && h.RAMGB > 0 && h.RAMGB < f.MinRAMGB {
+		flag(imagecheck.LevelWarn) // ram_low
 		incompatible = true
 	}
 	if f.MinInetDownMbps > 0 && h.InetDownMbps > 0 && h.InetDownMbps < f.MinInetDownMbps ||

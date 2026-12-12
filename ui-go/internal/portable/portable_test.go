@@ -557,9 +557,12 @@ func TestStartGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// B has its own synced copy queued
+	// B has its own synced copy queued (continued from A's: same run id)
 	b.use()
 	bj := setupJob(t, b, "shared")
+	if err := setRunID(ctx, bj.ID, j.ID); err != nil {
+		t.Fatal(err)
+	}
 	ok, info := StartGuard(ctx, bj)
 	if ok || !strings.HasPrefix(info, "Waiting: lease held by") {
 		t.Fatalf("guard let a leased job start: %v %q", ok, info)
@@ -660,6 +663,14 @@ func TestOtherRunAndStaleNodeNeverOverwrite(t *testing.T) {
 	}
 	if got := manifestOn(t, shared); got.RunID != j.ID || got.Step != 30 {
 		t.Fatalf("other run overwrote the manifest: %+v", got)
+	}
+	// and it may not start: the user decides (rename it, or delete the saved run)
+	ok, info := StartGuard(ctx, j3)
+	if ok || !strings.Contains(info, "already keeps a different run named "+jobName) {
+		t.Fatalf("guard let a name clash start: %v %q", ok, info)
+	}
+	if got := manifestOn(t, shared); got.Lease != nil {
+		t.Fatalf("the clash put its lease in the other run's manifest: %+v", got.Lease)
 	}
 }
 

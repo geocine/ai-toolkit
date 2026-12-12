@@ -112,6 +112,9 @@ func FromQuickPod(raw map[string]any) Host {
 		DiskBWMBps:   num(m["disk_bw"]),
 		RAMGB:        num(m["cpu_ram"]),
 	}
+	if mem := num(raw["memory"]); mem > 0 {
+		h.RAMGB = mem // the offer's share of the machine's RAM: what the pod gets
+	}
 	h.DiskGB = num(raw["max_disk_size"])
 	if avail := num(m["avail_disk_space"]); avail > 0 && (h.DiskGB == 0 || avail < h.DiskGB) {
 		h.DiskGB = avail

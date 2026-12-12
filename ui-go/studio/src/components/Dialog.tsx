@@ -84,6 +84,7 @@ export function Confirm({
   onConfirm,
   onClose,
   busy,
+  busyText,
 }: {
   title: string;
   children: ReactNode;
@@ -91,6 +92,8 @@ export function Confirm({
   onConfirm: () => void;
   onClose: () => void;
   busy?: boolean;
+  /** the button while busy, e.g. "Terminating…"; a line under the text says it too */
+  busyText?: string;
 }) {
   return (
     <Dialog
@@ -101,8 +104,9 @@ export function Confirm({
           <button className="btn btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn-danger-fill" onClick={onConfirm} disabled={busy}>
-            {confirm}
+          <button className="btn btn-danger-fill" onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
+            {busy && <span className="btn-spin" aria-hidden />}
+            {busy ? (busyText ?? `${confirm}…`) : confirm}
           </button>
         </>
       }

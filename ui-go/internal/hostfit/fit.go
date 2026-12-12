@@ -2,6 +2,7 @@ package hostfit
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -64,10 +65,16 @@ func Fit(img *imagecheck.Image, h Host, o FitOptions) []imagecheck.Check {
 	}
 	if o.Model != nil && h.VRAMGB > 0 {
 		checks = append(checks, vramChecks(VRAMFor(*o.Model, h.VRAMGB), *o.Model, h, o.Launch)...)
-		if o.Model.LowVRAM && h.RAMGB > 0 && need.ModelGB > 0 && h.RAMGB < need.ModelGB {
-			checks = append(checks, imagecheck.Check{Level: imagecheck.LevelInfo, Code: "ram_tight",
-				Message: fmt.Sprintf("This host has %.0f GB RAM; offloading %s may swap.", h.RAMGB, ArchName(o.Model.Arch))})
+	}
+	if min := MinRAMGB(*need); min > 0 && h.RAMGB > 0 && h.RAMGB < min {
+		what := "the model"
+		if o.Model != nil {
+			what = ArchName(o.Model.Arch)
 		}
+		checks = append(checks, imagecheck.Check{Level: imagecheck.LevelWarn, Code: "ram_low",
+			Message: fmt.Sprintf("This server gets %.0f GB of RAM; loading %s (about %.0f GB) can fail with \"Cannot allocate memory\".", h.RAMGB, what, need.ModelGB),
+			Fix:     fmt.Sprintf("Pick a host with at least %.0f GB of RAM.", math.Ceil(min)),
+			Action:  &imagecheck.CheckAction{Kind: "pick_gpu"}})
 	}
 	return checks
 }
@@ -309,6 +316,7 @@ var summaries = map[string]func(h Host) string{
 	"pull_slow":               func(Host) string { return "Slow download" },
 	"disk_model":              func(h Host) string { return fmt.Sprintf("Small disk (%.0f GB)", h.DiskGB) },
 	"vram_no":                 func(Host) string { return "Too little VRAM" },
+	"ram_low":                 func(h Host) string { return fmt.Sprintf("Too little RAM (%.0f GB)", h.RAMGB) },
 }
 
 // summary is the line for the worst check, else "Fits" or the pull time.
@@ -341,4 +349,14 @@ func FallbackImage(ref string) (*imagecheck.Image, bool) {
 		Labels: map[string]string{}, Env: map[string]string{}, ExposedPorts: []string{fmt.Sprintf("%d/tcp", imagecheck.ServerPort)},
 		GoServer: true, Requires: req,
 	}, true
+}
+
+// MinRAMGB is the RAM a host should give the server for need's model: its
+// download size, since loading reads the weights through memory (a 26 GB
+// Krea 2 file failed to map with 31 GB). 0 without a model.
+func MinRAMGB(need Need) float64 {
+	if need.ModelGB <= 0 {
+		return 0
+	}
+	return need.ModelGB
 }

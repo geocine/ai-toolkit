@@ -1608,13 +1608,17 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
   const intended: Record<string, unknown> = { auto_resume: autoResume };
   if (syncRemote) intended.sync_remote = syncRemote === '-' ? '' : syncRemote;
   if (syncRemote !== '-') intended.keep_checkpoints = Number(keep);
-  const preflight = useLoad(server, s => (config ? post<Preflight>(s, '/v1/jobs/preflight', { config, policy: intended }) : Promise.resolve(null)), [configKey, syncRemote, keep, autoResume]);
-  const pf = preflight.data?.checks ?? [];
-  const blocked = pf.some(c => c.level === 'block');
-
   // the job this page created: a retry after a failed start starts it
   // instead of creating it again (which the taken name would refuse)
   const created = useRef<{ id: string; name: string } | null>(null);
+  const preflight = useLoad(
+    server,
+    s => (config ? post<Preflight>(s, '/v1/jobs/preflight', { config, policy: intended, name: created.current ? undefined : k.name, job_id: created.current?.id }) : Promise.resolve(null)),
+    [configKey, syncRemote, keep, autoResume, k.name],
+  );
+  const pf = preflight.data?.checks ?? [];
+  const blocked = pf.some(c => c.level === 'block');
+
   const launch = async () => {
     if (!config) return;
     setBusy(true);
