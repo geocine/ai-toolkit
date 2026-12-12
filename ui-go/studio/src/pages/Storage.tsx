@@ -5,7 +5,7 @@ import { Check, Database, KeyRound, Plus, Star, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
-import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
+import { Callout, Empty, ErrorNote, PageHeader, Section, Spinner, useLoad, useRowActions } from '../components/ui';
 import { call, del, get, post, type Items, type Remote, type Server } from '../lib/api';
 import { Select } from '../components/Select';
 
@@ -115,7 +115,8 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
   const [error, setError] = useState<unknown>(null);
   const [tests, setTests] = useState<Record<string, { ok: boolean; detail: string } | 'pending'>>({});
   const [drop, setDrop] = useState<Remote | null>(null);
-  const [dropping, setDropping] = useState(false);
+  // removals run on the row after the confirm closes
+  const rows = useRowActions();
   const [saved, setSaved] = useState<string | null>(null);
   const [keys, setKeys] = useState<Record<string, Record<string, string> | 'pending' | { error: string }>>({});
 
@@ -201,20 +202,15 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
     }
   };
 
-  const doDrop = async () => {
+  const doDrop = () => {
     if (!drop) return;
-    setDropping(true);
-    setError(null);
-    try {
-      await del(server, `/v1/remotes/${encodeURIComponent(drop.id)}`);
-      if (dflt === drop.name) await call(server, 'PATCH', '/v1/settings', { sync_remote_default: null }).catch(() => {});
+    const r = drop;
+    setDrop(null);
+    rows.run(r.id, async () => {
+      await del(server, `/v1/remotes/${encodeURIComponent(r.id)}`);
+      if (dflt === r.name) await call(server, 'PATCH', '/v1/settings', { sync_remote_default: null }).catch(() => {});
       reload();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setDrop(null);
-      setDropping(false);
-    }
+    });
   };
 
   const endpoint = form ? endpointOf(form) : '';
@@ -432,11 +428,12 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
                         Unset default
                       </button>
                     )}
-                    <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDrop(r)}>
-                      <Trash2 />
-                      Remove
+                    <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDrop(r)} disabled={rows.busy(r.id)}>
+                      {rows.busy(r.id) ? <Spinner /> : <Trash2 />}
+                      {rows.busy(r.id) ? 'Removing…' : 'Remove'}
                     </button>
                   </div>
+                  <ErrorNote error={rows.error(r.id)} />
                   {(() => {
                     const k = keys[r.id];
                     if (!k || k === 'pending') return null;
@@ -464,7 +461,7 @@ export function Storage({ server, picker }: { server: Server; picker?: ReactNode
       </Section>
 
       {drop && (
-        <Confirm title="Remove this storage" confirm="Remove" busy={dropping} onConfirm={doDrop} onClose={() => setDrop(null)}>
+        <Confirm title="Remove this storage" confirm="Remove" onConfirm={doDrop} onClose={() => setDrop(null)}>
           Remove <strong>{drop.name}</strong> from this server? The bucket and the runs in it are not touched; this server just stops using it, and GPU servers created after this don't sync there.
           {drop.from_env && (
             <>

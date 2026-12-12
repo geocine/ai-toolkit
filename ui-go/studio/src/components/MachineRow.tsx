@@ -6,7 +6,7 @@ import { copyText, perHour, pillState, providerNames, stateLabel, type Tracked }
 import { forget, link, logs, patchMachine, start, stop, terminate } from '../lib/provision';
 import type { Machine, MachineLogs } from '../lib/provisionTypes';
 import { Confirm, Dialog } from './Dialog';
-import { Callout, ErrorNote, StatePill } from './ui';
+import { Callout, ErrorNote, Spinner, StatePill } from './ui';
 
 /** "RTX 4090 · 24 GB · $0.47/h", or what a stopped machine still costs. */
 function meta(t: Tracked): string {
@@ -42,15 +42,17 @@ export function MachineRow({
   const s = t.owner;
   const label = t.provider?.label ?? providerNames[m.provider];
   const consoleUrl = t.provider?.console_url ?? '';
-  const [busy, setBusy] = useState(false);
+  // the action running on this card: its button spins, the confirm dialog doesn't wait
+  const [doing, setDoing] = useState<'stop' | 'start' | 'terminate' | 'forget' | 'token' | null>(null);
+  const busy = doing !== null;
   const [error, setError] = useState<unknown>(null);
   const [ask, setAsk] = useState<'terminate' | 'forget' | null>(null);
   const [showLogs, setShowLogs] = useState(false);
   const [token, setToken] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
 
-  const act = async (fn: () => Promise<Machine | void>, after?: (m: Machine) => void) => {
-    setBusy(true);
+  const act = async (what: NonNullable<typeof doing>, fn: () => Promise<Machine | void>, after?: (m: Machine) => void) => {
+    setDoing(what);
     setError(null);
     try {
       const r = await fn();
@@ -60,7 +62,7 @@ export function MachineRow({
       setError(e);
       return false;
     } finally {
-      setBusy(false);
+      setDoing(null);
     }
   };
 
@@ -88,7 +90,8 @@ export function MachineRow({
   const plainHttp = !m.simulated && !m.tunnel && !!m.base_url && m.base_url.startsWith('http:');
   const terminateBtn = can('terminate') && (
     <button className="btn btn-sm btn-danger" onClick={() => setAsk('terminate')} disabled={busy}>
-      {m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
+      {doing === 'terminate' && <Spinner />}
+      {doing === 'terminate' ? 'Terminating…' : m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
     </button>
   );
   const consoleBtn = consoleUrl && (
@@ -119,7 +122,7 @@ export function MachineRow({
             className="machine-token"
             onSubmit={async e => {
               e.preventDefault();
-              if (token.trim() && (await act(() => patchMachine(s, m.id, { token: token.trim() })))) setToken('');
+              if (token.trim() && (await act('token', () => patchMachine(s, m.id, { token: token.trim() })))) setToken('');
             }}
           >
             <label className="field">
@@ -191,15 +194,15 @@ export function MachineRow({
           </span>
         )}
         {can('stop') && (
-          <button className="btn btn-sm" onClick={() => act(() => stop(s, m.id))} disabled={busy}>
-            <Square />
-            Stop
+          <button className="btn btn-sm" onClick={() => act('stop', () => stop(s, m.id))} disabled={busy}>
+            {doing === 'stop' ? <Spinner /> : <Square />}
+            {doing === 'stop' ? 'Stopping…' : 'Stop'}
           </button>
         )}
         {can('start') && (
-          <button className="btn btn-sm" onClick={() => act(() => start(s, m.id))} disabled={busy}>
-            <Play />
-            Start
+          <button className="btn btn-sm" onClick={() => act('start', () => start(s, m.id))} disabled={busy}>
+            {doing === 'start' ? <Spinner /> : <Play />}
+            {doing === 'start' ? 'Starting…' : 'Start'}
           </button>
         )}
         {m.problem !== 'open_server' && !['no_port', 'not_ready_timeout', 'never_listed'].includes(m.problem ?? '') && terminateBtn}
@@ -239,32 +242,26 @@ export function MachineRow({
         <Confirm
           title="Terminate GPU server"
           confirm="Terminate"
-          busy={busy}
-          busyText="Terminating…"
           onClose={() => setAsk(null)}
-          onConfirm={async () => {
-            if (await act(() => terminate(s, m.id, m.self), onTerminated)) setAsk(null);
+          onConfirm={() => {
+            setAsk(null);
+            act('terminate', () => terminate(s, m.id, m.self), onTerminated);
           }}
         >
           <p>
             Terminate <strong>{m.name}</strong>? The machine and its disk are deleted at {label}. Results not synced to a remote are lost.
           </p>
           {m.self && <p className="machine-self">This is the server you are using right now.</p>}
-          {busy && <p className="confirm-wait">Asking {label} to delete it. This can take up to a minute; the card shows Terminating, then Terminated.</p>}
-          <ErrorNote error={error} />
         </Confirm>
       )}
       {ask === 'forget' && (
         <Confirm
           title={live ? 'Forget a live GPU server' : 'Forget GPU server'}
           confirm={live ? 'Forget anyway' : 'Forget'}
-          busy={busy}
           onClose={() => setAsk(null)}
           onConfirm={async () => {
-            if (await act(() => forget(s, m.id, live))) {
-              setAsk(null);
-              onForgotten();
-            }
+            setAsk(null);
+            if (await act('forget', () => forget(s, m.id, live))) onForgotten();
           }}
         >
           {live && m.problem === 'never_listed' ? (
@@ -281,7 +278,6 @@ export function MachineRow({
               Remove <strong>{m.name}</strong> from this list?
             </p>
           )}
-          <ErrorNote error={error} />
         </Confirm>
       )}
       {showLogs && <LogsDialog server={s} machine={m} onClose={() => setShowLogs(false)} />}

@@ -10,7 +10,7 @@ import { Confirm } from '../components/Dialog';
 import { UntrackedServers } from '../components/FindMachines';
 import { LogsDialog } from '../components/MachineRow';
 import { UsagePanel, type UntrackedBill } from '../components/UsagePanel';
-import { Empty, ErrorNote, PageHeader, Progress, StatePill } from '../components/ui';
+import { Empty, ErrorNote, PageHeader, Progress, Spinner, StatePill } from '../components/ui';
 import { get, type Health, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, useStudio } from '../lib/context';
 import { autoLink, canAutoLink, clearLinked, isTransitional, pendingNote, perHour, pillState, providerNames, relinked, stateLabel, useMachines, type Tracked } from '../lib/machines';
@@ -154,7 +154,9 @@ function MonitorCard({
   const m = t?.machine ?? null;
   // a machine that is not ready yet has nothing to ask
   const live = useLive(server && (!m || m.status === 'ready') ? server : null);
-  const [busy, setBusy] = useState(false);
+  // the action running on this card: its button spins, the confirm dialog doesn't wait
+  const [doing, setDoing] = useState<'stop' | 'start' | 'terminate' | null>(null);
+  const busy = doing !== null;
   const [error, setError] = useState<unknown>(null);
   const [ask, setAsk] = useState(false);
   const [logs, setLogs] = useState(false);
@@ -162,8 +164,8 @@ function MonitorCard({
   // the studio API itself rents GPU servers but has none
   const studioApi = !m && live?.health?.mode === 'studio-api';
 
-  const act = async (fn: () => Promise<Machine>, after = onChanged) => {
-    setBusy(true);
+  const act = async (what: NonNullable<typeof doing>, fn: () => Promise<Machine>, after = onChanged) => {
+    setDoing(what);
     setError(null);
     try {
       after(await fn());
@@ -172,7 +174,7 @@ function MonitorCard({
       setError(e);
       return false;
     } finally {
-      setBusy(false);
+      setDoing(null);
     }
   };
   const open = (runId?: string) => {
@@ -315,21 +317,21 @@ function MonitorCard({
         </div>
         <div className="monitor-actions-power">
           {m && t && can('stop') && (
-            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => stop(t.owner, m.id))}>
-              <Square />
-              Stop
+            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act('stop', () => stop(t.owner, m.id))}>
+              {doing === 'stop' ? <Spinner /> : <Square />}
+              {doing === 'stop' ? 'Stopping…' : 'Stop'}
             </button>
           )}
           {m && t && can('start') && (
-            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act(() => start(t.owner, m.id))}>
-              <Play />
-              Start
+            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act('start', () => start(t.owner, m.id))}>
+              {doing === 'start' ? <Spinner /> : <Play />}
+              {doing === 'start' ? 'Starting…' : 'Start'}
             </button>
           )}
           {m && t && can('terminate') && (
             <button className="btn btn-sm btn-ghost btn-danger" disabled={busy} onClick={() => setAsk(true)}>
-              <Trash2 />
-              {m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
+              {doing === 'terminate' ? <Spinner /> : <Trash2 />}
+              {doing === 'terminate' ? 'Terminating…' : m.status === 'terminating' ? 'Terminate again' : 'Terminate'}
             </button>
           )}
         </div>
@@ -339,11 +341,10 @@ function MonitorCard({
         <Confirm
           title="Terminate GPU server"
           confirm="Terminate"
-          busy={busy}
-          busyText="Terminating…"
           onClose={() => setAsk(false)}
-          onConfirm={async () => {
-            if (await act(() => terminate(t.owner, m.id, m.self), onTerminated)) setAsk(false);
+          onConfirm={() => {
+            setAsk(false);
+            act('terminate', () => terminate(t.owner, m.id, m.self), onTerminated);
           }}
         >
           <p>
@@ -351,8 +352,6 @@ function MonitorCard({
           </p>
           {run && <p className="machine-self">It is training {run.name} right now.</p>}
           {m.self && <p className="machine-self">This is the server you are using right now.</p>}
-          {busy && <p className="confirm-wait">Asking {provider} to delete it. This can take up to a minute; the card shows Terminating, then Terminated.</p>}
-          <ErrorNote error={error} />
         </Confirm>
       )}
       {logs && m && t && <LogsDialog server={t.owner} machine={m} onClose={() => setLogs(false)} />}

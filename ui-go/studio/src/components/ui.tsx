@@ -196,3 +196,38 @@ export function Progress({ value, max, indeterminate }: { value: number; max: nu
     </div>
   );
 }
+
+/** A small spinner in the text colour, for a button whose action is running. */
+export const Spinner = () => <span className="btn-spin" aria-hidden />;
+
+/**
+ * Actions on list rows that run after their confirm dialog closed: the row
+ * shows the spinner and the error, the dialog does not wait, and the page
+ * can be left meanwhile (the request still finishes; the list reloads when
+ * it is opened again).
+ */
+export function useRowActions<K extends string = string>() {
+  const [busy, setBusy] = useState<Record<string, true>>({});
+  const [errors, setErrors] = useState<Record<string, unknown>>({});
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
+  const run = async (key: K, fn: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(b => ({ ...b, [key]: true }));
+    setErrors(({ [key]: _, ...rest }) => rest);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      if (alive.current) setErrors(x => ({ ...x, [key]: e }));
+      return false;
+    } finally {
+      if (alive.current) setBusy(({ [key]: _, ...rest }) => rest);
+    }
+  };
+  return { run, busy: (key: K) => !!busy[key], error: (key: K) => errors[key] ?? null, clear: (key: K) => setErrors(({ [key]: _, ...rest }) => rest) };
+}

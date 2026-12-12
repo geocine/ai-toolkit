@@ -2,7 +2,7 @@ import { ArrowRight, Archive, ChevronDown, ChevronRight, Download, FileArchive, 
 import { useMemo, useRef, useState } from 'react';
 import { Confirm } from '../components/Dialog';
 import { LoadDialog, TaskProgress, type LoadSource } from '../components/LoadDialog';
-import { Empty, ErrorNote, Progress, Section, StatePill, useLoad } from '../components/ui';
+import { Empty, ErrorNote, Progress, Section, Spinner, StatePill, useLoad, useRowActions } from '../components/ui';
 import {
   call,
   del,
@@ -72,14 +72,14 @@ export function DataPresets({
   const runs = useLoad(server, s => (remote ? get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
   const [dropRun, setDropRun] = useState<PortableJob | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
-  const [dropping, setDropping] = useState(false);
   const [dropped, setDropped] = useState<PortableDeleted | null>(null);
   const tasks = useTasks(server, 'import');
   const transfers = useTransfers(server.id);
   const [load, setLoad] = useState<LoadSource | null>(null);
   const [remove, setRemove] = useState<LibraryBundle | null>(null);
   const [downloadError, setDownloadError] = useState<unknown>(null);
-  const [removing, setRemoving] = useState(false);
+  // deletes run on the row after the confirm closes
+  const rows = useRowActions();
   const [error, setError] = useState<unknown>(null);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -127,35 +127,26 @@ export function DataPresets({
     }
   };
 
-  const doRemove = async () => {
+  const doRemove = () => {
     if (!remove) return;
-    setRemoving(true);
-    try {
-      await del(server, `/v1/bundles/${encodeURIComponent(remove.id)}?remote=${encodeURIComponent(remote)}`);
-      setRemove(null);
+    const b = remove;
+    setRemove(null);
+    rows.run(`bundle:${b.id}`, async () => {
+      await del(server, `/v1/bundles/${encodeURIComponent(b.id)}?remote=${encodeURIComponent(remote)}`);
       library.reload();
-    } catch (e) {
-      setError(e);
-      setRemove(null);
-    } finally {
-      setRemoving(false);
-    }
+    });
   };
 
   const live = (j: PortableJob) => !!j.lease && new Date(j.lease.expires_at).getTime() > Date.now();
-  const doDropRun = async () => {
+  const doDropRun = () => {
     if (!dropRun) return;
-    setDropping(true);
-    try {
-      const force = live(dropRun) ? '&force=1' : '';
-      setDropped(await del<PortableDeleted>(server, `/v1/portable/jobs/${encodeURIComponent(dropRun.name)}?remote=${encodeURIComponent(remote)}${force}`));
+    const j = dropRun;
+    setDropRun(null);
+    rows.run(`run:${j.name}`, async () => {
+      const force = live(j) ? '&force=1' : '';
+      setDropped(await del<PortableDeleted>(server, `/v1/portable/jobs/${encodeURIComponent(j.name)}?remote=${encodeURIComponent(remote)}${force}`));
       runs.reload();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setDropRun(null);
-      setDropping(false);
-    }
+    });
   };
 
   const retryTask = (t: BundleTask) =>
@@ -312,6 +303,8 @@ export function DataPresets({
                     b={b}
                     onLoad={() => setLoad({ remote, key: b.key, label: remote, size: b.size, info: infoFromSummary(b.summary, b.id) })}
                     onDelete={() => setRemove(b)}
+                    deleting={rows.busy(`bundle:${b.id}`)}
+                    error={rows.error(`bundle:${b.id}`)}
                     onDownload={() => signedDownload(server, `/v1/bundles/content?remote=${encodeURIComponent(remote)}&id=${encodeURIComponent(b.id)}`).catch(setDownloadError)}
                   />
                 ))}
@@ -364,11 +357,12 @@ export function DataPresets({
                       {openRun === j.name ? <ChevronDown /> : <ChevronRight />}
                       Files
                     </button>
-                    <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDropRun(j)}>
-                      <Trash2 />
-                      Delete
+                    <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDropRun(j)} disabled={rows.busy(`run:${j.name}`)}>
+                      {rows.busy(`run:${j.name}`) ? <Spinner /> : <Trash2 />}
+                      {rows.busy(`run:${j.name}`) ? 'Deleting…' : 'Delete'}
                     </button>
                   </div>
+                  <ErrorNote error={rows.error(`run:${j.name}`)} />
                   {openRun === j.name && (
                     <>
                       {!live(j) && (
@@ -404,13 +398,13 @@ export function DataPresets({
 
       {!runsOnly && load && <LoadDialog server={server} source={load} tasks={tasks} onClose={() => setLoad(null)} onLoaded={() => sessions.reload()} />}
       {dropRun && (
-        <Confirm title="Delete this run from the remote" confirm="Delete" busy={dropping} onConfirm={doDropRun} onClose={() => setDropRun(null)}>
+        <Confirm title="Delete this run from the remote" confirm="Delete" onConfirm={doDropRun} onClose={() => setDropRun(null)}>
           Delete <strong>{dropRun.name}</strong> from {remote}? Its checkpoints, optimizer state and logs go, and its dataset too if no other run there uses it. It can't be undone.
           {live(dropRun) && <> It is training on {dropRun.lease?.node_label} right now: that server loses its backup.</>} Runs on a server keep their own files.
         </Confirm>
       )}
       {remove && (
-        <Confirm title="Delete from the library" confirm="Delete" busy={removing} onConfirm={doRemove} onClose={() => setRemove(null)}>
+        <Confirm title="Delete from the library" confirm="Delete" onConfirm={doRemove} onClose={() => setRemove(null)}>
           Delete <strong>{remove.summary?.name ?? remove.id}</strong> ({bytes(remove.size)}) from {remote}? Runs already loaded on a server are not affected.
         </Confirm>
       )}
@@ -510,7 +504,7 @@ function RunFilesList({ server, remote, name }: { server: Server; remote: string
   );
 }
 
-function BundleCard({ b, onLoad, onDelete, onDownload }: { b: LibraryBundle; onLoad: () => void; onDelete: () => void; onDownload: () => void }) {
+function BundleCard({ b, onLoad, onDelete, onDownload, deleting, error }: { b: LibraryBundle; onLoad: () => void; onDelete: () => void; onDownload: () => void; deleting?: boolean; error?: unknown }) {
   const s = b.summary;
   const kind = resumability(s);
   return (
@@ -564,11 +558,12 @@ function BundleCard({ b, onLoad, onDelete, onDownload }: { b: LibraryBundle; onL
           <Download />
           Download
         </button>
-        <button className="btn btn-ghost btn-sm btn-danger" onClick={onDelete} aria-label={`Delete ${s?.name ?? b.id}`}>
-          <Trash2 />
-          Delete
+        <button className="btn btn-ghost btn-sm btn-danger" onClick={onDelete} disabled={deleting} aria-label={`Delete ${s?.name ?? b.id}`}>
+          {deleting ? <Spinner /> : <Trash2 />}
+          {deleting ? 'Deleting…' : 'Delete'}
         </button>
       </div>
+      <ErrorNote error={error} />
     </li>
   );
 }
