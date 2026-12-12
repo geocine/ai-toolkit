@@ -8,7 +8,7 @@ import { Confirm } from '../components/Dialog';
 import { Select } from '../components/Select';
 import { noTriggers, triggersFrom, Triggers, type TriggerValue } from '../components/Triggers';
 import { Callout, Empty, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
-import { get, type Items, type Remote, type Server } from '../lib/api';
+import { get, type Items, type Remote, type Server, type Settings } from '../lib/api';
 import { useStudio } from '../lib/context';
 import { createProfile, deleteProfile, launchProfiles, revealProfile, setDefaultProfile, updateProfile, type ProfileInput } from '../lib/provision';
 import type { LaunchProfile, WhenDone } from '../lib/provisionTypes';
@@ -97,6 +97,7 @@ export function Profiles() {
 function ProfilesFor({ server }: { server: Server }) {
   const list = useLoad(server, launchProfiles, []);
   const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes').then(r => r.items.filter(x => x.kind !== 'fs')), []);
+  const dfltRemote = useLoad(server, s => get<Settings>(s, '/v1/settings').then(x => x.sync_remote_default ?? null), []);
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -170,7 +171,7 @@ function ProfilesFor({ server }: { server: Server }) {
             <label className="field">
               <span>Keep results on</span>
               <Select value={form.remote} onChange={e => set({ remote: e.target.value })}>
-                <option value="*">This server's default storage</option>
+                <option value="*">This server's default storage ({dfltRemote.data || 'none set'})</option>
                 <option value="">Nowhere (lost when the server is deleted)</option>
                 {(remotes.data ?? []).map(r => (
                   <option key={r.id} value={r.name}>

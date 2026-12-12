@@ -6,12 +6,16 @@ package lifecycle
 //     whatever is running, warned limitWarn ahead. A destroy turns into a
 //     stop when a run is still going or results are only on the server, so
 //     nothing is lost;
-//   - an idle server (AITK_WHEN_DONE_IDLE): no run, no transfer and every
-//     GPU under AITK_WHEN_DONE_IDLE_GPU percent for that long, then the usual
+//   - an idle server (AITK_WHEN_DONE_IDLE): no run, no transfer, no new log
+//     output from a Generate engine (one loading or downloading its model
+//     prints; one in use prints per image) and every GPU under
+//     AITK_WHEN_DONE_IDLE_GPU percent for that long, then the usual
 //     countdown and results check;
-//   - a stalled run (AITK_WHEN_DONE_STALL): a running job whose step has not
-//     moved for that long is reported once (StallEvent, which notify sends),
-//     and stopped too with AITK_WHEN_DONE_STALL_STOP.
+//   - a stalled run (AITK_WHEN_DONE_STALL): a running job with no new step
+//     and no new log output for that long is reported once (StallEvent,
+//     which notify sends), and stopped too with AITK_WHEN_DONE_STALL_STOP.
+//     The log counts so a model download or start-up that still prints is
+//     not taken for a hang; one that went silent is.
 
 import (
 	"context"
@@ -19,11 +23,14 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/events"
+	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/sysstats"
@@ -40,11 +47,12 @@ const (
 // StallEvent is emitted once per stalled run; its data is a Stall.
 const StallEvent = "lifecycle.stalled"
 
-// Stall describes a run whose step stopped moving.
+// Stall describes a run with no new step and no log output.
 type Stall struct {
 	JobID    string `json:"job_id"`
 	JobName  string `json:"job_name"`
 	Step     int    `json:"step"`
+	Starting bool   `json:"starting"` // no step yet: stuck downloading or starting up
 	Minutes  int    `json:"minutes"`
 	Stopping bool   `json:"stopping"`
 }
@@ -73,6 +81,7 @@ type limitRecord struct {
 
 type stallTrack struct {
 	step  int
+	log   int64 // log.txt size (-1: none yet)
 	since time.Time
 	told  bool
 }
@@ -282,7 +291,7 @@ func (m *Manager) idleLocked(now time.Time, gpuBusy bool, work string) bool {
 	if m.st.State != StateCountdown || m.armedKey != key {
 		action := m.cfg.IdleAction
 		m.armLocked(key, CauseIdle, action, now.Add(time.Duration(m.cfg.DelayS)*time.Second), fmt.Sprintf(
-			"idle for %d min (no run, GPU under %d%%); %s in %s unless cancelled", m.cfg.IdleMin, m.cfg.IdleGPU,
+			"idle for %d min (no run, no engine output, GPU under %d%%); %s in %s unless cancelled", m.cfg.IdleMin, m.cfg.IdleGPU,
 			actionWord(action), time.Duration(m.cfg.DelayS)*time.Second))
 	}
 	if !now.Before(*m.st.Deadline) {
@@ -291,9 +300,10 @@ func (m *Manager) idleLocked(now time.Time, gpuBusy bool, work string) bool {
 	return true
 }
 
-// checkStallsLocked reports (once) each running job whose step has not moved
-// for StallMin, and stops it with StallStop. Caller holds mu.
-func (m *Manager) checkStallsLocked(running []*store.Job, now time.Time) {
+// checkStallsLocked reports (once) each running job with no new step and no
+// new log output for StallMin, and stops it with StallStop. logs holds each
+// job's log.txt size. Caller holds mu.
+func (m *Manager) checkStallsLocked(running []*store.Job, logs map[string]int64, now time.Time) {
 	if m.cfg.StallMin <= 0 {
 		m.stalls = nil
 		return
@@ -307,9 +317,9 @@ func (m *Manager) checkStallsLocked(running []*store.Job, now time.Time) {
 			continue
 		}
 		seen[j.ID] = true
-		t := m.stalls[j.ID]
-		if t == nil || t.step != j.Step {
-			m.stalls[j.ID] = &stallTrack{step: j.Step, since: now}
+		t, size := m.stalls[j.ID], logs[j.ID]
+		if t == nil || t.step != j.Step || t.log != size {
+			m.stalls[j.ID] = &stallTrack{step: j.Step, log: size, since: now}
 			continue
 		}
 		if t.told || now.Sub(t.since) < time.Duration(m.cfg.StallMin)*time.Minute {
@@ -317,8 +327,8 @@ func (m *Manager) checkStallsLocked(running []*store.Job, now time.Time) {
 		}
 		t.told = true
 		stop := m.cfg.StallStop && StopJob != nil
-		s := Stall{JobID: j.ID, JobName: j.Name, Step: j.Step, Minutes: int(now.Sub(t.since).Minutes()), Stopping: stop}
-		log.Printf("lifecycle: run %s has been at step %d for %d min%s", j.Name, j.Step, s.Minutes, map[bool]string{true: "; stopping it", false: ""}[stop])
+		s := Stall{JobID: j.ID, JobName: j.Name, Step: j.Step, Starting: j.Step == 0, Minutes: int(now.Sub(t.since).Minutes()), Stopping: stop}
+		log.Printf("lifecycle: run %s has had no new step or log output for %d min (step %d)%s", j.Name, s.Minutes, j.Step, map[bool]string{true: "; stopping it", false: ""}[stop])
 		events.Emit(context.WithoutCancel(m.ctx), StallEvent, j.ID, s)
 		if stop {
 			id := j.ID
@@ -334,6 +344,33 @@ func (m *Manager) checkStallsLocked(running []*store.Job, now time.Time) {
 			delete(m.stalls, id)
 		}
 	}
+}
+
+// enginesActiveLocked reports whether a Generate engine printed since the
+// last look: one loading or downloading its model, or one making images.
+// logs holds each running engine's log.txt size. Caller holds mu.
+func (m *Manager) enginesActiveLocked(logs map[string]int64) bool {
+	moved := false
+	for id, size := range logs {
+		if was, ok := m.engineLogs[id]; !ok || was != size {
+			moved = true
+		}
+	}
+	m.engineLogs = logs
+	return moved
+}
+
+// logSize is the size of the job's log.txt, -1 when there is none.
+func logSize(ctx context.Context, j *store.Job) int64 {
+	root, err := settings.TrainingFolder(ctx)
+	if err != nil {
+		return -1
+	}
+	st, err := os.Stat(filepath.Join(root, j.Name, "log.txt"))
+	if err != nil {
+		return -1
+	}
+	return st.Size()
 }
 
 // gpuBusy reports whether any GPU is at or above threshold percent, read at

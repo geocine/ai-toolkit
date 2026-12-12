@@ -653,7 +653,7 @@ func (c *composer) lifecycle(e events.Event) {
 	Send(m)
 }
 
-// stalled tells about a run whose step stopped moving (lifecycle.StallEvent).
+// stalled tells about a run with no new step and no log output (lifecycle.StallEvent).
 func stalled(e events.Event) {
 	var s lifecycle.Stall
 	if json.Unmarshal(e.Data, &s) != nil {
@@ -664,8 +664,13 @@ func stalled(e events.Event) {
 		return
 	}
 	m := Message{Kind: KindStalled, Level: LevelWarn, JobID: s.JobID, JobName: s.JobName, URL: JobLink(cfg, s.JobID)}
-	m.Title = fmt.Sprintf("%s: stuck at step %d", s.JobName, s.Step)
-	m.Body = fmt.Sprintf("No step for %d min.", s.Minutes)
+	if s.Starting {
+		m.Title = s.JobName + ": stuck starting"
+		m.Body = fmt.Sprintf("No first step and no log output for %d min: the download or start-up looks hung.", s.Minutes)
+	} else {
+		m.Title = fmt.Sprintf("%s: stuck at step %d", s.JobName, s.Step)
+		m.Body = fmt.Sprintf("No new step and no log output for %d min.", s.Minutes)
+	}
 	if s.Stopping {
 		m.Body += " Stopping the run, as set under When done."
 	} else {

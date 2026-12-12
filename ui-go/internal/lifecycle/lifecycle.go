@@ -192,8 +192,10 @@ type Manager struct {
 	cause, action string     // the armed countdown's (triggers.go)
 	actActive     bool       // a job was running when the act started
 	limitAt       *time.Time // the time limit's deadline
-	idleSince     *time.Time // idle (no run, no transfer, GPU low) since
+	idleSince     *time.Time // idle (no run, no transfer, no engine output, GPU low) since
 	stalls        map[string]*stallTrack
+	engineLogs    map[string]int64                        // each running engine's log.txt size at the last look
+	logSize       func(context.Context, *store.Job) int64 // tests replace it
 	gpuMu         sync.Mutex
 	gpuAt         time.Time
 	gpuWas        bool
@@ -336,13 +338,13 @@ func Start(ctx context.Context) {
 		log.Printf("lifecycle: when idle for %d min (GPU under %d%%): %s", m.cfg.IdleMin, m.cfg.IdleGPU, m.cfg.IdleAction)
 	}
 	if m.cfg.StallMin > 0 {
-		log.Printf("lifecycle: a run stuck on one step for %d min is reported (stopped: %t)", m.cfg.StallMin, m.cfg.StallStop)
+		log.Printf("lifecycle: a run with no new step or log output for %d min is reported (stopped: %t)", m.cfg.StallMin, m.cfg.StallStop)
 	}
 	m.run(ctx)
 }
 
 func newManager(ctx context.Context, c Config, p Provider) *Manager {
-	m := &Manager{cfg: c, provider: p, ctx: ctx, now: time.Now, transfers: transfers, gpuUtil: readGPU}
+	m := &Manager{cfg: c, provider: p, ctx: ctx, now: time.Now, transfers: transfers, gpuUtil: readGPU, logSize: logSize}
 	m.st = Status{State: StateWaiting, Results: []JobResult{}}
 	if c.Mode == ModeKeep {
 		m.st.State, m.st.Reason = StateOff, "when done: keep the server"
@@ -487,14 +489,18 @@ func transfers(ctx context.Context) string {
 }
 
 // survey reads the jobs: the first queued/running/stopping one, every
-// running one, and the training run that ended last.
-func survey(ctx context.Context) (active *store.Job, running []*store.Job, last *lastEnd, err error) {
+// running one, every running Generate engine, and the training run that
+// ended last.
+func survey(ctx context.Context) (active *store.Job, running, engines []*store.Job, last *lastEnd, err error) {
 	jobs, err := store.FindJobs(ctx, store.JobQuery{OrderBy: `"created_at" ASC`})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, j := range jobs {
 		if j.JobType == "inference" {
+			if j.Status == "running" {
+				engines = append(engines, j)
+			}
 			continue
 		}
 		switch j.Status {
@@ -525,7 +531,7 @@ func survey(ctx context.Context) (active *store.Job, running []*store.Job, last 
 			last = &lastEnd{job: j, key: j.ID + "#" + strconv.Itoa(n), state: st, at: at}
 		}
 	}
-	return active, running, last, nil
+	return active, running, engines, last, nil
 }
 
 // interruptGrace is how long an interrupted run may sit before when done
@@ -549,7 +555,7 @@ func (m *Manager) triggers(l *lastEnd) bool {
 // cancels a countdown), the runs-done trigger, and the idle trigger.
 func (m *Manager) evaluate() {
 	ctx := m.ctx
-	active, running, last, err := survey(ctx)
+	active, running, engines, last, err := survey(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("lifecycle: %v", err)
@@ -561,11 +567,20 @@ func (m *Manager) evaluate() {
 	m.mu.Unlock()
 	gpuBusy := idleOn && active == nil && m.gpuBusy(ctx, threshold)
 	work := m.transfers(ctx)
+	runLogs, engineLogs := map[string]int64{}, map[string]int64{}
+	for _, j := range running {
+		runLogs[j.ID] = m.logSize(ctx, j)
+	}
+	for _, j := range engines {
+		engineLogs[j.ID] = m.logSize(ctx, j)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	m.checkStallsLocked(running, now)
+	m.checkStallsLocked(running, runLogs, now)
+	// an engine still printing (loading, downloading, making images) is not idle
+	gpuBusy = m.enginesActiveLocked(engineLogs) || gpuBusy
 	if m.cfg.Mode == ModeKeep && m.limitAt == nil && m.cfg.IdleMin == 0 {
 		if m.stopKey != "" && m.cause != "" {
 			return // a time limit or idle ending that was dealt with: its outcome stays
@@ -859,7 +874,7 @@ func Now() (Status, error) {
 	if m == nil {
 		return Status{}, errors.New("lifecycle is not running")
 	}
-	active, _, last, err := survey(m.ctx)
+	active, _, _, last, err := survey(m.ctx)
 	if err != nil {
 		return Status{}, err
 	}

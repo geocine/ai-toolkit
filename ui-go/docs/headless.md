@@ -798,14 +798,18 @@ each off at 0, each with its own action, `stop` by default):
   becomes a `stop` while a run is still going or when results are only on
   the server, so nothing is lost. Cancel turns the limit off; extend moves it.
 - **Idle** (`idle_min`, `AITK_WHEN_DONE_IDLE`, minutes): no run queued or
-  running, no transfer in flight, and every GPU under `idle_gpu_pct`
+  running, no transfer in flight, no new log output from a running Generate
+  engine (one loading or downloading its model prints, and so does one
+  making images), and every GPU under `idle_gpu_pct`
   (`AITK_WHEN_DONE_IDLE_GPU`, default 5; read with nvidia-smi every 30 s)
   for that long. `idle_since` says since when. Then the usual countdown
   (`delay_s`, `cause: idle`) and results check: unsaved results hold the
   server up. A cancel lasts until the server is used and idle again.
 - **Stalled run** (`stall_min`, `AITK_WHEN_DONE_STALL`, minutes): a running
-  job whose step has not moved for that long is reported once (a
-  `lifecycle.stalled` event, `{job_id, job_name, step, minutes, stopping}`,
+  job with no new step and no new `log.txt` output for that long is reported
+  once (a `lifecycle.stalled` event, `{job_id, job_name, step, starting,
+  minutes, stopping}`; `starting` when it never reached a step, a download or
+  start-up gone silent,
   which notify sends as `stalled`). With `stall_stop`
   (`AITK_WHEN_DONE_STALL_STOP=1`) it is also stopped, like `POST
   /v1/jobs/{id}/stop`.

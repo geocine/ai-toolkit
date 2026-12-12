@@ -312,7 +312,7 @@ export interface CaptionCatalog { captioners: Captioner[]; default_config: JobCo
 export interface Remote { id: string; name: string; kind: 's3' | 'hf' | 'fs'; config: Record<string, any>; /** set by the server's environment: every start writes it again */ from_env?: boolean }
 export interface Upload { id: string; remote_id: string; job_id: string | null; path: string; url: string | null; state: 'queued' | 'running' | 'done' | 'failed'; bytes: number; bytes_done: number; error: string | null }
 export interface SyncStatus { remote: string | null; last_sync_at: string | null; last_error: string | null; step?: number | null; lease: { node_label: string; expires_at: string } | null }
-export interface Settings { training_folder: string; datasets_folder: string }
+export interface Settings { training_folder: string; datasets_folder: string; sync_remote_default?: string | null }
 /** mode is 'studio-api' on the studio API, which creates GPU servers but never trains; 'worker' on a GPU server reached through its tunnel; older servers omit it. */
 export interface Health { ok: boolean; version: string; upstream_version: string; started_at: string; mode?: 'server' | 'studio' | 'worker' | 'studio-api' }
 export interface SystemInfo { gpus: { index: number; name: string; memory?: { total: number; used: number } }[]; toolkit_root: string }

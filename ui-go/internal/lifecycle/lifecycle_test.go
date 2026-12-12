@@ -935,3 +935,82 @@ func TestStall(t *testing.T) {
 		t.Fatalf("stopped %v", stopped)
 	}
 }
+
+// A run that never reached a step is not stalled while its log still grows
+// (a model download or start-up printing progress); once the log goes quiet
+// it is, flagged as starting.
+func TestStallCountsLogOutput(t *testing.T) {
+	setup(t)
+	j := runningJob(t, "lora_download", 0)
+	var stopped []string
+	StopJob = func(_ context.Context, id string) error { stopped = append(stopped, id); return nil }
+	t.Cleanup(func() { StopJob = nil })
+	m := startManager(t, Config{Mode: ModeKeep, StallMin: 20, StallStop: true}, &fakeProvider{})
+	size := int64(100)
+	m.mu.Lock()
+	m.logSize = func(context.Context, *store.Job) int64 { return size }
+	m.mu.Unlock()
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	for i := 0; i < 4; i++ { // 60 min of download output at step 0
+		m.evaluate()
+		clock = clock.Add(15 * time.Minute)
+		size += 4096
+	}
+	m.evaluate()
+	time.Sleep(50 * time.Millisecond)
+	if len(stopped) != 0 {
+		t.Fatalf("stopped while the log grew: %v", stopped)
+	}
+	clock = clock.Add(21 * time.Minute) // silent
+	m.evaluate()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(stopped) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(stopped) != 1 || stopped[0] != j.ID {
+		t.Fatalf("stopped %v", stopped)
+	}
+}
+
+// A Generate engine that keeps printing (loading, downloading, making
+// images) keeps the server from idling with the GPU low; a quiet one does not.
+func TestIdleWaitsForEngineOutput(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	kind := "inference"
+	e, err := store.CreateJob(ctx, store.NewJob{Name: "engine_x", GpuIDs: "0", JobConfig: "{}", JobType: &kind})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateJob(ctx, e.ID, store.Fields{"status": "running"}); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakeProvider{}
+	m := startManager(t, Config{Mode: ModeKeep, IdleMin: 30, DelayS: 0}, p)
+	m.transfers = func(context.Context) string { return "" }
+	m.gpuUtil = func(context.Context) (float64, bool) { return 0, true }
+	size := int64(10)
+	m.mu.Lock()
+	m.logSize = func(context.Context, *store.Job) int64 { return size }
+	m.mu.Unlock()
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	for i := 0; i < 6; i++ { // an hour of download progress, GPU at 0%
+		size += 1 << 20
+		m.evaluate()
+		if s := m.Snapshot(); s.IdleSince != nil || s.State != StateWaiting {
+			t.Fatalf("idle while the engine printed: %+v", s)
+		}
+		clock = clock.Add(10 * time.Minute)
+	}
+	m.evaluate() // the log stopped growing: idle starts
+	if s := m.Snapshot(); s.IdleSince == nil {
+		t.Fatalf("idle should start: %+v", s)
+	}
+	clock = clock.Add(31 * time.Minute)
+	s := waitState(t, m, StateDone)
+	if c := p.Calls(); len(c) != 1 || c[0] != "stop" || s.Cause != CauseIdle {
+		t.Fatalf("acted %v: %+v", c, s)
+	}
+}

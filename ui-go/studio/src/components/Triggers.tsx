@@ -95,7 +95,7 @@ export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerV
         disabled={actionsOff}
         onToggle={on => set({ idleMin: on ? START.idleMin : 0 })}
         off="Stop or delete it when you've left it on with nothing to do."
-        note="Idle: no run, and the GPU under 5%. Results that are only on the server keep it up."
+        note="Idle: no run or transfer, no new output from a Generate engine (loading, downloading or making images), and the GPU under 5%. Results that are only on the server keep it up."
       >
         <ActionSelect value={value.idleAction} onChange={a => set({ idleAction: a })} label="Idle action" />
         <span>after</span>
@@ -107,9 +107,9 @@ export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerV
         on={value.stallMin > 0}
         onToggle={on => set({ stallMin: on ? START.stallMin : 0, stallStop: on && value.stallStop })}
         off="Tell me when a run stops making progress: a hung run still bills."
-        note={value.stallStop ? 'The run ends, and When done sees it as failed.' : undefined}
+        note={`Stuck: no new step and no new log output, so a download or start-up that is still printing is fine, and one that went silent counts.${value.stallStop ? ' The run ends, and When done sees it as failed.' : ''}`}
       >
-        <span>stuck on one step for</span>
+        <span>no progress for</span>
         <input className="num trigger-num" type="number" min={5} max={10080} step={5} value={value.stallMin} onChange={e => set({ stallMin: num(e.target.value, 10080) || 5 })} aria-label="Minutes" />
         <span>minutes</span>
         <label className="check">

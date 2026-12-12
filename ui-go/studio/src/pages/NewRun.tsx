@@ -1692,7 +1692,7 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
             <label className="field">
               <span>Keep portable on</span>
               <Select value={syncRemote} onChange={e => setSyncRemote(e.target.value)}>
-                <option value="">Server default</option>
+                <option value="">Server default ({info.data.settings.sync_remote_default || 'none set'})</option>
                 <option value="-">None</option>
                 {info.data.remotes.map(r => (
                   <option key={r.id} value={r.name}>

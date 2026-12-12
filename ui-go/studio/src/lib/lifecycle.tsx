@@ -166,7 +166,7 @@ export const kindLabel: Record<string, string> = {
   lease_lost: 'Another server took the run',
   sync_failed: 'Sync failed',
   lifecycle: 'When done (countdown, held, destroyed)',
-  stalled: 'Run stuck on one step',
+  stalled: 'Run stuck (no step or log output)',
 };
 
 export const sinkLabel: Record<NotifySink['kind'], string> = {
