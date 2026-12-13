@@ -9559,3 +9559,16 @@ a.ds-run:hover {
 .fx-file.is-final .run-file-name {
   font-weight: 600;
 }
+
+/* a run kept on storage (pages/SavedRun.tsx) */
+.saved-config {
+  padding: 10px 12px;
+}
+.saved-config summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.saved-config pre {
+  max-height: 480px;
+  margin: 10px 0 0;
+}

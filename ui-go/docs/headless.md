@@ -566,12 +566,29 @@ Import (on the new server):
 - `GET /v1/portable/jobs/{name}/files?remote=` → `{name, step, state, links,
   files: [{name, key, size, step, kind}]}`: the run's files from its manifest,
   the finished LoRA first (`kind`: `lora`, `checkpoint`, `sample`,
-  `optimizer`, `log`, `config`). `links` says whether the remote hands out
-  download links. Code mode: `aitk.portable.files`.
+  `optimizer`, `log`, `config`), plus the older step checkpoints the remote
+  still holds (`keep_checkpoints`) though the manifest names only the newest.
+  `links` says whether the remote hands out download links. Code mode:
+  `aitk.portable.files`.
+- `GET /v1/portable/jobs/{name}/view?remote=` → `{name, state, step,
+  total_steps, config, datasets, updated_at, training, training_on, samples:
+  [{key, name, size, step, index, url?}], chosen, outcome, links, has_loss,
+  has_log}`: a stored run as its page shows it once its GPU server is gone.
+  `url` loads a sample straight from the bucket for 6 hours (remotes with
+  links). Code mode: `aitk.portable.view`.
+- `GET /v1/portable/jobs/{name}/loss?remote=&key=&after_step=&limit=&stride=`
+  and `GET /v1/portable/jobs/{name}/log?remote=&offset=&limit=`: the loss
+  series and a log window, like `/v1/jobs/{id}/loss` and `/log`, read from the
+  loss_log.db and log.txt the run synced (the studio keeps a copy per content
+  under `portable-cache/`, dropped after a week unused). Code mode:
+  `aitk.portable.loss`, `aitk.portable.log`.
+- `GET /v1/portable/jobs/{name}/files/raw?remote=&key=` → 302 to the file's
+  signed link, or the studio's cached copy on a remote without links: for an
+  `<img>`.
 - `GET /v1/portable/jobs/{name}/files/link?remote=&key=` → `{url, filename,
   size, expires_at}`: a presigned GET straight from the bucket, saved as
   `filename`, good for 15 minutes. Only keys the run's manifest names are
-  signed. S3-compatible remotes only (R2, Hugging Face storage buckets, S3);
+  signed (and the older checkpoints `files` lists). S3-compatible remotes only (R2, Hugging Face storage buckets, S3);
   others answer 400. Works on the studio API. Code mode:
   `aitk.portable.file_link`.
 - `POST /v1/portable/jobs/{name}/files/delete?remote=` `{keys}` → `{name,

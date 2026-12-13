@@ -35,6 +35,7 @@ import { Lifecycle } from './pages/Lifecycle';
 import { NewRun } from './pages/NewRun';
 import { PresetEdit, Presets } from './pages/Presets';
 import { RunView } from './pages/RunView';
+import { SavedRun } from './pages/SavedRun';
 import { Runs } from './pages/Runs';
 import { Servers } from './pages/Servers';
 import { Monitor as GpuMonitor } from './pages/Monitor';
@@ -222,11 +223,12 @@ function Shell() {
         </aside>
         {menu && <div className="scrim" onClick={() => setMenu(false)} aria-hidden />}
         <main className="main">
-          <div className="page" key={route.page + (route.page === 'run' ? route.id : '')}>
+          <div className="page" key={route.page + (route.page === 'run' ? route.id : route.page === 'saved' ? route.remote + '/' + route.name : '')}>
             <Crumbs route={route} />
             {route.page !== 'lifecycle' && <LifeBanner />}
             {route.page === 'runs' && <Runs />}
             {route.page === 'run' && <RunRoute id={route.id} on={route.on} />}
+            {route.page === 'saved' && <SavedRun remote={route.remote} name={route.name} />}
             {route.page === 'generate' && <GenerateRoute />}
             {route.page === 'new' && <NewRun />}
             {route.page === 'presets' && (route.edit ? <PresetEditRoute id={route.edit} /> : <Presets />)}
@@ -415,6 +417,7 @@ function crumbsFor(r: Route): { label: string; route: Route }[] {
   const gpus = { label: 'GPU servers', route: { page: 'monitor' } as Route };
   switch (r.page) {
     case 'run':
+    case 'saved':
     case 'new':
       return [{ label: 'Runs', route: { page: 'runs' } }];
     case 'datasets':

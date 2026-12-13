@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { page: 'runs' }
   | { page: 'run'; id: string; on?: string } // on: serverKey of the GPU server the run is on; absent in older links
+  | { page: 'saved'; remote: string; name: string } // a run kept on storage, after its GPU server is gone
   | { page: 'new' }
   | { page: 'generate' }
   | { page: 'presets'; edit?: string }
@@ -25,6 +26,9 @@ export function parse(hash: string): Route {
     case 'runs':
       if (!parts[1]) return { page: 'runs' };
       return new URLSearchParams(query).get('on') ? { page: 'run', id: parts[1], on: new URLSearchParams(query).get('on')! } : { page: 'run', id: parts[1] };
+    case 'saved':
+      if (parts[1] && parts[2]) return { page: 'saved', remote: parts[1], name: parts[2] };
+      return { page: 'runs' };
     case 'generate':
       return { page: 'generate' };
     case 'new':
@@ -60,6 +64,7 @@ export function parse(hash: string): Route {
 
 export function href(r: Route): string {
   if (r.page === 'run') return `#/runs/${encodeURIComponent(r.id)}${r.on ? `?on=${encodeURIComponent(r.on)}` : ''}`;
+  if (r.page === 'saved') return `#/saved/${encodeURIComponent(r.remote)}/${encodeURIComponent(r.name)}`;
   if (r.page === 'lifecycle' && r.on) return `#/lifecycle?on=${encodeURIComponent(r.on)}`;
   if (r.page === 'presets' && r.edit) return `#/presets/edit/${encodeURIComponent(r.edit)}`;
   if (r.page === 'servers' && r.create) return '#/servers?create=1';

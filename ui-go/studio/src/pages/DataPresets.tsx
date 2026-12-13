@@ -1,5 +1,5 @@
 import { RunFileExplorer } from '../components/RunFileExplorer';
-import { ArrowRight, Archive, ChevronDown, ChevronRight, Download, FileArchive, Pause, Play, Trash2, Upload, X } from 'lucide-react';
+import { ArrowRight, Archive, ChevronDown, ChevronRight, Download, Eye, FileArchive, Pause, Play, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { Confirm } from '../components/Dialog';
 import { LoadDialog, TaskProgress, type LoadSource } from '../components/LoadDialog';
@@ -332,7 +332,9 @@ export function DataPresets({
                 <li key={j.name} className={openRun === j.name ? 'card task task-open' : 'card task'}>
                   <div className="task-main">
                     <p className="task-title">
-                      <span className="ellipsis">{j.name}</span>
+                      <a className="ellipsis" href={href({ page: 'saved', remote, name: j.name })}>
+                        {j.name}
+                      </a>
                       <RatingBadge outcome={j.outcome} />
                     </p>
                     <p className="task-meta num">
@@ -351,6 +353,10 @@ export function DataPresets({
                         Continue on…
                       </button>
                     )}
+                    <a className="btn btn-sm" href={href({ page: 'saved', remote, name: j.name })}>
+                      <Eye />
+                      View
+                    </a>
                     <button className="btn btn-sm btn-ghost" aria-expanded={openRun === j.name} onClick={() => setOpenRun(o => (o === j.name ? null : j.name))}>
                       {openRun === j.name ? <ChevronDown /> : <ChevronRight />}
                       Files

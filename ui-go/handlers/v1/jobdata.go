@@ -7,15 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/geocine/aitoolkit/internal/artifacts"
 	"github.com/geocine/aitoolkit/internal/logwin"
+	"github.com/geocine/aitoolkit/internal/lossdb"
 	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/serverlog"
 	"github.com/geocine/aitoolkit/internal/state"
-	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/v1api"
 )
 
@@ -46,122 +45,27 @@ func serverLog(w http.ResponseWriter, r *http.Request) {
 	logwin.Serve(w, r, p)
 }
 
-type lossPoint struct {
-	Step     int      `json:"step"`
-	Value    float64  `json:"value"`
-	WallTime *float64 `json:"wall_time"`
-}
-
-// jobLoss reads the trainer's loss log (toolkit/logging_aitk.py schema).
 func jobLoss(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	j, ok := loadJob(w, r)
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
-	afterStep, limit, stride := -1, 2000, 1
-	for name, dst := range map[string]*int{"after_step": &afterStep, "limit": &limit, "stride": &stride} {
-		if s := q.Get(name); s != "" {
-			n, err := strconv.Atoi(s)
-			if err != nil {
-				v1api.Fail(w, v1api.CodeInvalidRequest, name+" must be an integer")
-				return
-			}
-			*dst = n
-		}
+	q, err := lossdb.ParseQuery(r.URL.Query())
+	if err != nil {
+		v1api.Fail(w, v1api.CodeInvalidRequest, err.Error())
+		return
 	}
-	limit = max(1, min(limit, 20000))
-	stride = max(1, stride)
-	folder, err := jobFolder(ctx, j.Name)
+	folder, err := jobFolder(r.Context(), j.Name)
 	if err != nil {
 		v1api.Internal(w, r, err)
 		return
 	}
-	empty := map[string]any{"keys": []string{}, "key": nil, "points": []lossPoint{}}
-	path := filepath.Join(folder, "loss_log.db")
-	if _, err := os.Stat(path); err != nil {
-		v1api.OK(w, empty)
-		return
-	}
-	db, err := sql.Open("sqlite", store.FileURI(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	out, err := lossdb.Read(r.Context(), filepath.Join(folder, "loss_log.db"), q)
 	if err != nil {
 		v1api.Internal(w, r, err)
 		return
 	}
-	defer db.Close()
-	keys, err := lossKeys(ctx, db)
-	if err != nil {
-		v1api.OK(w, empty) // a log the trainer has not initialized yet
-		return
-	}
-	key := q.Get("key")
-	if key == "" {
-		key = defaultLossKey(keys)
-	}
-	if key == "" {
-		v1api.OK(w, map[string]any{"keys": keys, "key": nil, "points": []lossPoint{}})
-		return
-	}
-	rows, err := db.QueryContext(ctx, `SELECT m.step, m.value_real, s.wall_time FROM metrics m
-		LEFT JOIN steps s ON s.step = m.step
-		WHERE m.key = ? AND m.step > ? AND m.value_real IS NOT NULL AND (m.step % ?) = 0
-		ORDER BY m.step LIMIT ?`, key, afterStep, stride, limit)
-	if err != nil {
-		v1api.Internal(w, r, err)
-		return
-	}
-	defer rows.Close()
-	points := []lossPoint{}
-	for rows.Next() {
-		var p lossPoint
-		var wall sql.NullFloat64
-		if err := rows.Scan(&p.Step, &p.Value, &wall); err != nil {
-			v1api.Internal(w, r, err)
-			return
-		}
-		if wall.Valid {
-			p.WallTime = &wall.Float64
-		}
-		points = append(points, p)
-	}
-	v1api.OK(w, map[string]any{"keys": keys, "key": key, "points": points})
-}
-
-func lossKeys(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT key FROM metric_keys ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	keys := []string{}
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	return keys, rows.Err()
-}
-
-// defaultLossKey prefers "loss", then the first key naming a loss
-// (ai-toolkit logs "loss/loss"), then the first key.
-func defaultLossKey(keys []string) string {
-	for _, k := range keys {
-		if k == "loss" {
-			return k
-		}
-	}
-	for _, k := range keys {
-		if strings.Contains(strings.ToLower(k), "loss") {
-			return k
-		}
-	}
-	if len(keys) > 0 {
-		return keys[0]
-	}
-	return ""
+	v1api.OK(w, out)
 }
 
 func jobCheckpoints(w http.ResponseWriter, r *http.Request) {

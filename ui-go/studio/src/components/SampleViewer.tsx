@@ -24,8 +24,11 @@ export function SampleViewer(p: {
   /** the run's sample section (prompts, seed, size, ...) */
   config: Cfg | undefined;
   trigger: string | undefined;
+  /** where an image loads from (default: the GPU server's media route) */
+  src?: (s: Sample, thumb: boolean) => string;
 }) {
   const { server, items, current, onPick, onClose } = p;
+  const img = (x: Sample, thumb = false) => (p.src ? p.src(x, thumb) : mediaUrl(server, x.path, thumb));
   const at = Math.max(
     0,
     items.findIndex(s => s.name === current.name),
@@ -63,7 +66,7 @@ export function SampleViewer(p: {
     strip.current?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }, [at]);
   useEffect(() => {
-    for (const n of [items[at + 1], items[at - 1]]) if (n) new Image().src = mediaUrl(server, n.path);
+    for (const n of [items[at + 1], items[at - 1]]) if (n) new Image().src = img(n);
   }, [at, items, server]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,7 +88,7 @@ export function SampleViewer(p: {
   });
 
   const photo: GridPhoto | null = useMemo(
-    () => (s ? { key: s.name, file: s.name, src: mediaUrl(server, s.path, true), full: mediaUrl(server, s.path), leftOut: false, stored: true } : null),
+    () => (s ? { key: s.name, file: s.name, src: img(s, true), full: img(s), leftOut: false, stored: true } : null),
     [s?.name], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const newer = samePrompt(-1);
@@ -116,7 +119,7 @@ export function SampleViewer(p: {
           )}
         </p>
         {s && (
-          <a className="lb-btn" href={mediaUrl(server, s.path)} download={s.name} aria-label="Download" title="Download">
+          <a className="lb-btn" href={img(s)} download={s.name} aria-label="Download" title="Download">
             <Download />
           </a>
         )}
@@ -189,7 +192,7 @@ export function SampleViewer(p: {
             aria-current={i === at}
             title={`Step ${x.step?.toLocaleString() ?? '?'} · prompt ${x.index != null ? x.index + 1 : '?'}`}
           >
-            <img className="photo-img" src={mediaUrl(server, x.path, true)} alt="" loading="lazy" draggable={false} />
+            <img className="photo-img" src={img(x, true)} alt="" loading="lazy" draggable={false} />
           </button>
         ))}
       </div>

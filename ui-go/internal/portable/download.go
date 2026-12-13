@@ -99,6 +99,12 @@ func ListRunFiles(ctx context.Context, remoteName, name string) (RunFiles, error
 		}
 	}
 	add(m.Files, false)
+	// older checkpoints the remote keeps (keep_checkpoints) but the manifest doesn't name
+	older, err := olderCheckpoints(ctx, c, m)
+	if err != nil {
+		return RunFiles{}, v1api.Errorf(v1api.CodeRemoteFailed, err.Error())
+	}
+	add(older, false)
 	add(m.Samples, true)
 	// stable: a manifest's own order within a kind (samples by step)
 	for i := 1; i < len(out.Files); i++ {
@@ -122,6 +128,17 @@ func RunFileLink(ctx context.Context, remoteName, name, key string) (FileLink, e
 		for i := range list {
 			if list[i].Key == key {
 				f = &list[i]
+			}
+		}
+	}
+	if f == nil && key != "" {
+		older, err := olderCheckpoints(ctx, c, m)
+		if err != nil {
+			return FileLink{}, v1api.Errorf(v1api.CodeRemoteFailed, err.Error())
+		}
+		for i := range older {
+			if older[i].Key == key {
+				f = &older[i]
 			}
 		}
 	}

@@ -135,6 +135,10 @@ var ops = []op{
 	{"PUT", "/v1/portable/jobs/{name}/outcome", "portable", "Rate a run kept on a remote ({rating, note?}); its server may be gone", []string{"remote:string"}, "object", 200, "object"},
 	{"DELETE", "/v1/portable/jobs/{name}/outcome", "portable", "Clear the rating of a run kept on a remote", []string{"remote:string"}, "", 200, "object"},
 	{"GET", "/v1/portable/jobs/{name}/files/link", "portable", "A direct download link for one of a run's files (S3-compatible remotes; 15 minutes)", []string{"remote:string", "key:string"}, "", 200, "PortableFileLink"},
+	{"GET", "/v1/portable/jobs/{name}/files/raw", "portable", "One of a stored run's files, for an <img>: a redirect to the bucket's signed link, or the studio's cached copy", []string{"remote:string", "key:string"}, "", 302, ""},
+	{"GET", "/v1/portable/jobs/{name}/view", "portable", "A stored run as its page shows it after its GPU server is gone: state, step, config, samples, rating", []string{"remote:string"}, "", 200, "object"},
+	{"GET", "/v1/portable/jobs/{name}/loss", "portable", "The loss a stored run logged (its synced loss_log.db)", []string{"remote:string", "key:string", "after_step:integer", "limit:integer", "stride:integer"}, "", 200, "object"},
+	{"GET", "/v1/portable/jobs/{name}/log", "portable", "A window of a stored run's log.txt by byte offset (negative counts from the end)", []string{"remote:string", "offset:integer", "limit:integer"}, "", 200, "object"},
 	{"POST", "/v1/portable/jobs/{name}/files/delete", "portable", "Delete some of a stored run's files (body {keys}); 409 while it trains", []string{"remote:string"}, "object", 200, "PortableDeletedFiles"},
 	{"DELETE", "/v1/portable/jobs/{name}", "portable", "Delete a run's copy on a remote (its datasets too when unused elsewhere)", []string{"remote:string", "force:boolean"}, "", 200, "PortableDeleted"},
 

@@ -69,6 +69,14 @@ func DeleteRunFiles(ctx context.Context, remoteName, name string, keys []string)
 	}
 	files, samples := keep(m.Files), keep(m.Samples)
 	if len(want) > 0 {
+		// an older checkpoint the manifest doesn't name: only its object goes
+		older, err := olderCheckpoints(ctx, c, m)
+		if err != nil {
+			return out, v1api.Errorf(v1api.CodeRemoteFailed, err.Error())
+		}
+		keep(older)
+	}
+	if len(want) > 0 {
 		missing := make([]string, 0, len(want))
 		for k := range want {
 			missing = append(missing, k)
@@ -92,7 +100,8 @@ func DeleteRunFiles(ctx context.Context, remoteName, name string, keys []string)
 		out.Deleted = append(out.Deleted, f.Key)
 		out.Bytes += f.Size
 	}
-	out.Resume = resumable(m.Files)
+	left, _ := olderCheckpoints(ctx, c, m)
+	out.Resume = resumable(m.Files) || len(left) > 0
 	return out, nil
 }
 

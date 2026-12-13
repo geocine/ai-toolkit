@@ -5,11 +5,14 @@ package v1portable
 import (
 	"errors"
 	"github.com/geocine/aitoolkit/internal/jobview"
+	"mime"
 	"net/http"
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/bg"
 	"github.com/geocine/aitoolkit/internal/httpx"
+	"github.com/geocine/aitoolkit/internal/logwin"
+	"github.com/geocine/aitoolkit/internal/lossdb"
 	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/state"
@@ -29,6 +32,10 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files", runFiles)
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files/link", runFileLink)
 	httpx.Handle(mux, "POST /v1/portable/jobs/{name}/files/delete", deleteRunFiles)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files/raw", runFileRaw)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/view", viewRun)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/loss", runLoss)
+	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/log", runLog)
 	httpx.Handle(mux, "PUT /v1/portable/jobs/{name}/outcome", rateRun)
 	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}/outcome", rateRun)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/sync", getSync)
@@ -149,6 +156,68 @@ func runFileLink(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	v1api.OK(w, out)
+}
+
+// runFileRaw serves one of a run's files for an <img>: a redirect to the
+// bucket's signed link, or the studio's cached copy when the remote has none.
+func runFileRaw(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("remote") == "" || q.Get("key") == "" {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "remote and key are required")
+		return
+	}
+	link, err := portable.RunFileLink(r.Context(), q.Get("remote"), r.PathValue("name"), q.Get("key"))
+	if err == nil {
+		w.Header().Set("Cache-Control", "private, max-age=600")
+		http.Redirect(w, r, link.URL, http.StatusFound)
+		return
+	}
+	p, filename, err2 := portable.RunFilePath(r.Context(), q.Get("remote"), r.PathValue("name"), q.Get("key"))
+	if err2 != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filename}))
+	http.ServeFile(w, r, p)
+}
+
+func viewRun(w http.ResponseWriter, r *http.Request) {
+	out, err := portable.ViewRun(r.Context(), r.URL.Query().Get("remote"), r.PathValue("name"))
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, out)
+}
+
+func runLoss(w http.ResponseWriter, r *http.Request) {
+	q, err := lossdb.ParseQuery(r.URL.Query())
+	if err != nil {
+		v1api.Fail(w, v1api.CodeInvalidRequest, err.Error())
+		return
+	}
+	out, err := portable.RunLoss(r.Context(), r.URL.Query().Get("remote"), r.PathValue("name"), q)
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, out)
+}
+
+// runLog is a window of the log.txt a run synced, by byte offset like
+// GET /v1/jobs/{id}/log.
+func runLog(w http.ResponseWriter, r *http.Request) {
+	p, err := portable.RunLogPath(r.Context(), r.URL.Query().Get("remote"), r.PathValue("name"))
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	if p == "" {
+		v1api.OK(w, map[string]any{"offset": 0, "next_offset": 0, "size": 0, "text": ""})
+		return
+	}
+	logwin.Serve(w, r, p)
 }
 
 func importJob(w http.ResponseWriter, r *http.Request) {

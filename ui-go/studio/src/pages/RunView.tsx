@@ -544,7 +544,7 @@ function Checkpoints({
 }
 
 // LogTail follows the end of the log unless the reader has scrolled up.
-function LogTail({ text }: { text: string }) {
+export function LogTail({ text }: { text: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
   useLayoutEffect(() => {

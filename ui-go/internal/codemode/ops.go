@@ -354,6 +354,16 @@ var Ops = []Op{
 	{Group: "portable", Name: "file_link", Method: "GET", Path: "/v1/portable/jobs/{name}/files/link", Result: "PortableFileLink",
 		Doc:    "A direct download link for one of a run's files, straight from the bucket (S3-compatible remotes: R2, Hugging Face storage buckets, S3). Anyone with the URL can download the file until expires_at (15 minutes), so hand it only to the person asking.",
 		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name"), p("key", "string", "query", "PortableFiles.files[].key")}},
+	{Group: "portable", Name: "view", Method: "GET", Path: "/v1/portable/jobs/{name}/view", Result: "PortableRunView",
+		Doc:    "A run kept on a remote, read-only, after its GPU server is gone: state, step, config, samples (open one with portable.file_link), rating and chosen checkpoint. has_loss and has_log say whether portable.loss and portable.log have anything.",
+		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name")}},
+	{Group: "portable", Name: "loss", Method: "GET", Path: "/v1/portable/jobs/{name}/loss", Result: "LossSeries",
+		Doc: "The loss a run kept on a remote logged (its synced loss log), like jobs.loss.",
+		Params: []Param{p("name", "string", "path", ""), p("remote", "string", "query", ""), opt("key", "string", "query", "metric key, see the keys field"),
+			opt("after_step", "number", "query", ""), opt("limit", "number", "query", ""), opt("stride", "number", "query", "")}},
+	{Group: "portable", Name: "log", Method: "GET", Path: "/v1/portable/jobs/{name}/log", Result: "LogChunk",
+		Doc: "A slice of the log.txt a run kept on a remote synced, by byte offset (negative = from the end), like jobs.log.",
+		Params: []Param{p("name", "string", "path", ""), p("remote", "string", "query", ""), opt("offset", "number", "query", ""), opt("limit", "number", "query", "bytes")}},
 	{Group: "portable", Name: "delete_files", Method: "POST", Path: "/v1/portable/jobs/{name}/files/delete", Result: "PortableDeletedFiles",
 		Doc:    "Delete some of a run's files on a remote (keys from portable.files), to free space: old samples, a checkpoint, the optimizer state. Refused (409) while the run trains, since its next sync would upload them again. resume says whether the run can still be continued (a checkpoint or its final LoRA is left); deleting optimizer.pt only makes a continued run restart its optimizer.",
 		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name"), p("keys", "string[]", "body", "PortableFiles.files[].key, one or more")}},
@@ -647,6 +657,7 @@ type SyncStatus = { remote: string | null; last_sync_at: string | null; last_err
 type PortableDeleted = { name: string; objects: number; bytes: number; /** datasets removed because no other run on the remote used them */ datasets: string[] };
 type PortableFile = { name: string; key: string; size: number; step: number | null; kind: "lora" | "checkpoint" | "optimizer" | "sample" | "log" | "config" | "other" };
 type PortableFiles = { name: string; step: number; state: string; files: PortableFile[]; /** the remote hands out direct download links (portable.file_link) */ links: boolean };
+type PortableRunView = { name: string; state: string; step: number; total_steps: number | null; config: JobConfig; datasets: string[]; updated_at: string; training: boolean; training_on: string; samples: { key: string; name: string; size: number; step: number | null; index: number | null }[]; chosen: Chosen | null; outcome: Outcome | null; links: boolean; has_loss: boolean; has_log: boolean };
 type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
 type PortableDeletedFiles = { name: string; deleted: string[]; bytes: number; resume: boolean };
 type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[]; chosen: Chosen | null; outcome: Outcome | null; dataset_files: number };
