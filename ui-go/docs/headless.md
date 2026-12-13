@@ -419,7 +419,14 @@ The engine is reachable under:
 - `POST /v1/inference/generate {model, sample, wait?}`: a binary frame stream
   (upstream's `ui/src/utils/engineStream.ts` reads it), or JSON when done with
   `wait: true`. `model.loras: [{path, strength}]` takes paths on this server
-  (`GET /v1/loras`, `abs_path`).
+  (`GET /v1/loras`, `abs_path`). The engine queues requests and keeps running
+  them when the client disconnects; `GET /v1/inference/stream/{request_id}`
+  reattaches (with replay), `queue` lists queued and recent requests.
+  Krea 2 only: `model.backend: "kreata"` renders with kreata, the Rust renderer
+  in the worker image, instead of the Python model (Turbo weights from
+  `Comfy-Org/Krea-2`, fetched once into the same Hugging Face cache; LoRAs and
+  live latent previews work the same). `health.kreata` says whether this GPU
+  has a kreata build (compute 8.x and 12.x).
 - `POST /v1/inference/cancel/{request_id}`, `POST /v1/inference/unload`, `POST /v1/inference/outputs/delete {paths}`
 
 LoRA files and copies, server to server (nothing passes through the browser):

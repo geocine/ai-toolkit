@@ -46,6 +46,15 @@ COPY ui-go/docker/start-go.sh ui-go/docker/nextjs-encoded-paths.patch /tmp/ui-go
 COPY ui-go/docker/enhance_prompt.py /app/ai-toolkit/ui_scripts/enhance_prompt.py
 # the stack Merge on the LoRAs page; the base image may carry an older copy
 COPY ui_scripts/merge_loras.py /app/ai-toolkit/ui_scripts/merge_loras.py
+# kreata, the Rust Krea 2 renderer: Generate's second engine for Krea 2 (the
+# inference engine runs it per request; ui-go/docker/kreata/kreata_backend.py).
+# ui-go/docker/kreata/build.sh fills bin/; built without it, the image simply
+# offers no kreata engine.
+COPY ui-go/docker/kreata/bin/ /app/kreata/
+COPY ui-go/docker/kreata/kreata_backend.py /app/ai-toolkit/extensions_built_in/inference_engine/kreata_backend.py
+COPY ui-go/docker/kreata/patch_engine.py /tmp/ui-go/patch_engine.py
+RUN rm -f /app/kreata/.gitkeep && chmod +x /app/kreata/* 2>/dev/null; \
+    python /tmp/ui-go/patch_engine.py /app/ai-toolkit/extensions_built_in/inference_engine/engine.py
 
 # Keep upstream's pod setup (ssh, env export). Its final "Starting AI Toolkit
 # UI" step moves, unchanged, to /start-upstream-ui.sh, which start-go.sh runs

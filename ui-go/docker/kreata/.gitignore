@@ -1,0 +1,3 @@
+# kreata binaries: built by build.sh from the krea-rust checkout, not tracked
+bin/*
+!bin/.gitkeep__pycache__/
