@@ -102,6 +102,12 @@ func syncTarget(ctx context.Context, j *store.Job) (*remote.Remote, remote.Clien
 	if err != nil {
 		return nil, nil, pol, err
 	}
+	// only training runs are portable: an inference engine, a caption or a
+	// photo job has nothing to resume, and sharing a fixed name (the engine's
+	// inference_engine_gpu0) across servers would hold the next one back
+	if j.JobType != "" && j.JobType != "train" {
+		return nil, nil, pol, ErrNotSynced
+	}
 	if pol.SyncRemote == nil || *pol.SyncRemote == "" {
 		return nil, nil, pol, ErrNotSynced
 	}

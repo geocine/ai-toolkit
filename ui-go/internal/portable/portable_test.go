@@ -1017,3 +1017,26 @@ func TestDeleteRunFiles(t *testing.T) {
 		}
 	}
 }
+
+// An inference engine (or any job that isn't a training run) never syncs and
+// is never held by a saved run of the same name: every server names its
+// engine inference_engine_gpu0.
+func TestOnlyTrainingRunsSync(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t, t.TempDir())
+	j := setupJob(t, n, "shared")
+	typ, shared := "inference", "shared"
+	eng, err := store.CreateJob(ctx, store.NewJob{Name: "inference_engine_gpu0", GpuIDs: "0", JobConfig: j.JobConfig, JobType: &typ})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetPolicy(ctx, eng.ID, state.Policy{SyncRemote: &shared}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SyncJob(ctx, eng.ID, ReasonStart); !errors.Is(err, ErrNotSynced) {
+		t.Fatalf("inference job synced: %v", err)
+	}
+	if ok, info := StartGuard(ctx, eng); !ok {
+		t.Fatalf("inference job held: %s", info)
+	}
+}
