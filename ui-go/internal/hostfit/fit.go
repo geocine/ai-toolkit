@@ -352,11 +352,15 @@ func FallbackImage(ref string) (*imagecheck.Image, bool) {
 }
 
 // MinRAMGB is the RAM a host should give the server for need's model: its
-// download size, since loading reads the weights through memory (a 26 GB
-// Krea 2 file failed to map with 31 GB). 0 without a model.
+// download size, since loading reads the weights through memory, plus
+// ramHeadroomGB for the runtime and the text encoder that loads next (a 26 GB
+// Krea 2 file failed to map with 15 GB; it needs about 32). 0 without a model.
 func MinRAMGB(need Need) float64 {
 	if need.ModelGB <= 0 {
 		return 0
 	}
-	return need.ModelGB
+	return need.ModelGB + ramHeadroomGB
 }
+
+// ramHeadroomGB is the RAM a run needs besides its model's weights.
+const ramHeadroomGB = 5
