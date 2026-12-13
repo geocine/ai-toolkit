@@ -5054,6 +5054,7 @@ a.runs-row:hover {
   gap: 8px;
   margin: 0 0 2px;
   font-size: 13px;
+  line-height: 20px;
   font-weight: 600;
 }
 
@@ -5062,7 +5063,10 @@ a.runs-row:hover {
   grid-template-columns: 44px 1fr auto;
   align-items: center;
   gap: 8px;
+  /* whole-pixel rows, so every bar sits on the pixel grid and they all render the same thickness */
+  height: 18px;
   font-size: 12px;
+  line-height: 18px;
 }
 
 .meter-label {
