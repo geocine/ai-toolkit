@@ -1,0 +1,500 @@
+// LoRAs: the collection kept on the studio's storage, apart from the runs
+// that made them. Add one from a saved run (with its samples) or upload one,
+// then name it, describe how to use it and pick its samples on its own page.
+// Stacks save LoRAs that are used together, with their strengths.
+import { Layers, Library, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Dialog } from '../components/Dialog';
+import { ImageGrid } from '../components/ImageGrid';
+import { Select } from '../components/Select';
+import { Callout, Empty, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
+import { get, url, type Items, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
+import {
+  addFromRun,
+  deleteStack,
+  imgSrc,
+  listLoras,
+  listStacks,
+  saveStack,
+  uploadLora,
+  useCollectionRemote,
+  type CollectionLora,
+  type GalleryItem,
+  type RunSampleIn,
+  type Stack,
+} from '../lib/collection';
+import { useStudio } from '../lib/context';
+import { ago, bytes } from '../lib/format';
+import { go, href } from '../lib/route';
+
+export function Loras() {
+  const { home } = useStudio();
+  const remote = useCollectionRemote(home);
+  if (!home) return <NeedServer title="LoRAs" />;
+  if (remote.data === null && !remote.error)
+    return (
+      <>
+        <PageHeader title="LoRAs" />
+        <p className="muted">Loading…</p>
+      </>
+    );
+  if (!remote.data)
+    return (
+      <>
+        <PageHeader title="LoRAs" description="Your LoRA collection, kept on your storage." />
+        <ErrorNote error={remote.error} />
+        <Callout>
+          The collection lives on your storage. <a href={href({ page: 'storage' })}>Add an S3 bucket on Storage</a> first.
+        </Callout>
+      </>
+    );
+  return <LorasOn server={home} remote={remote.data} />;
+}
+
+function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
+  const rid = remote.id;
+  const loras = useLoad(server, s => listLoras(s, rid), [rid]);
+  const stacks = useLoad(server, s => listStacks(s, rid), [rid]);
+  const [adding, setAdding] = useState<'upload' | 'run' | null>(null);
+  const [stackEdit, setStackEdit] = useState<Stack | 'new' | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const byId = useMemo(() => Object.fromEntries((loras.data ?? []).map(l => [l.id, l])), [loras.data]);
+  const list = loras.data ?? [];
+
+  return (
+    <>
+      <PageHeader
+        title="LoRAs"
+        description={`Your LoRA collection on ${remote.name}: each with how to use it and sample images. Generate can use any of them on a GPU server.`}
+        actions={
+          <>
+            <button className="btn" onClick={() => setAdding('upload')}>
+              <Upload /> Upload a LoRA
+            </button>
+            <button className="btn btn-primary" onClick={() => setAdding('run')}>
+              <Plus /> Add from a run
+            </button>
+          </>
+        }
+      />
+      <ErrorNote error={error || loras.error} />
+      {loras.data == null ? (
+        <p className="muted">Loading…</p>
+      ) : !list.length ? (
+        <Empty icon={<Library />}>No LoRAs yet. Add one from a run you trained, or upload a .safetensors file.</Empty>
+      ) : (
+        <ul className="lora-cards">
+          {list.map(l => (
+            <li key={l.id}>
+              <a className="lora-card" href={href({ page: 'lora', id: l.id })}>
+                <span className="lora-cover">
+                  {l.samples[0] ? l.samples[0].kind === 'video' ? <video src={imgSrc(server, rid, l.samples[0])} muted /> : <img src={imgSrc(server, rid, l.samples[0])} alt="" loading="lazy" /> : <Library />}
+                </span>
+                <span className="lora-card-body">
+                  <strong className="ellipsis">{l.name}</strong>
+                  <span className="muted ellipsis">{l.base_model || (l.source.run ? `from ${l.source.run}` : l.source.kind === 'upload' ? 'uploaded' : '')}</span>
+                  <span className="lora-card-meta muted num">
+                    {l.trigger_words.length > 0 && <span className="lora-trigger mono">{l.trigger_words[0]}</span>}
+                    {l.samples.length} sample{l.samples.length === 1 ? '' : 's'} · {bytes(l.file.size)}
+                  </span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Section
+        title="Stacks"
+        description="LoRAs you use together, with their strengths. Generate loads a stack in one click; a GPU server can also merge one into a single LoRA."
+        actions={
+          <button className="btn btn-sm" disabled={!list.length} onClick={() => setStackEdit('new')}>
+            <Layers /> New stack
+          </button>
+        }
+      >
+        <ErrorNote error={stacks.error} />
+        {stacks.data && !stacks.data.length && <p className="quiet-note">No stacks yet.</p>}
+        <ul className="stack-list">
+          {(stacks.data ?? []).map(st => (
+            <li key={st.id} className="stack-row">
+              <span className="stack-main">
+                <strong>{st.name}</strong>
+                <span className="muted">
+                  {st.items.map((it, i) => (
+                    <span key={it.id}>
+                      {i > 0 && ' + '}
+                      {byId[it.id]?.name ?? <s title="deleted from the collection">missing</s>} <span className="num">{it.strength}</span>
+                    </span>
+                  ))}
+                </span>
+                {st.description && <span className="muted">{st.description}</span>}
+              </span>
+              <button className="btn btn-sm" onClick={() => go({ page: 'generate', stack: st.id })} disabled={st.items.some(it => !byId[it.id])}>
+                Use in Generate
+              </button>
+              <button className="btn btn-sm btn-icon btn-ghost" aria-label="Edit" title="Edit" onClick={() => setStackEdit(st)}>
+                <Pencil />
+              </button>
+              <button
+                className="btn btn-sm btn-icon btn-ghost"
+                aria-label="Delete"
+                title="Delete the stack (its LoRAs stay)"
+                onClick={async () => {
+                  if (!confirm(`Delete the stack ${st.name}? Its LoRAs stay in the collection.`)) return;
+                  try {
+                    await deleteStack(server, rid, st.id);
+                    stacks.reload();
+                  } catch (e) {
+                    setError(e);
+                  }
+                }}
+              >
+                <Trash2 />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      {adding === 'upload' && <UploadDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
+      {adding === 'run' && <FromRunDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
+      {stackEdit && (
+        <StackDialog
+          server={server}
+          remote={remote}
+          loras={list}
+          stack={stackEdit === 'new' ? null : stackEdit}
+          onClose={() => setStackEdit(null)}
+          onDone={() => {
+            setStackEdit(null);
+            stacks.reload();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function CardFields({ v, set }: { v: CardInput; set(v: CardInput): void }) {
+  return (
+    <>
+      <label className="field">
+        <span>Name</span>
+        <input value={v.name} onChange={e => set({ ...v, name: e.target.value })} />
+      </label>
+      <div className="two-col">
+        <label className="field">
+          <span>Trigger words</span>
+          <input value={v.triggers} placeholder="comma separated" onChange={e => set({ ...v, triggers: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>Base model</span>
+          <input value={v.base_model} placeholder="e.g. Z-Image, FLUX.1-dev" onChange={e => set({ ...v, base_model: e.target.value })} />
+        </label>
+      </div>
+      <label className="field">
+        <span>Description</span>
+        <textarea rows={2} value={v.description} onChange={e => set({ ...v, description: e.target.value })} />
+      </label>
+    </>
+  );
+}
+
+interface CardInput {
+  name: string;
+  triggers: string;
+  base_model: string;
+  description: string;
+}
+const splitTriggers = (s: string) =>
+  s
+    .split(',')
+    .map(x => x.trim())
+    .filter(Boolean);
+
+function UploadDialog({ server, remote, onClose, onDone }: { server: Server; remote: Remote; onClose(): void; onDone(l: CollectionLora): void }) {
+  const [f, setF] = useState<File | null>(null);
+  const [v, setV] = useState<CardInput>({ name: '', triggers: '', base_model: '', description: '' });
+  const [done, setDone] = useState<number | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+  const start = async () => {
+    if (!f) return;
+    setError(null);
+    setDone(0);
+    abort.current = new AbortController();
+    try {
+      const l = await uploadLora(
+        server,
+        remote.id,
+        f,
+        { name: v.name, trigger_words: splitTriggers(v.triggers), base_model: v.base_model, description: v.description },
+        setDone,
+        abort.current.signal,
+      );
+      onDone(l);
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e);
+      setDone(null);
+    }
+  };
+  return (
+    <Dialog
+      title="Upload a LoRA"
+      description={`A .safetensors file from this computer goes into your collection on ${remote.name}.`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!f || done !== null} onClick={start}>
+            <Upload /> {done !== null && f ? `Uploading ${Math.round((done / f.size) * 100)}%` : 'Upload'}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>File</span>
+        <input
+          type="file"
+          accept=".safetensors"
+          onChange={e => {
+            const file = e.target.files?.[0] ?? null;
+            setF(file);
+            if (file && !v.name) setV({ ...v, name: file.name.replace(/\.safetensors$/i, '') });
+          }}
+        />
+      </label>
+      {f && <p className="muted num">{bytes(f.size)}</p>}
+      <CardFields v={v} set={setV} />
+      <ErrorNote error={error} />
+    </Dialog>
+  );
+}
+
+interface StoredView {
+  config: Record<string, any>;
+  samples: { key: string; name: string; step: number | null; index: number | null; url?: string }[];
+}
+
+/** A run sample's prompt and settings, from the run's config. */
+export function runSampleMeta(config: Record<string, any> | undefined, s: { key: string; index: number | null; step: number | null }): RunSampleIn {
+  const p = (config?.config?.process?.[0] ?? {}) as Record<string, any>;
+  const sc = (p.sample ?? {}) as Record<string, any>;
+  const one = (s.index != null && Array.isArray(sc.samples) ? sc.samples[s.index] : null) ?? {};
+  const trig = p.trigger_word ?? '';
+  const prompt = String(one.prompt ?? '').replaceAll('[trigger]', trig);
+  const neg = one.neg ?? sc.neg;
+  const { samples: _all, ...rest } = sc;
+  return {
+    key: s.key,
+    prompt,
+    negative: neg ? String(neg) : undefined,
+    seed: typeof (one.seed ?? sc.seed) === 'number' ? (one.seed ?? sc.seed) : undefined,
+    width: one.width ?? sc.width,
+    height: one.height ?? sc.height,
+    settings: { model: p.model, sample: { ...rest, ...one, prompt }, trigger_word: trig || undefined, step: s.step },
+  };
+}
+
+function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; remote: Remote; onClose(): void; onDone(l: CollectionLora): void }) {
+  const rid = remote.id;
+  const jobs = useLoad(server, s => get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(rid)}`).then(r => r.items), [rid]);
+  const [run, setRun] = useState('');
+  const q = `remote=${encodeURIComponent(rid)}`;
+  const base = run ? `/v1/portable/jobs/${encodeURIComponent(run)}` : '';
+  const files = useLoad(run ? server : null, s => get<PortableFiles>(s, `${base}/files?${q}`), [run]);
+  const view = useLoad(run ? server : null, s => get<StoredView>(s, `${base}/view?${q}`), [run]);
+  const models = (files.data?.files ?? []).filter(f => f.kind === 'lora' || f.kind === 'checkpoint');
+  const [key, setKey] = useState('');
+  const [v, setV] = useState<CardInput>({ name: '', triggers: '', base_model: '', description: '' });
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  // defaults from the run: its finished LoRA, name, trigger word and model
+  useEffect(() => {
+    if (!run) return;
+    setKey('');
+    setPicked([]);
+    setV({ name: run, triggers: '', base_model: '', description: '' });
+  }, [run]);
+  useEffect(() => {
+    if (!key && models.length) setKey(models[0].key);
+  }, [models.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const p = view.data?.config?.config?.process?.[0];
+    if (!p) return;
+    setV(x => ({ ...x, triggers: x.triggers || String(p.trigger_word ?? ''), base_model: x.base_model || String(p.model?.arch ?? p.model?.name_or_path ?? '') }));
+  }, [view.data]);
+
+  const samples = view.data?.samples ?? [];
+  const items: GalleryItem[] = samples.map(s => ({
+    id: s.key,
+    key: s.key,
+    size: 0,
+    kind: /\.(mp4|webm)$/i.test(s.key) ? 'video' : 'image',
+    prompt: runSampleMeta(view.data?.config, s).prompt,
+    from: 'run',
+    lora_ids: [],
+    created_at: '',
+    url: s.url,
+  }));
+  const src = (it: GalleryItem) => it.url || url(server, `/v1/portable/jobs/${encodeURIComponent(run)}/files/raw?${q}&key=${encodeURIComponent(it.key)}`);
+
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const l = await addFromRun(server, {
+        remote: rid,
+        run,
+        key,
+        name: v.name,
+        description: v.description,
+        trigger_words: splitTriggers(v.triggers),
+        base_model: v.base_model,
+        samples: samples.filter(s => picked.includes(s.key)).map(s => runSampleMeta(view.data?.config, s)),
+      });
+      onDone(l);
+    } catch (e) {
+      setError(e);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="Add a LoRA from a run"
+      description={`Copies a run's LoRA (or a checkpoint) on ${remote.name} into the collection, so it stays when you delete the run. Tick its samples to keep them with it.`}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!run || !key || busy} onClick={add}>
+            {busy ? 'Copying…' : `Add${picked.length ? ` with ${picked.length} sample${picked.length === 1 ? '' : 's'}` : ''}`}
+          </button>
+        </>
+      }
+    >
+      <ErrorNote error={jobs.error} />
+      <div className="two-col">
+        <label className="field">
+          <span>Run</span>
+          <Select value={run} onChange={e => setRun(e.target.value)}>
+            <option value="">{jobs.data ? (jobs.data.length ? 'Pick a run' : 'No runs kept on storage') : 'Loading…'}</option>
+            {(jobs.data ?? []).map(j => (
+              <option key={j.name} value={j.name}>
+                {j.name} · step {j.step.toLocaleString()} · {ago(j.updated_at)}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className="field">
+          <span>File</span>
+          <Select value={key} onChange={e => setKey(e.target.value)} disabled={!models.length}>
+            {!models.length && <option value="">{run ? (files.data ? 'No LoRA or checkpoint' : 'Loading…') : '—'}</option>}
+            {models.map(f => (
+              <option key={f.key} value={f.key}>
+                {f.kind === 'lora' ? 'Finished LoRA' : `Checkpoint ${f.step?.toLocaleString() ?? ''}`} · {bytes(f.size)}
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+      <ErrorNote error={files.error || view.error} />
+      {run && <CardFields v={v} set={setV} />}
+      {samples.length > 0 && (
+        <div className="field">
+          <span>
+            Samples to keep with it <span className="muted">({picked.length} ticked, with their prompts and settings)</span>
+          </span>
+          <ImageGrid items={items} src={src} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
+        </div>
+      )}
+      <ErrorNote error={error} />
+    </Dialog>
+  );
+}
+
+function StackDialog({ server, remote, loras, stack, onClose, onDone }: { server: Server; remote: Remote; loras: CollectionLora[]; stack: Stack | null; onClose(): void; onDone(): void }) {
+  const [name, setName] = useState(stack?.name ?? '');
+  const [description, setDescription] = useState(stack?.description ?? '');
+  const [items, setItems] = useState<Stack['items']>(stack?.items ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const has = (id: string) => items.find(i => i.id === id);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await saveStack(server, remote.id, { name, description, items }, stack?.id);
+      onDone();
+    } catch (e) {
+      setError(e);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={stack ? `Edit ${stack.name}` : 'New stack'}
+      description="Tick the LoRAs to use together and set each one's strength."
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!name.trim() || !items.length || busy} onClick={save}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Name</span>
+        <input value={name} onChange={e => setName(e.target.value)} autoFocus />
+      </label>
+      <label className="field">
+        <span>Description</span>
+        <textarea rows={2} value={description} onChange={e => setDescription(e.target.value)} />
+      </label>
+      <ul className="stack-pick">
+        {loras.map(l => {
+          const it = has(l.id);
+          return (
+            <li key={l.id}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!it}
+                  onChange={e => setItems(e.target.checked ? [...items, { id: l.id, strength: l.strength || 1 }] : items.filter(i => i.id !== l.id))}
+                />
+                <span className="ellipsis">{l.name}</span>
+              </label>
+              {it && (
+                <input
+                  type="number"
+                  className="stack-strength"
+                  step={0.05}
+                  min={-4}
+                  max={4}
+                  value={it.strength}
+                  aria-label={`${l.name} strength`}
+                  onChange={e => setItems(items.map(i => (i.id === l.id ? { ...i, strength: Number(e.target.value) } : i)))}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <ErrorNote error={error} />
+    </Dialog>
+  );
+}

@@ -20,7 +20,10 @@ import {
 } from 'virtual:aitk-upstream';
 import { Select } from '../components/Select';
 import { ErrorNote, PageHeader, useLoad } from '../components/ui';
-import { call, get, mediaUrl, post, url, type Items, type Job, type Remote, type Server, type SystemInfo, type Upload } from '../lib/api';
+import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
+import { addImage, getLora, listLoras, listStacks, loraFileName, useCollectionRemote, type CollectionLora } from '../lib/collection';
+import { useStudio } from '../lib/context';
+import { fetchInto } from '../lib/copy';
 import { bytes } from '../lib/format';
 import { href } from '../lib/route';
 import { LoraLibrary, type LoraPick } from '../components/LoraLibrary';
@@ -54,10 +57,13 @@ interface ResultItem {
   height: number;
   prompt: string;
   arch: string;
-  /** the remote it was backed up to (Back up) */
+  /** where it was backed up (Back up): the gallery */
   backed?: string;
+  /** the request that made it (model, LoRAs, sample settings) */
+  settings?: { model: Record<string, any>; sample: Record<string, any> };
 }
-type LoraItem = { path: string; name: string; strength: number; disabled?: boolean };
+/** cid: the collection LoRA it was copied from */
+type LoraItem = { path: string; name: string; strength: number; disabled?: boolean; cid?: string };
 
 // upstream's inference qtype choices (the engine defaults to convrot8)
 const qtypeOptions = [
@@ -95,8 +101,11 @@ function fileUrl(s: Server, r: ResultItem): string {
 
 const authHeaders = (s: Server): Record<string, string> => (s.token ? { Authorization: `Bearer ${s.token}` } : {});
 
-export function Generate({ server, gpuServers, onServer }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void }) {
-  return <GenerateOn key={server.id} server={server} gpuServers={gpuServers} onServer={onServer} />;
+/** load: a collection LoRA or stack to copy onto the server and add, once */
+type Load = { lora?: string; stack?: string };
+
+export function Generate({ server, gpuServers, onServer, collect }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void; collect?: Load }) {
+  return <GenerateOn key={server.id} server={server} gpuServers={gpuServers} onServer={onServer} collect={collect} />;
 }
 
 function Card({
@@ -196,7 +205,7 @@ function SizePicker({ width, height, onPick }: { width: number; height: number; 
   );
 }
 
-function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void }) {
+function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void; collect?: Load }) {
   const persisted = useMemo(() => load(server), [server]);
 
   // ---- engine lifecycle (upstream: start/stop engine, status poll) ----
@@ -347,7 +356,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
   const activeLoras = loras.filter(l => !l.disabled);
   const [pickLora, setPickLora] = useState(false);
   const addLora = (p: LoraPick) => {
-    if (!loras.some(l => l.path === p.path)) setLoras([...loras, { path: p.path, name: p.name, strength: 1.0 }]);
+    if (!loras.some(l => l.path === p.path)) setLoras([...loras, { path: p.path, name: p.name, strength: p.strength ?? 1.0, cid: p.cid }]);
   };
 
   // ---- generation ----
@@ -369,6 +378,8 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
   const requestIdRef = useRef<string | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const clipRef = useRef<{ num_frames: number; fps: number } | null>(null);
+  // the last request sent, kept with its results (a reattach has none)
+  const requestRef = useRef<ResultItem['settings'] | null>(null);
 
   useEffect(() => {
     try {
@@ -470,6 +481,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
               steps: header.steps,
               prompt: info.prompt,
               arch: info.arch,
+              settings: requestRef.current ? { model: requestRef.current.model, sample: { ...requestRef.current.sample, seed: header.seed } } : undefined,
             };
             setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
             setSelected(item);
@@ -517,15 +529,13 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
     const abort = begin();
     setStatusLine('Submitting');
     sizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
+    const request = { model: { ...model, arch, loras: activeLoras }, sample: { ...sample, seed: sample.seed === '' ? -1 : sample.seed } };
+    requestRef.current = request;
     try {
       const res = await fetch(url(server, proxy('generate')), {
         method: 'POST',
         headers: { ...authHeaders(server), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: { ...model, arch, loras: activeLoras },
-          sample: { ...sample, seed: sample.seed === '' ? -1 : sample.seed },
-          stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 },
-        }),
+        body: JSON.stringify({ ...request, stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 } }),
         signal: abort.signal,
       });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
@@ -610,47 +620,114 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
     });
   };
 
-  // ---- Back up: tick results, upload them to a remote (POST /v1/uploads with the file's path) ----
-  const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes').then(r => r.items), []);
+  // ---- Back up: tick results, keep them in the gallery on the studio's storage with how they
+  // were made (the browser hands each file over); optionally as samples of a collection LoRA ----
+  const { home } = useStudio();
+  const collectionRemote = useCollectionRemote(home);
+  const collectionLoras = useLoad(collectionRemote.data && home ? home : null, h => listLoras(h, collectionRemote.data!.id), [collectionRemote.data?.id]);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  const [remoteId, setRemoteId] = useState('');
-  const [backing, setBacking] = useState<Record<string, number>>({}); // path -> percent while uploading
-  const backupRemote = (remotes.data ?? []).find(r => r.id === remoteId) ?? remotes.data?.[0];
+  const [sampleOf, setSampleOf] = useState('');
+  const [backing, setBacking] = useState<Record<string, number>>({}); // path -> 0 while uploading
   const togglePick = (path: string) => setPicked(p => (p.includes(path) ? p.filter(x => x !== path) : [...p, path]));
   const backUp = async () => {
-    const rem = backupRemote;
-    if (!rem) return;
+    const rem = collectionRemote.data;
+    if (!rem || !home) return;
     const items = results.filter(r => picked.includes(r.path));
+    const lora = sampleOf || undefined;
     setPicking(false);
     setPicked([]);
     setError(null);
     const failed: string[] = [];
-    await Promise.all(
-      items.map(async r => {
-        setBacking(b => ({ ...b, [r.path]: 0 }));
-        try {
-          let u = await post<Upload>(server, '/v1/uploads', { remote: rem.id, file: r.path });
-          while (u.state === 'queued' || u.state === 'running') {
-            await new Promise(res => setTimeout(res, 1000));
-            u = await get<Upload>(server, `/v1/uploads/${u.id}`);
-            setBacking(b => ({ ...b, [r.path]: u.bytes ? Math.round((u.bytes_done / u.bytes) * 100) : 0 }));
-          }
-          if (u.state !== 'done') throw new Error(u.error || 'the upload failed');
-          setResults(prev => prev.map(x => (x.path === r.path ? { ...x, backed: rem.name } : x)));
-        } catch (e) {
-          failed.push(`${r.path.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : e}`);
-        } finally {
-          setBacking(b => {
-            const n = { ...b };
-            delete n[r.path];
-            return n;
-          });
-        }
-      }),
-    );
-    if (failed.length) setError(`Backing up to ${rem.name} failed for ${failed.join('; ')}`);
+    for (const r of items) {
+      setBacking(b => ({ ...b, [r.path]: 0 }));
+      try {
+        const res = await fetch(fileUrl(server, r), { headers: authHeaders(server), credentials: 'include' });
+        if (!res.ok) throw new Error(`the GPU server answered ${res.status}`);
+        const blob = await res.blob();
+        const set = r.settings;
+        const used = (set?.model?.loras ?? []) as LoraItem[];
+        await addImage(
+          home,
+          rem.id,
+          blob,
+          `${r.request_id || 'result'}.${r.ext || 'png'}`,
+          {
+            from: 'generate',
+            prompt: r.prompt,
+            negative: set?.sample?.negative_prompt || undefined,
+            seed: r.seed,
+            width: r.width,
+            height: r.height,
+            steps: r.steps ?? set?.sample?.num_inference_steps,
+            guidance: set?.sample?.guidance_scale,
+            model: [r.arch, set?.model?.name_or_path].filter(Boolean).join(' · '),
+            loras: used.map(l => ({ id: l.cid, name: l.name, strength: l.strength })),
+            settings: set ?? null,
+          },
+          lora,
+        );
+        setResults(prev => prev.map(x => (x.path === r.path ? { ...x, backed: 'gallery' } : x)));
+      } catch (e) {
+        failed.push(`${r.path.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : e}`);
+      } finally {
+        setBacking(b => {
+          const n = { ...b };
+          delete n[r.path];
+          return n;
+        });
+      }
+    }
+    if (failed.length) setError(`Keeping in the gallery failed for ${failed.join('; ')}`);
   };
+
+  // ---- load LoRAs (or a stack) from the collection: copy each onto this server, then add it ----
+  const [loading, setLoading] = useState<string | null>(null);
+  const loadedRef = useRef(false);
+  useEffect(() => {
+    const rem = collectionRemote.data;
+    if (loadedRef.current || !home || !rem || (!collect?.lora && !collect?.stack)) return;
+    loadedRef.current = true;
+    history.replaceState(null, '', '#/generate');
+    (async () => {
+      try {
+        let picks: { card: CollectionLora; strength: number }[];
+        if (collect.stack) {
+          const st = (await listStacks(home, rem.id)).find(x => x.id === collect.stack);
+          if (!st) throw new Error('That stack is gone.');
+          const cards = await listLoras(home, rem.id);
+          picks = st.items.map(it => {
+            const card = cards.find(c => c.id === it.id);
+            if (!card) throw new Error(`A LoRA of ${st.name} is no longer in the collection.`);
+            return { card, strength: it.strength };
+          });
+        } else {
+          const card = await getLora(home, rem.id, collect.lora!);
+          picks = [{ card, strength: card.strength || 1 }];
+        }
+        const added: LoraItem[] = [];
+        for (const { card, strength } of picks) {
+          if (!card.file.url) throw new Error(`${rem.name} hands out no download links, so a GPU server cannot pull ${card.name}.`);
+          setLoading(`Copying ${card.name} to ${server.name}…`);
+          const t = await fetchInto(server, card.file.url, `loras/${loraFileName(card.name)}`, card.file.sha256, card.file.size, t =>
+            setLoading(`Copying ${card.name} to ${server.name}… ${t.total ? Math.round((t.bytes / t.total) * 100) + '%' : bytes(t.bytes)}`),
+          );
+          if (t.state !== 'done') throw new Error(t.error || `copying ${card.name} failed`);
+          added.push({ path: t.abs_path, name: card.name, strength, cid: card.id });
+        }
+        setModel(m => {
+          const cur: LoraItem[] = m.loras ?? [];
+          return { ...m, loras: [...cur.filter(l => !added.some(a => a.path === l.path)), ...added] };
+        });
+        const triggers = picks.flatMap(p => p.card.trigger_words);
+        if (triggers.length) setSample(s => (String(s.prompt ?? '').trim() ? s : { ...s, prompt: triggers.join(', ') + ', ' }));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(null);
+      }
+    })();
+  }, [home, collectionRemote.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Enhance: a small model on the GPU server rewrites the prompt (ui_scripts/enhance_prompt.py) ----
   const [enhancing, setEnhancing] = useState(false);
@@ -879,7 +956,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                   <button
                     type="button"
                     className={`gen-thumb${selected?.path === r.path && !showPreview && !picking ? ' is-on' : ''}${isPicked ? ' is-picked' : ''}`}
-                    title={picking ? (isPicked ? 'Untick' : 'Tick to back up') : `${r.arch} · seed ${r.seed} · ${r.prompt}${r.backed ? ` · backed up to ${r.backed}` : ''}`}
+                    title={picking ? (isPicked ? 'Untick' : 'Tick to keep') : `${r.arch} · seed ${r.seed} · ${r.prompt}${r.backed ? ` · kept in the gallery` : ''}`}
                     aria-pressed={picking ? isPicked : undefined}
                     onClick={() => {
                       if (picking) return togglePick(r.path);
@@ -896,7 +973,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                     ) : (
                       r.backed &&
                       !picking && (
-                        <span className="gen-thumb-cloud" title={`Backed up to ${r.backed}`}>
+                        <span className="gen-thumb-cloud" title="Kept in the gallery">
                           <CloudCheck size={12} />
                         </span>
                       )
@@ -914,9 +991,9 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
               <button
                 type="button"
                 className="btn btn-icon btn-ghost gen-clear"
-                title={remotes.data?.length ? 'Back up results to your storage' : 'Add storage (S3) on the Storage page to back up results'}
-                aria-label="Back up results"
-                disabled={!remotes.data?.length}
+                title={collectionRemote.data ? 'Keep results in the gallery, with how they were made' : 'Add storage (S3) on the Storage page to keep results'}
+                aria-label="Keep results in the gallery"
+                disabled={!collectionRemote.data}
                 onClick={() => {
                   setPicking(true);
                   setPicked([]);
@@ -939,22 +1016,23 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
           </div>
           {picking && (
             <div className="gen-backup-bar">
-              <span className="num">{picked.length ? `${picked.length} ticked` : 'Tick the results to back up'}</span>
+              <span className="num">{picked.length ? `${picked.length} ticked` : 'Tick the results to keep'}</span>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPicked(picked.length === results.length ? [] : results.map(r => r.path))}>
                 {picked.length === results.length ? 'Untick all' : 'Tick all'}
               </button>
               <span className="gen-backup-spacer" />
-              {(remotes.data?.length ?? 0) > 1 && (
-                <Select value={backupRemote?.id ?? ''} onChange={e => setRemoteId(e.target.value)} aria-label="Back up to">
-                  {remotes.data!.map(r => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
+              {(collectionLoras.data?.length ?? 0) > 0 && (
+                <Select value={sampleOf} onChange={e => setSampleOf(e.target.value)} aria-label="As samples of">
+                  <option value="">Just the gallery</option>
+                  {collectionLoras.data!.map(l => (
+                    <option key={l.id} value={l.id}>
+                      As samples of {l.name}
                     </option>
                   ))}
                 </Select>
               )}
-              <button type="button" className="btn btn-sm btn-primary" disabled={!picked.length || !backupRemote} onClick={backUp}>
-                <CloudUpload /> Back up{picked.length ? ` ${picked.length}` : ''} to {backupRemote?.name ?? 'storage'}
+              <button type="button" className="btn btn-sm btn-primary" disabled={!picked.length || !collectionRemote.data} onClick={backUp}>
+                <CloudUpload /> Keep{picked.length ? ` ${picked.length}` : ''} in the gallery
               </button>
               <button
                 type="button"
@@ -1084,6 +1162,11 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                   </button>
                 </div>
               ))}
+              {loading && (
+                <p className="muted gen-lora-loading">
+                  <Loader2 size={14} className="spin" /> {loading}
+                </p>
+              )}
               <button type="button" className="btn btn-sm" onClick={() => setPickLora(true)}>
                 <Plus size={14} /> Add LoRA
               </button>

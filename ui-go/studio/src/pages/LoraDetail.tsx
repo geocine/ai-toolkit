@@ -1,0 +1,434 @@
+// One LoRA of the collection: its card (name, how to use it, trigger words,
+// strength, base model), its samples with how each was made, and adding more
+// samples: tick gallery images, upload images, or take its run's samples.
+import { Download, Images, Plus, Sparkles, Star, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Dialog } from '../components/Dialog';
+import { GalleryViewer } from '../components/GalleryViewer';
+import { ImageGrid } from '../components/ImageGrid';
+import { Callout, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
+import { get, url, type Remote, type Server } from '../lib/api';
+import {
+  addImage,
+  addRunSamples,
+  addSamples,
+  coverSample,
+  deleteLora,
+  getLora,
+  imgSrc,
+  listGallery,
+  removeSample,
+  updateImage,
+  updateLora,
+  useCollectionRemote,
+  type CollectionLora,
+  type GalleryItem,
+} from '../lib/collection';
+import { useStudio } from '../lib/context';
+import { ago, bytes } from '../lib/format';
+import { go, href } from '../lib/route';
+import { PromptEdit } from './Gallery';
+import { runSampleMeta } from './Loras';
+
+export function LoraDetail({ id }: { id: string }) {
+  const { home } = useStudio();
+  const remote = useCollectionRemote(home);
+  if (!home) return <NeedServer title="LoRA" />;
+  if (!remote.data)
+    return (
+      <>
+        <PageHeader title="LoRA" />
+        {remote.error ? <ErrorNote error={remote.error} /> : <p className="muted">Loading…</p>}
+      </>
+    );
+  return <LoraOn server={home} remote={remote.data} id={id} />;
+}
+
+function LoraOn({ server, remote, id }: { server: Server; remote: Remote; id: string }) {
+  const rid = remote.id;
+  const lora = useLoad(server, s => getLora(s, rid, id), [rid, id]);
+  const [card, setCard] = useState<CollectionLora | null>(null);
+  useEffect(() => setCard(lora.data), [lora.data]);
+  const [form, setForm] = useState({ name: '', description: '', usage: '', triggers: '', strength: '1', base_model: '' });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [view, setView] = useState<GalleryItem | null>(null);
+  const [adding, setAdding] = useState<'gallery' | 'run' | null>(null);
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!lora.data) return;
+    const l = lora.data;
+    setForm({ name: l.name, description: l.description, usage: l.usage, triggers: l.trigger_words.join(', '), strength: String(l.strength), base_model: l.base_model });
+  }, [lora.data]);
+
+  if (lora.error) return <ErrorNote error={lora.error} />;
+  if (!card) return <p className="muted">Loading…</p>;
+  const src = (it: GalleryItem) => imgSrc(server, rid, it);
+  const dirty =
+    form.name !== card.name ||
+    form.description !== card.description ||
+    form.usage !== card.usage ||
+    form.triggers !== card.trigger_words.join(', ') ||
+    form.strength !== String(card.strength) ||
+    form.base_model !== card.base_model;
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const n = await updateLora(server, rid, id, {
+        name: form.name,
+        description: form.description,
+        usage: form.usage,
+        trigger_words: form.triggers
+          .split(',')
+          .map(x => x.trim())
+          .filter(Boolean),
+        strength: Number(form.strength) || 1,
+        base_model: form.base_model,
+      });
+      setCard(n);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const upload = async (files: File[]) => {
+    setError(null);
+    setUploading({ done: 0, total: files.length });
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await addImage(server, rid, files[i], files[i].name, { from: 'upload', prompt: '', loras: [{ id, name: card.name, strength: card.strength }] }, id);
+        setUploading({ done: i + 1, total: files.length });
+      }
+    } catch (e) {
+      setError(e);
+    } finally {
+      setUploading(null);
+      lora.reload();
+    }
+  };
+
+  const act = async (fn: () => Promise<CollectionLora>) => {
+    setError(null);
+    try {
+      setCard(await fn());
+    } catch (e) {
+      setError(e);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title={card.name}
+        description={
+          <>
+            {card.source.kind === 'run' ? (
+              <>
+                From the run <a href={href({ page: 'saved', remote: rid, name: card.source.run! })}>{card.source.run}</a>
+                {card.source.step != null ? `, step ${card.source.step.toLocaleString()}` : ''}
+              </>
+            ) : card.source.kind === 'upload' ? (
+              'Uploaded'
+            ) : card.source.kind === 'merge' ? (
+              'Merged from a stack'
+            ) : (
+              'Added from storage'
+            )}{' '}
+            · {bytes(card.file.size)} · added {ago(card.created_at)}
+          </>
+        }
+        actions={
+          <>
+            <button className="btn btn-primary" onClick={() => go({ page: 'generate', lora: id })}>
+              <Sparkles /> Use in Generate
+            </button>
+            {card.file.url && (
+              <a className="btn" href={card.file.url} download>
+                <Download /> Download
+              </a>
+            )}
+            <button
+              className="btn btn-icon btn-ghost"
+              aria-label="Delete"
+              title="Delete this LoRA"
+              onClick={async () => {
+                if (!confirm(`Delete ${card.name} from the collection? Its file goes; its samples stay in the gallery. This cannot be undone.`)) return;
+                try {
+                  await deleteLora(server, rid, id);
+                  go({ page: 'loras' });
+                } catch (e) {
+                  setError(e);
+                }
+              }}
+            >
+              <Trash2 />
+            </button>
+          </>
+        }
+      />
+      <ErrorNote error={error} />
+
+      <Section title="About">
+        <div className="lora-form">
+          <label className="field">
+            <span>Name</span>
+            <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+          </label>
+          <div className="three-col">
+            <label className="field">
+              <span>Trigger words</span>
+              <input value={form.triggers} placeholder="comma separated" onChange={e => setForm({ ...form, triggers: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Strength</span>
+              <input type="number" step={0.05} value={form.strength} onChange={e => setForm({ ...form, strength: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Base model</span>
+              <input value={form.base_model} placeholder="e.g. Z-Image" onChange={e => setForm({ ...form, base_model: e.target.value })} />
+            </label>
+          </div>
+          <label className="field">
+            <span>Description</span>
+            <textarea rows={3} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>How to use it</span>
+            <textarea rows={4} value={form.usage} placeholder="Prompts that work, strength ranges, what to avoid…" onChange={e => setForm({ ...form, usage: e.target.value })} />
+          </label>
+          <div className="lora-form-actions">
+            <button className="btn btn-primary" disabled={!dirty || saving} onClick={save}>
+              {saving ? 'Saving…' : saved ? 'Saved' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        title="Samples"
+        description="Images made with this LoRA and how each was made. The first one is its cover."
+        actions={
+          <>
+            <input
+              ref={file}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+              multiple
+              hidden
+              onChange={e => {
+                const fs = [...(e.target.files ?? [])];
+                e.target.value = '';
+                if (fs.length) upload(fs);
+              }}
+            />
+            <button className="btn btn-sm" onClick={() => setAdding('gallery')}>
+              <Images /> From the gallery
+            </button>
+            {card.source.run && (
+              <button className="btn btn-sm" onClick={() => setAdding('run')}>
+                <Plus /> From its run
+              </button>
+            )}
+            <button className="btn btn-sm" disabled={!!uploading} onClick={() => file.current?.click()}>
+              <Upload /> {uploading ? `Uploading ${uploading.done} / ${uploading.total}` : 'Upload'}
+            </button>
+          </>
+        }
+      >
+        {!card.samples.length ? (
+          <p className="quiet-note">No samples yet. Back up results in Generate with this LoRA picked, tick images in the gallery, or upload some.</p>
+        ) : (
+          <ImageGrid items={card.samples} src={src} onOpen={setView} badge={it => (it.id === card.samples[0].id ? 'cover' : null)} />
+        )}
+      </Section>
+
+      {view && (
+        <GalleryViewer
+          title={`${card.name} samples`}
+          items={card.samples}
+          current={view}
+          onPick={setView}
+          onClose={() => setView(null)}
+          src={src}
+          actions={it => (
+            <>
+              <PromptEdit
+                key={it.id}
+                item={it}
+                onSave={async prompt => {
+                  const n = await updateImage(server, rid, it.id, { prompt });
+                  lora.reload();
+                  setView(n);
+                }}
+              />
+              {it.id !== card.samples[0]?.id && (
+                <button type="button" className="btn btn-sm" onClick={() => act(() => coverSample(server, rid, id, it.id))}>
+                  <Star /> Make cover
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                title="Take it off this LoRA; it stays in the gallery"
+                onClick={async () => {
+                  await act(() => removeSample(server, rid, id, it.id));
+                  setView(null);
+                }}
+              >
+                <X /> Remove
+              </button>
+            </>
+          )}
+        />
+      )}
+      {adding === 'gallery' && (
+        <GalleryPick
+          server={server}
+          remote={remote}
+          exclude={card.samples.map(s => s.id)}
+          onClose={() => setAdding(null)}
+          onPick={async ids => {
+            await act(() => addSamples(server, rid, id, ids));
+            setAdding(null);
+          }}
+        />
+      )}
+      {adding === 'run' && card.source.run && (
+        <RunSamplesPick
+          server={server}
+          remote={remote}
+          run={card.source.run}
+          onClose={() => setAdding(null)}
+          onPick={async keys => {
+            setError(null);
+            try {
+              await addRunSamples(server, rid, card.source.run!, keys, id);
+              lora.reload();
+              setAdding(null);
+            } catch (e) {
+              setError(e);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function GalleryPick({ server, remote, exclude, onPick, onClose }: { server: Server; remote: Remote; exclude: string[]; onPick(ids: string[]): Promise<void>; onClose(): void }) {
+  const items = useLoad(server, s => listGallery(s, remote.id), [remote.id]);
+  const list = useMemo(() => (items.data ?? []).filter(i => !exclude.includes(i.id)), [items.data, exclude]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog
+      title="Add samples from the gallery"
+      description="Tick the images to show on this LoRA. They keep how they were made."
+      xl
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={!picked.length || busy}
+            onClick={async () => {
+              setBusy(true);
+              await onPick(picked);
+              setBusy(false);
+            }}
+          >
+            {busy ? 'Adding…' : `Add ${picked.length || ''}`}
+          </button>
+        </>
+      }
+    >
+      <ErrorNote error={items.error} />
+      {items.data == null ? (
+        <p className="muted">Loading…</p>
+      ) : !list.length ? (
+        <Callout>
+          The gallery has no other images. Back up results from <a href={href({ page: 'generate' })}>Generate</a>, or upload some on the <a href={href({ page: 'gallery' })}>Gallery</a>.
+        </Callout>
+      ) : (
+        <ImageGrid items={list} src={it => imgSrc(server, remote.id, it)} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
+      )}
+    </Dialog>
+  );
+}
+
+interface StoredView {
+  config: Record<string, any>;
+  samples: { key: string; name: string; step: number | null; index: number | null; url?: string }[];
+}
+
+function RunSamplesPick({ server, remote, run, onPick, onClose }: { server: Server; remote: Remote; run: string; onPick(s: ReturnType<typeof runSampleMeta>[]): Promise<void>; onClose(): void }) {
+  const q = `remote=${encodeURIComponent(remote.id)}`;
+  const view = useLoad(server, s => get<StoredView>(s, `/v1/portable/jobs/${encodeURIComponent(run)}/view?${q}`), [run]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const samples = view.data?.samples ?? [];
+  const items: GalleryItem[] = samples.map(s => ({
+    id: s.key,
+    key: s.key,
+    size: 0,
+    kind: /\.(mp4|webm)$/i.test(s.key) ? 'video' : 'image',
+    prompt: runSampleMeta(view.data?.config, s).prompt,
+    from: 'run',
+    lora_ids: [],
+    created_at: '',
+    url: s.url,
+  }));
+  return (
+    <Dialog
+      title={`Samples of ${run}`}
+      description="Tick the run's samples to keep with this LoRA, with their prompts and settings."
+      xl
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={!picked.length || busy}
+            onClick={async () => {
+              setBusy(true);
+              await onPick(samples.filter(s => picked.includes(s.key)).map(s => runSampleMeta(view.data?.config, s)));
+              setBusy(false);
+            }}
+          >
+            {busy ? 'Copying…' : `Add ${picked.length || ''}`}
+          </button>
+        </>
+      }
+    >
+      <ErrorNote error={view.error} />
+      {view.data == null ? (
+        <p className="muted">Loading…</p>
+      ) : !samples.length ? (
+        <p className="muted">This run kept no samples.</p>
+      ) : (
+        <ImageGrid
+          items={items}
+          src={it => it.url || url(server, `/v1/portable/jobs/${encodeURIComponent(run)}/files/raw?${q}&key=${encodeURIComponent(it.key)}`)}
+          picking
+          picked={picked}
+          onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))}
+        />
+      )}
+    </Dialog>
+  );
+}

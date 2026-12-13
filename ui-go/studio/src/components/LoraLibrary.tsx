@@ -7,7 +7,8 @@ import { Download, Loader2, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { get, url, type Items, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
-import { copyLora, copyStoredLora, storedLoras, type FetchTask, type Lora, type StoredLora } from '../lib/copy';
+import { listLoras, loraFileName, useCollectionRemote, type CollectionLora } from '../lib/collection';
+import { copyLora, copyStoredLora, fetchInto, storedLoras, type FetchTask, type Lora, type StoredLora } from '../lib/copy';
 import { bytes } from '../lib/format';
 import { Dialog } from './Dialog';
 import { ErrorNote, useLoad } from './ui';
@@ -15,6 +16,9 @@ import { ErrorNote, useLoad } from './ui';
 export interface LoraPick {
   path: string;
   name: string;
+  /** from the collection: its id and suggested strength */
+  cid?: string;
+  strength?: number;
 }
 
 interface Source {
@@ -68,6 +72,30 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
     );
     return out.filter(x => x.loras?.length);
   }, [others.map(s => s.id).join()]);
+  // the LoRA collection: the server pulls a LoRA from the bucket with its signed link
+  const collRemote = useCollectionRemote(home);
+  const coll = useLoad(collRemote.data && home ? home : null, h => listLoras(h, collRemote.data!.id), [collRemote.data?.id]);
+  const pullColl = async (c: CollectionLora) => {
+    const key = `coll|${c.id}`;
+    setError(null);
+    setCopying(x => ({ ...x, [key]: 'starting' }));
+    try {
+      if (!c.file.url) throw new Error('This storage hands out no download links, so a GPU server cannot pull it.');
+      const t = await fetchInto(server, c.file.url, `loras/${loraFileName(c.name)}`, c.file.sha256, c.file.size, t => setCopying(x => ({ ...x, [key]: t })));
+      if (t.state !== 'done') throw new Error(t.error || 'the copy failed');
+      onPick({ path: t.abs_path, name: c.name, cid: c.id, strength: c.strength });
+      onClose();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setCopying(x => {
+        const n = { ...x };
+        delete n[key];
+        return n;
+      });
+    }
+  };
+  const collList = (coll.data ?? []).filter(c => !q.trim() || `${c.name} ${c.trigger_words.join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()));
   // LoRAs and newest checkpoints of runs kept on storage: the server pulls them from the bucket
   const stored = useLoad(home, h => storedLoras(h, AbortSignal.timeout(20000)), []);
   const match = (l: Lora) => !q.trim() || `${l.name} ${l.run}`.toLowerCase().includes(q.trim().toLowerCase());
@@ -205,6 +233,47 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
           <p className="muted">{q ? 'None match.' : 'No LoRA files here yet.'}</p>
         )}
       </section>
+      {home && collRemote.data && (coll.data == null || collList.length > 0) && (
+        <section className="lib-group">
+          <h3>Your collection</h3>
+          <ErrorNote error={coll.error} />
+          {coll.data == null && !coll.error ? (
+            <p className="muted">
+              <Loader2 size={14} className="spin" /> Loading your collection…
+            </p>
+          ) : (
+            <ul className="lib-list">
+              {collList.map(c => {
+                const key = `coll|${c.id}`;
+                const t = copying[key];
+                return (
+                  <li key={key} className="lib-row">
+                    <span className="lib-name">
+                      <span className="ellipsis" title={c.description || c.name}>
+                        {c.name}
+                      </span>
+                      <span className="muted lib-meta">
+                        {[c.base_model, c.trigger_words.join(', '), `strength ${c.strength}`, bytes(c.file.size)].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    {t ? (
+                      <span className="muted num lib-progress">
+                        <Loader2 size={14} className="spin" />
+                        {t === 'starting' ? 'Starting…' : t.total ? `${Math.round((t.bytes / t.total) * 100)}%` : bytes(t.bytes)}
+                      </span>
+                    ) : (
+                      <button className="btn btn-sm btn-primary" onClick={() => pullColl(c)} title={`Copy it to ${server.name}, then use it`}>
+                        <Download />
+                        Use
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
       {home && (stored.data == null || storedNew.length > 0 || !!stored.error) && (
         <section className="lib-group">
           <h3>Kept on storage</h3>

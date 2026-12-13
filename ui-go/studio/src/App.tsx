@@ -4,9 +4,11 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  GalleryHorizontalEnd,
   Images,
   KeyRound,
   Layers,
+  Library,
   Plug,
   SlidersHorizontal,
   List,
@@ -48,12 +50,17 @@ import { NotifyPage } from './pages/Notify';
 import { Profiles } from './pages/Profiles';
 import { Storage } from './pages/Storage';
 import { Secrets } from './pages/Secrets';
+import { Loras } from './pages/Loras';
+import { LoraDetail } from './pages/LoraDetail';
+import { Gallery } from './pages/Gallery';
 
 // sub: an item under the one above it (the breadcrumbs say the same, crumbsFor)
 const nav: { label: string; icon: ReactNode; route: Route; match: Route['page'][]; sub?: boolean }[] = [
   // New run is the Runs page's own button: it sits under Runs (crumbsFor)
   { label: 'Runs', icon: <List />, route: { page: 'runs' }, match: ['runs', 'run', 'new'] },
   { label: 'Generate', icon: <Sparkles />, route: { page: 'generate' }, match: ['generate'] },
+  { label: 'LoRAs', icon: <Library />, route: { page: 'loras' }, match: ['loras', 'lora'] },
+  { label: 'Gallery', icon: <GalleryHorizontalEnd />, route: { page: 'gallery' }, match: ['gallery'] },
   { label: 'Datasets', icon: <Images />, route: { page: 'datasets' }, match: ['datasets'] },
   { label: 'Presets', icon: <Layers />, route: { page: 'presets' }, match: ['presets'] },
   { label: 'GPU servers', icon: <Activity />, route: { page: 'monitor' }, match: ['monitor', 'rent'] },
@@ -229,7 +236,10 @@ function Shell() {
             {route.page === 'runs' && <Runs />}
             {route.page === 'run' && <RunRoute id={route.id} on={route.on} />}
             {route.page === 'saved' && <SavedRun remote={route.remote} name={route.name} />}
-            {route.page === 'generate' && <GenerateRoute />}
+            {route.page === 'generate' && <GenerateRoute lora={route.lora} stack={route.stack} />}
+          {route.page === 'loras' && <Loras />}
+          {route.page === 'lora' && <LoraDetail id={route.id} />}
+          {route.page === 'gallery' && <Gallery />}
             {route.page === 'new' && <NewRun />}
             {route.page === 'presets' && (route.edit ? <PresetEditRoute id={route.edit} /> : <Presets />)}
             {route.page === 'lifecycle' &&
@@ -319,7 +329,7 @@ export function App() {
 }
 
 /** Generate runs on a GPU server, picked on the page (remembered for it). */
-function GenerateRoute() {
+function GenerateRoute({ lora, stack }: { lora?: string; stack?: string }) {
   const { gpuServers, fleetReady } = useStudio();
   const { server, setPick } = usePick('generate', gpuServers);
   if (!server) {
@@ -340,7 +350,7 @@ function GenerateRoute() {
       </>
     );
   }
-  return <Generate server={server} gpuServers={gpuServers} onServer={setPick} />;
+  return <Generate server={server} gpuServers={gpuServers} onServer={setPick} collect={lora || stack ? { lora, stack } : undefined} />;
 }
 
 /**
@@ -422,6 +432,8 @@ function crumbsFor(r: Route): { label: string; route: Route }[] {
       return [{ label: 'Runs', route: { page: 'runs' } }];
     case 'datasets':
       return r.name ? [{ label: 'Datasets', route: { page: 'datasets' } }] : [];
+    case 'lora':
+      return [{ label: 'LoRAs', route: { page: 'loras' } }];
     case 'presets':
       return r.edit ? [{ label: 'Presets', route: { page: 'presets' } }] : [];
     case 'rent':
