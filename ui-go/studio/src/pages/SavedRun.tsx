@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LossChart } from '../components/LossChart';
 import { Rating } from '../components/Rating';
 import { RunFileExplorer } from '../components/RunFileExplorer';
@@ -67,7 +67,12 @@ function SavedRunOn({ server, remote, name }: { server: Server; remote: string; 
   }, [server, base, q, v?.has_log, v?.updated_at]);
 
   // samples as the run page shows them: by step, newest first
-  const links = useMemo(() => new Map((v?.samples ?? []).map(x => [x.key, x.url])), [v]);
+  // the first signed link per sample stays (good for hours): a re-poll while training must not reload every thumbnail
+  const firstLinks = useRef(new Map<string, string>());
+  const links = useMemo(() => {
+    for (const x of v?.samples ?? []) if (x.url && !firstLinks.current.has(x.key)) firstLinks.current.set(x.key, x.url);
+    return firstLinks.current;
+  }, [v]);
   const raw = (s: Sample) => links.get(s.path) || url(server, `${base}/files/raw?${q}&key=${encodeURIComponent(s.path)}`);
   const byStep = useMemo(() => {
     const m = new Map<number, Sample[]>();

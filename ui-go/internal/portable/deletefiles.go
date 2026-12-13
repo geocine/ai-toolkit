@@ -100,8 +100,8 @@ func DeleteRunFiles(ctx context.Context, remoteName, name string, keys []string)
 		out.Deleted = append(out.Deleted, f.Key)
 		out.Bytes += f.Size
 	}
-	left, _ := olderCheckpoints(ctx, c, m)
-	out.Resume = resumable(m.Files) || len(left) > 0
+	// an older checkpoint doesn't count: continuing downloads only the manifest's files
+	out.Resume = resumable(m.Files)
 	return out, nil
 }
 

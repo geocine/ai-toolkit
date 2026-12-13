@@ -48,7 +48,7 @@ export interface DatasetSnapshot {
   datasets: { name: string; files: number; images: number; added: string[]; removed: string[]; changed: string[]; missing: boolean }[];
 }
 /** GET /v1/portable/jobs/{name}/files: a run's files on a remote, the finished LoRA first. */
-export interface PortableFile { name: string; key: string; size: number; step: number | null; kind: 'lora' | 'checkpoint' | 'optimizer' | 'sample' | 'log' | 'config' | 'other' }
+export interface PortableFile { name: string; key: string; size: number; step: number | null; kind: 'lora' | 'checkpoint' | 'optimizer' | 'sample' | 'log' | 'config' | 'other'; /** an older checkpoint the remote keeps; continuing the run doesn't use it */ older?: boolean }
 export interface PortableFiles { name: string; step: number; state: string; files: PortableFile[]; links: boolean }
 /** GET /v1/portable/jobs/{name}/files/link: a direct download from the bucket, for 15 minutes. */
 export interface PortableFileLink { url: string; filename: string; size: number; expires_at: string }

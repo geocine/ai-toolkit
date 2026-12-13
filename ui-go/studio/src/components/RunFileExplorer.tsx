@@ -31,7 +31,7 @@ function groups(list: PortableFile[]): Omit<Group, 'open'>[] {
 
 const meta = (f: PortableFile) => {
   const at = f.step != null ? `step ${f.step.toLocaleString()} · ` : '';
-  return f.kind === 'lora' ? `Finished LoRA · ${bytes(f.size)}` : `${at}${bytes(f.size)}`;
+  return f.kind === 'lora' ? `Finished LoRA · ${bytes(f.size)}` : `${at}${f.older ? 'older checkpoint · ' : ''}${bytes(f.size)}`;
 };
 
 export function RunFileExplorer({ server, remote, name, training, onChanged }: { server: Server; remote: string; name: string; training: boolean; onChanged?: () => void }) {
@@ -97,7 +97,8 @@ export function RunFileExplorer({ server, remote, name, training, onChanged }: {
   };
 
   // what deleting the ticked files costs a later Continue
-  const models = list.filter(f => f.kind === 'lora' || f.kind === 'checkpoint');
+  // what continuing the run downloads: the LoRA and the newest checkpoint (older ones are only for download)
+  const models = list.filter(f => (f.kind === 'lora' || f.kind === 'checkpoint') && !f.older);
   const noModelLeft = models.length > 0 && models.every(f => picked.has(f.key));
   const optimizerGone = chosen.some(f => f.kind === 'optimizer');
 
@@ -203,7 +204,7 @@ export function RunFileExplorer({ server, remote, name, training, onChanged }: {
             {chosen.length === 1 ? <strong>{fileName(chosen[0].name)}</strong> : plural(chosen.length, 'file')} ({bytes(sum(chosen))}) of <strong>{name}</strong> will be deleted from {remote}. It
             can&apos;t be undone.
           </p>
-          {noModelLeft && <p>That is every checkpoint and the LoRA: the run can no longer be continued or its result downloaded.</p>}
+          {noModelLeft && <p>That is the newest checkpoint and the LoRA: the run can no longer be continued, and only older checkpoints (if any) are left to download.</p>}
           {!noModelLeft && optimizerGone && <p>Without the optimizer state, continuing the run starts its optimizer over (the weights carry on).</p>}
         </Confirm>
       )}

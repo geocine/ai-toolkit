@@ -25,6 +25,9 @@ type RunFile struct {
 	// Kind: lora (the finished LoRA), checkpoint, optimizer, sample, log,
 	// config or other.
 	Kind string `json:"kind"`
+	// Older: a step checkpoint the remote keeps (keep_checkpoints) that the
+	// manifest doesn't name: downloadable, but continuing the run doesn't use it.
+	Older bool `json:"older,omitempty"`
 }
 
 // RunFiles is GET /v1/portable/jobs/{name}/files.
@@ -98,13 +101,18 @@ func ListRunFiles(ctx context.Context, remoteName, name string) (RunFiles, error
 			out.Files = append(out.Files, RunFile{Name: f.Name, Key: f.Key, Size: f.Size, Step: f.Step, Kind: fileKind(f, sample)})
 		}
 	}
+	addOlder := func(fs []File) {
+		for _, f := range fs {
+			out.Files = append(out.Files, RunFile{Name: f.Name, Key: f.Key, Size: f.Size, Step: f.Step, Kind: "checkpoint", Older: true})
+		}
+	}
 	add(m.Files, false)
 	// older checkpoints the remote keeps (keep_checkpoints) but the manifest doesn't name
 	older, err := olderCheckpoints(ctx, c, m)
 	if err != nil {
 		return RunFiles{}, v1api.Errorf(v1api.CodeRemoteFailed, err.Error())
 	}
-	add(older, false)
+	addOlder(older)
 	add(m.Samples, true)
 	// stable: a manifest's own order within a kind (samples by step)
 	for i := 1; i < len(out.Files); i++ {

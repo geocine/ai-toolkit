@@ -38,7 +38,7 @@ func TestOlderCheckpointsAndView(t *testing.T) {
 			found = &listed.Files[i]
 		}
 	}
-	if found == nil || found.Kind != "checkpoint" || found.Step == nil || *found.Step != 100 || found.Size != int64(len("old weights")) {
+	if found == nil || found.Kind != "checkpoint" || !found.Older || found.Step == nil || *found.Step != 100 || found.Size != int64(len("old weights")) {
 		t.Fatalf("the older checkpoint is not listed right: %+v", found)
 	}
 	v, err := ViewRun(ctx, "shared", jobName)
