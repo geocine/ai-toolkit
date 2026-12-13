@@ -253,7 +253,7 @@ func schemas() map[string]any {
 		"RemoteCreate": obj(map[string]any{"name": str(), "kind": enum("s3", "hf", "fs"), "config": anyObject(),
 			"credentials": anyObject()}, "name", "kind"),
 		"RemoteTest":   obj(map[string]any{"ok": boolean(), "detail": str()}),
-		"UploadCreate": obj(map[string]any{"remote": str(), "root": str(), "path": str(), "job_id": str(), "checkpoint": str()}, "remote"),
+		"UploadCreate": obj(map[string]any{"remote": str(), "root": str(), "path": str(), "job_id": str(), "checkpoint": str(), "file": str()}, "remote"),
 		"Upload":       upload,
 		"Templates": obj(map[string]any{"archs": arrayOf(obj(map[string]any{"name": str(), "label": str(), "group": str(), "defaults": anyObject()})),
 			"default_config": anyObject()}),

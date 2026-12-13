@@ -4,7 +4,7 @@
 // model arch with its generate defaults, LoRAs, live latent previews,
 // reattach after a reload, cancel, results history. The stream reader and
 // the per-arch defaults are upstream's own code, compiled in.
-import { ChevronDown, ChevronRight, Loader2, OctagonX, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CloudCheck, CloudUpload, Loader2, OctagonX, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   defaultInferenceJobConfig,
@@ -20,7 +20,7 @@ import {
 } from 'virtual:aitk-upstream';
 import { Select } from '../components/Select';
 import { ErrorNote, PageHeader, useLoad } from '../components/ui';
-import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
+import { call, get, mediaUrl, post, url, type Items, type Job, type Remote, type Server, type SystemInfo, type Upload } from '../lib/api';
 import { bytes } from '../lib/format';
 import { href } from '../lib/route';
 import { LoraLibrary, type LoraPick } from '../components/LoraLibrary';
@@ -54,6 +54,8 @@ interface ResultItem {
   height: number;
   prompt: string;
   arch: string;
+  /** the remote it was backed up to (Back up) */
+  backed?: string;
 }
 type LoraItem = { path: string; name: string; strength: number; disabled?: boolean };
 
@@ -548,6 +550,48 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
     });
   };
 
+  // ---- Back up: tick results, upload them to a remote (POST /v1/uploads with the file's path) ----
+  const remotes = useLoad(server, s => get<Items<Remote>>(s, '/v1/remotes').then(r => r.items), []);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [remoteId, setRemoteId] = useState('');
+  const [backing, setBacking] = useState<Record<string, number>>({}); // path -> percent while uploading
+  const backupRemote = (remotes.data ?? []).find(r => r.id === remoteId) ?? remotes.data?.[0];
+  const togglePick = (path: string) => setPicked(p => (p.includes(path) ? p.filter(x => x !== path) : [...p, path]));
+  const backUp = async () => {
+    const rem = backupRemote;
+    if (!rem) return;
+    const items = results.filter(r => picked.includes(r.path));
+    setPicking(false);
+    setPicked([]);
+    setError(null);
+    const failed: string[] = [];
+    await Promise.all(
+      items.map(async r => {
+        setBacking(b => ({ ...b, [r.path]: 0 }));
+        try {
+          let u = await post<Upload>(server, '/v1/uploads', { remote: rem.id, file: r.path });
+          while (u.state === 'queued' || u.state === 'running') {
+            await new Promise(res => setTimeout(res, 1000));
+            u = await get<Upload>(server, `/v1/uploads/${u.id}`);
+            setBacking(b => ({ ...b, [r.path]: u.bytes ? Math.round((u.bytes_done / u.bytes) * 100) : 0 }));
+          }
+          if (u.state !== 'done') throw new Error(u.error || 'the upload failed');
+          setResults(prev => prev.map(x => (x.path === r.path ? { ...x, backed: rem.name } : x)));
+        } catch (e) {
+          failed.push(`${r.path.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : e}`);
+        } finally {
+          setBacking(b => {
+            const n = { ...b };
+            delete n[r.path];
+            return n;
+          });
+        }
+      }),
+    );
+    if (failed.length) setError(`Backing up to ${rem.name} failed for ${failed.join('; ')}`);
+  };
+
   const modality = entry?.modality ?? 'image';
   const vram = health?.vram ? `${bytes(health.vram.used)} / ${bytes(health.vram.total)}` : null;
   const engineLine = ready
@@ -737,25 +781,61 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
               </button>
             )}
             {!results.length && !running && <span className="muted">History</span>}
-            {results.map(r => (
-              <span key={`${r.request_id}-${r.path}`} className="gen-thumb-wrap">
-                <button
-                  type="button"
-                  className={`gen-thumb${selected?.path === r.path && !showPreview ? ' is-on' : ''}`}
-                  title={`${r.arch} · seed ${r.seed} · ${r.prompt}`}
-                  onClick={() => {
-                    setSelected(r);
-                    setShowPreview(false);
-                  }}
-                >
-                  {r.kind === 'video' ? <video src={fileUrl(server, r)} muted /> : r.kind === 'audio' ? <span className="muted">audio</span> : <img src={mediaUrl(server, r.path, true)} alt="" />}
-                </button>
-                <button type="button" className="gen-thumb-x" aria-label="Delete" title="Delete" onClick={() => deleteResults([r])}>
-                  <X size={12} />
-                </button>
-              </span>
-            ))}
-            {results.length > 0 && (
+            {results.map(r => {
+              const isPicked = picked.includes(r.path);
+              const pct = backing[r.path];
+              return (
+                <span key={`${r.request_id}-${r.path}`} className="gen-thumb-wrap">
+                  <button
+                    type="button"
+                    className={`gen-thumb${selected?.path === r.path && !showPreview && !picking ? ' is-on' : ''}${isPicked ? ' is-picked' : ''}`}
+                    title={picking ? (isPicked ? 'Untick' : 'Tick to back up') : `${r.arch} · seed ${r.seed} · ${r.prompt}${r.backed ? ` · backed up to ${r.backed}` : ''}`}
+                    aria-pressed={picking ? isPicked : undefined}
+                    onClick={() => {
+                      if (picking) return togglePick(r.path);
+                      setSelected(r);
+                      setShowPreview(false);
+                    }}
+                  >
+                    {r.kind === 'video' ? <video src={fileUrl(server, r)} muted /> : r.kind === 'audio' ? <span className="muted">audio</span> : <img src={mediaUrl(server, r.path, true)} alt="" />}
+                    {picking && <span className="gen-thumb-tick">{isPicked && <Check size={12} />}</span>}
+                    {pct !== undefined ? (
+                      <span className="gen-thumb-cloud" title="Backing up">
+                        <Loader2 size={12} className="spin" />
+                      </span>
+                    ) : (
+                      r.backed &&
+                      !picking && (
+                        <span className="gen-thumb-cloud" title={`Backed up to ${r.backed}`}>
+                          <CloudCheck size={12} />
+                        </span>
+                      )
+                    )}
+                  </button>
+                  {!picking && (
+                    <button type="button" className="gen-thumb-x" aria-label="Delete" title="Delete" onClick={() => deleteResults([r])}>
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+            {results.length > 0 && !picking && (
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost gen-clear"
+                title={remotes.data?.length ? 'Back up results to your storage' : 'Add storage (S3) on the Storage page to back up results'}
+                aria-label="Back up results"
+                disabled={!remotes.data?.length}
+                onClick={() => {
+                  setPicking(true);
+                  setPicked([]);
+                }}
+              >
+                <CloudUpload />
+              </button>
+            )}
+            {results.length > 0 && !picking && (
               <button
                 type="button"
                 className="btn btn-icon btn-ghost gen-clear"
@@ -767,6 +847,37 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
               </button>
             )}
           </div>
+          {picking && (
+            <div className="gen-backup-bar">
+              <span className="num">{picked.length ? `${picked.length} ticked` : 'Tick the results to back up'}</span>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPicked(picked.length === results.length ? [] : results.map(r => r.path))}>
+                {picked.length === results.length ? 'Untick all' : 'Tick all'}
+              </button>
+              <span className="gen-backup-spacer" />
+              {(remotes.data?.length ?? 0) > 1 && (
+                <Select value={backupRemote?.id ?? ''} onChange={e => setRemoteId(e.target.value)} aria-label="Back up to">
+                  {remotes.data!.map(r => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <button type="button" className="btn btn-sm btn-primary" disabled={!picked.length || !backupRemote} onClick={backUp}>
+                <CloudUpload /> Back up{picked.length ? ` ${picked.length}` : ''} to {backupRemote?.name ?? 'storage'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setPicking(false);
+                  setPicked([]);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
 
         <aside className="gen-side">

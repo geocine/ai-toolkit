@@ -346,7 +346,7 @@ Credentials (`s3: {access_key_id, secret_access_key}`, `hf: {token}`; HF falls
 back to the HF_TOKEN setting) are accepted on create and never returned.
 - `GET /v1/remotes`, `POST /v1/remotes`, `DELETE /v1/remotes/{id}` (409 while a running job syncs or uploads to it), `POST /v1/remotes/{id}/test` → `{ok, detail}`
 - `POST /v1/remotes/{id}/credentials/reveal` → `{id, name, kind, config, credentials}`: the stored keys, to copy to another setup (POST, so a browser session counts only from this origin; an open server answers only this machine)
-- `POST /v1/uploads {remote, root, path}` or `{remote, job_id, checkpoint}` → 202 Upload
+- `POST /v1/uploads {remote, root, path}`, `{remote, file}` (a full path on the server, such as a Generate output: it lands at `<root>/<path>` of the root folder holding it, e.g. `training/<engine>/outputs/<image>`) or `{remote, job_id, checkpoint}` → 202 Upload
 - `GET /v1/uploads?job_id=&state=` → `{items: [Upload]}`; `GET /v1/uploads/{id}`
 - `POST /v1/uploads/{id}/retry` → Upload (queued again; 409 while queued/running)
 - `Upload = {id, remote_id, job_id, root, path, url, state: queued|running|done|failed, bytes, bytes_done, sha256, error, created_at, updated_at}`

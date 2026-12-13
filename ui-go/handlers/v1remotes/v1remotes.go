@@ -212,6 +212,9 @@ func createUpload(w http.ResponseWriter, r *http.Request) {
 		Path       string `json:"path"`
 		JobID      string `json:"job_id"`
 		Checkpoint string `json:"checkpoint"`
+		// File: a full path on this server (a Generate output, say), uploaded
+		// as <root>/<path> of whichever root folder holds it.
+		File string `json:"file"`
 	}
 	if !v1api.Decode(w, r, &body) {
 		return
@@ -220,6 +223,18 @@ func createUpload(w http.ResponseWriter, r *http.Request) {
 	if body.Remote == "" {
 		v1api.Fail(w, v1api.CodeInvalidRequest, "remote is required")
 		return
+	}
+	if body.File != "" {
+		if body.Root != "" || body.Path != "" || body.JobID != "" || body.Checkpoint != "" {
+			v1api.Fail(w, v1api.CodeInvalidRequest, "give file alone, root and path, or job_id and checkpoint")
+			return
+		}
+		root, rel, ok := uploads.RootOf(ctx, body.File)
+		if !ok {
+			v1api.Fail(w, v1api.CodeInvalidRequest, "file "+body.File+" is not inside any of "+strings.Join(uploads.Roots, ", "))
+			return
+		}
+		body.Root, body.Path = root, rel
 	}
 	var jobID *string
 	root, rel := body.Root, body.Path

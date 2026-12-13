@@ -74,6 +74,30 @@ func RootDir(ctx context.Context, root string) (string, error) {
 	return "", fmt.Errorf("unknown root %q (one of %s)", root, strings.Join(Roots, ", "))
 }
 
+// RootOf finds the root folder holding the full path file and its path
+// inside it (slashes), checking the most specific root first: the training
+// folder may sit inside the data root.
+func RootOf(ctx context.Context, file string) (root, rel string, ok bool) {
+	if !filepath.IsAbs(file) {
+		return "", "", false
+	}
+	best := -1
+	for _, name := range Roots {
+		dir, err := RootDir(ctx, name)
+		if err != nil || dir == "" {
+			continue
+		}
+		r, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(file))
+		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+			continue
+		}
+		if best < 0 || len(dir) > best {
+			best, root, rel = len(dir), name, filepath.ToSlash(r)
+		}
+	}
+	return root, rel, best >= 0
+}
+
 // ErrInvalid marks a request problem (bad root, path outside it, not a file).
 var ErrInvalid = errors.New("invalid upload")
 

@@ -229,6 +229,21 @@ func TestUploadsAPI(t *testing.T) {
 	if status != 202 || m["job_id"] != nil {
 		t.Fatalf("path upload = %d %s", status, raw)
 	}
+	// a full path (a Generate output) lands under the root folder holding it
+	os.MkdirAll(filepath.Join(h.root, "output", "engine", "outputs"), 0o755)
+	gen := filepath.Join(h.root, "output", "engine", "outputs", "g.png")
+	os.WriteFile(gen, []byte("png"), 0o644)
+	genJSON, _ := json.Marshal(gen)
+	status, m, raw = h.do("POST", "/v1/uploads", `{"remote": "share", "file": `+string(genJSON)+`}`)
+	if status != 202 || m["root"] != "training" || m["path"] != "engine/outputs/g.png" {
+		t.Fatalf("file upload = %d %s", status, raw)
+	}
+	outside, _ := json.Marshal(filepath.Join(t.TempDir(), "x.png"))
+	for _, body := range []string{`{"remote": "share", "file": ` + string(outside) + `}`, `{"remote": "share", "file": "relative/x.png"}`, `{"remote": "share", "file": ` + string(genJSON) + `, "root": "datasets"}`} {
+		if status, m, raw := h.do("POST", "/v1/uploads", body); status != 400 || errCode(m) != "invalid_request" {
+			t.Errorf("POST /v1/uploads %s = %d %s", body, status, raw)
+		}
+	}
 
 	if status, m, _ := h.do("POST", "/v1/uploads/"+jobUpload+"/retry", ""); status != 409 || errCode(m) != "conflict" {
 		t.Fatalf("retry while queued = %d", status)
@@ -260,7 +275,7 @@ func TestUploadsAPI(t *testing.T) {
 		t.Fatalf("filter by job = %v", items)
 	}
 	_, m, _ = h.do("GET", "/v1/uploads", "")
-	if items := m["items"].([]any); len(items) != 2 {
+	if items := m["items"].([]any); len(items) != 3 {
 		t.Fatalf("all uploads = %v", items)
 	}
 	if status, _, _ := h.do("GET", "/v1/uploads?state=bogus", ""); status != 400 {
