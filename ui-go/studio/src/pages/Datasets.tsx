@@ -14,7 +14,7 @@ import { Menu } from '../components/Menu';
 import { CaptionViewer } from '../components/CaptionViewer';
 import { CropStudio } from '../components/CropStudio';
 import { NextStep } from '../components/NextStep';
-import { DatasetRuns } from '../components/DatasetRuns';
+import { CardRuns, DatasetRuns, trainingOn } from '../components/DatasetRuns';
 import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Progress, useLoad } from '../components/ui';
@@ -299,6 +299,8 @@ function describe(files: File[]): string {
 function DatasetList({ server }: { server: Server }) {
   const list = useLoad(server, s => get<Items<Dataset>>(s, '/v1/datasets'), []);
   const items = list.data?.items ?? [];
+  // the GPU servers' last reports: a card shows the run training on its dataset
+  const fleet = useLoad(server, s => machines(s, true), [], 10_000);
   const [pending, setPending] = useState<File[] | null>(null);
   const drop = useDrop(setPending);
   const empty = !!list.data && !items.length;
@@ -328,7 +330,7 @@ function DatasetList({ server }: { server: Server }) {
       {items.length > 0 && (
         <ul className="ds-cards">
           {items.map(d => (
-            <DatasetCard key={d.name} server={server} d={d} />
+            <DatasetCard key={d.name} server={server} d={d} runs={trainingOn(d.name, fleet.data ?? undefined)} />
           ))}
         </ul>
       )}
@@ -349,13 +351,13 @@ function DropVeil({ children }: { children: ReactNode }) {
   );
 }
 
-function DatasetCard({ server, d }: { server: Server; d: Dataset }) {
+function DatasetCard({ server, d, runs }: { server: Server; d: Dataset; runs: ReturnType<typeof trainingOn> }) {
   const peek = useLoad(server, s => get<DatasetDetail>(s, `/v1/datasets/${enc(d.name)}?limit=4`), [d.name, d.modified]);
   const thumbs = (peek.data?.items ?? []).slice(0, 4);
   const share = d.images ? Math.min(1, d.captions / d.images) : 0;
   return (
-    <li>
-      <a className="card ds-card" href={href({ page: 'datasets', name: d.name })}>
+    <li className="card ds-card">
+      <a className="ds-card-link" href={href({ page: 'datasets', name: d.name })}>
         <span className={`ds-cover n${thumbs.length}`}>
           {thumbs.length ? thumbs.map(it => <img key={it.file} src={mediaUrl(server, joinServerPath(peek.data!.path, it.file), true)} alt="" loading="lazy" />) : <Images aria-hidden />}
         </span>
@@ -372,6 +374,7 @@ function DatasetCard({ server, d }: { server: Server; d: Dataset }) {
           <span className="muted num ds-card-meta">{!d.images ? 'Empty' : d.captions >= d.images ? 'All captioned' : `${d.captions} of ${d.images} captioned`}</span>
         </span>
       </a>
+      <CardRuns runs={runs} />
     </li>
   );
 }

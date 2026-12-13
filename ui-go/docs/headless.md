@@ -574,6 +574,13 @@ Import (on the new server):
   signed. S3-compatible remotes only (R2, Hugging Face storage buckets, S3);
   others answer 400. Works on the studio API. Code mode:
   `aitk.portable.file_link`.
+- `POST /v1/portable/jobs/{name}/files/delete?remote=` `{keys}` → `{name,
+  deleted, bytes, resume}`: deletes some of a stored run's files (keys from
+  `files`), out of its manifest first, then from the bucket. 409 while the
+  run's lease is live (its server's next sync would upload them again); a
+  key the manifest doesn't name is 404. `resume` says whether a checkpoint or
+  the final LoRA is left to continue from. Code mode:
+  `aitk.portable.delete_files`.
   Refused with 409 when the lease is held by another node and not expired
   (`force: true` takes it over), or a local job of that name exists.
   Restores the datasets (verifying sha256), rewrites `aitk://datasets/...` to

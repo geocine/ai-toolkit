@@ -1,8 +1,8 @@
-import { ArrowLeft, Camera, Check, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Trash2, Upload as UploadIcon, X } from 'lucide-react';
+import { ArrowLeft, Camera, Check, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { Confirm } from '../components/Dialog';
 import { ExportDialog } from '../components/ExportDialog';
+import { SampleViewer } from '../components/SampleViewer';
 import { LossChart } from '../components/LossChart';
 import { Callout, ErrorNote, NeedServer, Progress, Section, StatePill, useLoad } from '../components/ui';
 import {
@@ -111,13 +111,6 @@ export function RunView({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server, id]);
 
-  useEffect(() => {
-    if (!view) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setView(null);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [view]);
-
   // seed the log tail once
   useEffect(() => {
     if (!server) return;
@@ -220,7 +213,6 @@ export function RunView({ id }: { id: string }) {
     });
 
   const liveLabel = live === null ? 'Connecting' : live ? 'Live' : 'Reconnecting';
-  const prompt = view ? String(p.sample?.samples?.[view.index ?? -1]?.prompt ?? '').replaceAll('[trigger]', p.trigger_word ?? '[trigger]') : '';
 
   return (
     <>
@@ -379,27 +371,7 @@ export function RunView({ id }: { id: string }) {
 
       {exporting && <ExportDialog server={server} job={j} onClose={() => setExporting(false)} />}
 
-      {/* portalled so it sits above the shell's stacking contexts */}
-      {view &&
-        createPortal(
-          <div className="lightbox" onClick={() => setView(null)} role="dialog" aria-modal="true" aria-label={view.name}>
-            <figure className="lightbox-panel">
-              <img src={mediaUrl(server, view.path)} alt={view.name} />
-              <figcaption>
-                <div>
-                  <p className="lightbox-title">
-                    Step {view.step?.toLocaleString() ?? '?'} · prompt {view.index !== null ? view.index + 1 : '?'}
-                  </p>
-                  {prompt && <p className="lightbox-prompt">{prompt}</p>}
-                </div>
-                <button className="btn btn-ghost btn-icon" onClick={() => setView(null)} aria-label="Close">
-                  <X />
-                </button>
-              </figcaption>
-            </figure>
-          </div>,
-          document.body,
-        )}
+      {view && <SampleViewer server={server} items={byStep.flatMap(([, list]) => list)} current={view} onPick={setView} onClose={() => setView(null)} config={p.sample} trigger={p.trigger_word} />}
     </>
   );
 }

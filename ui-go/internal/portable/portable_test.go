@@ -946,3 +946,74 @@ func TestFileKind(t *testing.T) {
 		}
 	}
 }
+
+// Some of a stored run's files can be deleted once it no longer trains: out
+// of the manifest and the bucket; a live lease, an unknown key or none are
+// refused.
+func TestDeleteRunFiles(t *testing.T) {
+	ctx := context.Background()
+	shared := t.TempDir()
+	a := newNode(t, shared)
+	j := setupJob(t, a, "shared")
+	if _, err := SyncJob(ctx, j.ID, ReasonStart); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := ListRunFiles(ctx, "shared", jobName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var victim *RunFile
+	for i := range listed.Files {
+		if listed.Files[i].Kind == "optimizer" || listed.Files[i].Kind == "log" {
+			victim = &listed.Files[i]
+			break
+		}
+	}
+	if victim == nil {
+		t.Fatalf("no optimizer or log file to delete in %+v", listed.Files)
+	}
+	_, c, err := remote.Open(ctx, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a live lease: its server's next sync would put the file back
+	if err := updateManifest(ctx, c, jobName, func(m *Manifest) {
+		m.Lease = &Lease{NodeID: "elsewhere", NodeLabel: "gpu-1", ExpiresAt: time.Now().Add(time.Hour)}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeleteRunFiles(ctx, "shared", jobName, []string{victim.Key}); code(err) != v1api.CodeConflict {
+		t.Fatalf("while training: %v", err)
+	}
+	if err := updateManifest(ctx, c, jobName, func(m *Manifest) { m.Lease = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeleteRunFiles(ctx, "shared", jobName, []string{"datasets/set1/manifest.json"}); code(err) != v1api.CodeNotFound {
+		t.Fatalf("a key outside the run: %v", err)
+	}
+	if _, err := DeleteRunFiles(ctx, "shared", jobName, nil); code(err) != v1api.CodeInvalidRequest {
+		t.Fatalf("no keys: %v", err)
+	}
+	got, err := DeleteRunFiles(ctx, "shared", jobName, []string{victim.Key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Deleted) != 1 || got.Bytes != victim.Size {
+		t.Fatalf("deleted %+v, want %s (%d bytes)", got, victim.Key, victim.Size)
+	}
+	if _, err := os.Stat(filepath.Join(shared, filepath.FromSlash(victim.Key))); !os.IsNotExist(err) {
+		t.Fatalf("the object is still there: %v", err)
+	}
+	after, err := ListRunFiles(ctx, "shared", jobName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Files) != len(listed.Files)-1 {
+		t.Fatalf("%d files listed after, %d before", len(after.Files), len(listed.Files))
+	}
+	for _, f := range after.Files {
+		if f.Key == victim.Key {
+			t.Fatalf("%s is still listed", f.Name)
+		}
+	}
+}

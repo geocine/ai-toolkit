@@ -135,6 +135,7 @@ var ops = []op{
 	{"PUT", "/v1/portable/jobs/{name}/outcome", "portable", "Rate a run kept on a remote ({rating, note?}); its server may be gone", []string{"remote:string"}, "object", 200, "object"},
 	{"DELETE", "/v1/portable/jobs/{name}/outcome", "portable", "Clear the rating of a run kept on a remote", []string{"remote:string"}, "", 200, "object"},
 	{"GET", "/v1/portable/jobs/{name}/files/link", "portable", "A direct download link for one of a run's files (S3-compatible remotes; 15 minutes)", []string{"remote:string", "key:string"}, "", 200, "PortableFileLink"},
+	{"POST", "/v1/portable/jobs/{name}/files/delete", "portable", "Delete some of a stored run's files (body {keys}); 409 while it trains", []string{"remote:string"}, "object", 200, "PortableDeletedFiles"},
 	{"DELETE", "/v1/portable/jobs/{name}", "portable", "Delete a run's copy on a remote (its datasets too when unused elsewhere)", []string{"remote:string", "force:boolean"}, "", 200, "PortableDeleted"},
 
 	{"GET", "/v1/settings", "settings", "Server settings", nil, "", 200, "Settings"},
@@ -265,6 +266,7 @@ func schemas() map[string]any {
 		"PortableFiles": obj(map[string]any{"name": str(), "step": integer(), "state": str(), "links": boolean(),
 			"files": arrayOf(obj(map[string]any{"name": str(), "key": str(), "size": integer(), "step": nullable(integer()), "kind": str()}))}),
 		"PortableFileLink": obj(map[string]any{"url": str(), "filename": str(), "size": integer(), "expires_at": str()}),
+		"PortableDeletedFiles": obj(map[string]any{"name": str(), "deleted": arrayOf(str()), "bytes": integer(), "resume": boolean()}),
 		"PortableDeleted":  obj(map[string]any{"name": str(), "objects": integer(), "bytes": integer(), "datasets": arrayOf(str())}),
 		"PortableImport":   obj(map[string]any{"remote": str(), "name": str(), "gpu_ids": str(), "start": boolean(), "force": boolean()}, "remote", "name"),
 		"SyncStatus":       obj(map[string]any{"remote": strOrNull(), "last_sync_at": strOrNull(), "last_error": strOrNull(), "lease": lease}),

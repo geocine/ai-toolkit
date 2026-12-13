@@ -28,6 +28,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}", deleteRun)
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files", runFiles)
 	httpx.Handle(mux, "GET /v1/portable/jobs/{name}/files/link", runFileLink)
+	httpx.Handle(mux, "POST /v1/portable/jobs/{name}/files/delete", deleteRunFiles)
 	httpx.Handle(mux, "PUT /v1/portable/jobs/{name}/outcome", rateRun)
 	httpx.Handle(mux, "DELETE /v1/portable/jobs/{name}/outcome", rateRun)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/sync", getSync)
@@ -59,6 +60,28 @@ func deleteRun(w http.ResponseWriter, r *http.Request) {
 	}
 	force := q.Get("force") == "1" || q.Get("force") == "true"
 	out, err := portable.DeleteRemoteRun(r.Context(), name, r.PathValue("name"), force)
+	if err != nil {
+		v1api.Respond(w, r, err)
+		return
+	}
+	v1api.OK(w, out)
+}
+
+// deleteRunFiles is POST /v1/portable/jobs/{name}/files/delete?remote=
+// {keys}: deletes some of a stored run's files (409 while it trains).
+func deleteRunFiles(w http.ResponseWriter, r *http.Request) {
+	rem := r.URL.Query().Get("remote")
+	if rem == "" {
+		v1api.Fail(w, v1api.CodeInvalidRequest, "remote is required")
+		return
+	}
+	var b struct {
+		Keys []string `json:"keys"`
+	}
+	if !v1api.Decode(w, r, &b) {
+		return
+	}
+	out, err := portable.DeleteRunFiles(r.Context(), rem, r.PathValue("name"), b.Keys)
 	if err != nil {
 		v1api.Respond(w, r, err)
 		return

@@ -7507,7 +7507,12 @@ a.runs-row:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 16px;
-  height: max(560px, calc(100vh - 220px));
+  /* the page fits the window on a desktop: header, this, and the engine bar
+     under it (the page's own bottom padding shrinks to make room) */
+  height: max(520px, calc(100dvh - 220px));
+}
+.page:has(> .gen) {
+  padding-bottom: 16px;
 }
 
 /* engine off: the settings wait, dimmed; the stage carries the start */
@@ -9383,4 +9388,164 @@ a.ds-run:hover {
   flex-basis: 100%;
   margin: 0 0 4px;
   text-align: left;
+}
+
+/* run samples, full screen (components/SampleViewer.tsx) */
+.sv-step {
+  font-size: 15px;
+  font-weight: 600;
+}
+.sv-step .muted {
+  font-weight: 400;
+  color: var(--lb-text-2);
+}
+.sv-prompt {
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.sv-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--lb-line);
+}
+.sv-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sv-facts dt {
+  color: var(--lb-text-2);
+}
+.sv-facts dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sv-same {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sv-same span {
+  margin-right: auto;
+  color: var(--lb-text-2);
+}
+.lb-thumb.sv-new-step {
+  margin-left: 10px;
+}
+
+/* a dataset card: the card is the li, the link fills it, the run training on it sits below */
+.ds-card-link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.ds-card-runs {
+  display: grid;
+  gap: 8px;
+  margin: 0 14px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.ds-card-run {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ds-card-run .monitor-run-head {
+  margin: 0;
+}
+.ds-card-more {
+  justify-self: start;
+  font-size: 12px;
+}
+
+/* a stored run's files as folders (components/RunFileExplorer.tsx) */
+.fx-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fx-bar > span {
+  margin-right: auto;
+  font-size: 13px;
+}
+.fx-tree,
+.fx-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fx-tree {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.fx-folder + .fx-folder {
+  border-top: 1px solid var(--border);
+}
+.fx-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface-2);
+}
+.fx-folder-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.fx-folder-toggle svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-3);
+}
+.fx-folder-name {
+  font-weight: 600;
+}
+.fx-folder-toggle .muted {
+  margin-left: auto;
+}
+.fx-files {
+  max-height: 360px;
+  overflow: auto;
+}
+.fx-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 36px;
+  border-top: 1px solid var(--border);
+}
+.fx-file.fx-new-step {
+  border-top-color: var(--border-strong);
+}
+.fx-file-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.fx-file.is-final .run-file-name {
+  font-weight: 600;
 }

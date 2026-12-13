@@ -354,6 +354,9 @@ var Ops = []Op{
 	{Group: "portable", Name: "file_link", Method: "GET", Path: "/v1/portable/jobs/{name}/files/link", Result: "PortableFileLink",
 		Doc:    "A direct download link for one of a run's files, straight from the bucket (S3-compatible remotes: R2, Hugging Face storage buckets, S3). Anyone with the URL can download the file until expires_at (15 minutes), so hand it only to the person asking.",
 		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name"), p("key", "string", "query", "PortableFiles.files[].key")}},
+	{Group: "portable", Name: "delete_files", Method: "POST", Path: "/v1/portable/jobs/{name}/files/delete", Result: "PortableDeletedFiles",
+		Doc:    "Delete some of a run's files on a remote (keys from portable.files), to free space: old samples, a checkpoint, the optimizer state. Refused (409) while the run trains, since its next sync would upload them again. resume says whether the run can still be continued (a checkpoint or its final LoRA is left); deleting optimizer.pt only makes a continued run restart its optimizer.",
+		Params: []Param{p("name", "string", "path", "the run's name"), p("remote", "string", "query", "remote id or name"), p("keys", "string[]", "body", "PortableFiles.files[].key, one or more")}},
 	{Group: "portable", Name: "import", Method: "POST", Path: "/v1/portable/import", Result: "Job",
 		Doc: "Import a portable job from a remote and (with start) continue it here.",
 		Params: []Param{p("remote", "string", "body", ""), p("name", "string", "body", "job name on the remote"),
@@ -645,6 +648,7 @@ type PortableDeleted = { name: string; objects: number; bytes: number; /** datas
 type PortableFile = { name: string; key: string; size: number; step: number | null; kind: "lora" | "checkpoint" | "optimizer" | "sample" | "log" | "config" | "other" };
 type PortableFiles = { name: string; step: number; state: string; files: PortableFile[]; /** the remote hands out direct download links (portable.file_link) */ links: boolean };
 type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
+type PortableDeletedFiles = { name: string; deleted: string[]; bytes: number; resume: boolean };
 type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[]; chosen: Chosen | null; outcome: Outcome | null; dataset_files: number };
 type Outcome = { rating: "great" | "okay" | "poor"; note?: string; at: number };
 /** The vault: state open (encrypting), sealed (its key is missing or wrong: secrets can't be read) or off (a GPU server). key_source env is AITK_VAULT_KEY, kept outside the data; file is key_file, beside the data. */

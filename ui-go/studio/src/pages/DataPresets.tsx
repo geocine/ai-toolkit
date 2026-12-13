@@ -1,3 +1,4 @@
+import { RunFileExplorer } from '../components/RunFileExplorer';
 import { ArrowRight, Archive, ChevronDown, ChevronRight, Download, FileArchive, Pause, Play, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { Confirm } from '../components/Dialog';
@@ -13,9 +14,6 @@ import {
   type Items,
   type LibraryBundle,
   type PortableDeleted,
-  type PortableFile,
-  type PortableFileLink,
-  type PortableFiles,
   type PortableJob,
   type Remote,
   type Server,
@@ -376,7 +374,7 @@ export function DataPresets({
                           }}
                         />
                       )}
-                      <RunFilesList server={server} remote={remote} name={j.name} />
+                      <RunFileExplorer server={server} remote={remote} name={j.name} training={live(j)} onChanged={runs.reload} />
                     </>
                   )}
                 </li>
@@ -409,98 +407,6 @@ export function DataPresets({
         </Confirm>
       )}
     </>
-  );
-}
-
-const kindLabel = (f: PortableFile) => {
-  const at = f.step != null ? ` · step ${f.step.toLocaleString()}` : '';
-  switch (f.kind) {
-    case 'lora':
-      return 'Finished LoRA';
-    case 'checkpoint':
-      return `Checkpoint${at}`;
-    case 'sample':
-      return `Sample${at}`;
-    case 'optimizer':
-      return 'Optimizer state';
-    case 'log':
-      return 'Log';
-    case 'config':
-      return 'Config';
-    default:
-      return 'File';
-  }
-};
-
-const fileName = (n: string) => n.split('/').pop() ?? n;
-const extra = (f: PortableFile) => f.kind === 'optimizer' || f.kind === 'log' || f.kind === 'config';
-
-/** A run's files on the remote, each downloaded straight from the bucket (a 15-minute link). */
-function RunFilesList({ server, remote, name }: { server: Server; remote: string; name: string }) {
-  const base = `/v1/portable/jobs/${encodeURIComponent(name)}/files`;
-  const q = `remote=${encodeURIComponent(remote)}`;
-  const files = useLoad(server, s => get<PortableFiles>(s, `${base}?${q}`), [remote, name]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [allSamples, setAllSamples] = useState(false);
-
-  const download = async (f: PortableFile) => {
-    setBusy(f.key);
-    setError(null);
-    try {
-      const l = await get<PortableFileLink>(server, `${base}/link?${q}&key=${encodeURIComponent(f.key)}`);
-      // the bucket answers with Content-Disposition: attachment, so this downloads
-      const a = document.createElement('a');
-      a.href = l.url;
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const list = files.data?.files ?? [];
-  const samples = list.filter(f => f.kind === 'sample');
-  const shownSamples = allSamples ? samples : samples.slice(-4);
-  const shown = [...list.filter(f => f.kind !== 'sample' && !extra(f)), ...shownSamples, ...list.filter(extra)];
-  return (
-    <div className="run-files">
-      <ErrorNote error={files.error} />
-      <ErrorNote error={error} />
-      {files.data && !files.data.links && (
-        <p className="quiet-note">{remote} can't hand out download links. Use a Cloudflare R2, Hugging Face storage bucket or S3 remote, or get the files from its own console.</p>
-      )}
-      {files.data && !list.length && <p className="quiet-note">No files synced yet.</p>}
-      {shown.length > 0 && (
-        <ul className="run-file-list">
-          {shown.map(f => (
-            <li key={f.key} className={f.kind === 'lora' ? 'run-file is-final' : 'run-file'}>
-              <div className="run-file-main">
-                <span className="run-file-name ellipsis" title={f.name}>
-                  {fileName(f.name)}
-                </span>
-                <span className="run-file-meta num">
-                  {kindLabel(f)} · {bytes(f.size)}
-                </span>
-              </div>
-              <button className={f.kind === 'lora' ? 'btn btn-sm btn-primary' : 'btn btn-sm'} disabled={!files.data?.links || busy === f.key} onClick={() => download(f)}>
-                <Download />
-                {busy === f.key ? 'Getting link…' : 'Download'}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {samples.length > shownSamples.length && (
-        <button type="button" className="link run-files-more" onClick={() => setAllSamples(true)}>
-          Show all {samples.length} samples
-        </button>
-      )}
-    </div>
   );
 }
 

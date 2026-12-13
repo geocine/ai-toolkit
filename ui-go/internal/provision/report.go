@@ -32,13 +32,15 @@ type Report struct {
 
 // ReportRun is one job as the server listed it.
 type ReportRun struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Type       string  `json:"type"`
-	State      string  `json:"state"`
-	Info       string  `json:"info"`
-	Step       int     `json:"step"`
-	TotalSteps *int    `json:"total_steps"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	State      string `json:"state"`
+	Info       string `json:"info"`
+	Step       int    `json:"step"`
+	TotalSteps *int   `json:"total_steps"`
+	// the trainer's speed as it prints it, e.g. "2.85 sec/iter"
+	Speed      string  `json:"speed"`
 	UpdatedAt  string  `json:"updated_at"`
 	SyncRemote *string `json:"sync_remote"`
 	// the newest checkpoint file, when there is one
@@ -139,6 +141,7 @@ func fetchReport(ctx context.Context, id, token string) (*Report, error) {
 			Info       string `json:"info"`
 			Step       int    `json:"step"`
 			TotalSteps *int   `json:"total_steps"`
+			Speed      string `json:"speed"`
 			UpdatedAt  string `json:"updated_at"`
 			Policy     struct {
 				SyncRemote *string `json:"sync_remote"`
@@ -163,7 +166,7 @@ func fetchReport(ctx context.Context, id, token string) (*Report, error) {
 	rep := &Report{Runs: []ReportRun{}}
 	for _, j := range jobs.Items {
 		run := ReportRun{ID: j.ID, Name: j.Name, Type: j.Type, State: j.State, Info: Clip(j.Info, 300), Step: j.Step,
-			TotalSteps: j.TotalSteps, UpdatedAt: j.UpdatedAt, SyncRemote: j.Policy.SyncRemote}
+			TotalSteps: j.TotalSteps, Speed: j.Speed, UpdatedAt: j.UpdatedAt, SyncRemote: j.Policy.SyncRemote}
 		run.Datasets = []string{}
 		for _, p := range j.Config.Config.Process {
 			for _, d := range p.Datasets {
