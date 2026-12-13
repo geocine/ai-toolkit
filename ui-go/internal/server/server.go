@@ -10,6 +10,7 @@ import (
 	"github.com/geocine/aitoolkit/handlers/system"
 	"github.com/geocine/aitoolkit/handlers/v1"
 	"github.com/geocine/aitoolkit/handlers/v1auth"
+	"github.com/geocine/aitoolkit/handlers/v1collection"
 	"github.com/geocine/aitoolkit/handlers/v1images"
 	"github.com/geocine/aitoolkit/handlers/v1machines"
 	"github.com/geocine/aitoolkit/handlers/v1portable"
@@ -34,6 +35,7 @@ func NewMux() *http.ServeMux {
 	v1.Register(mux)
 	v1remotes.Register(mux)
 	v1portable.Register(mux)
+	v1collection.Register(mux)
 	v1templates.Register(mux)
 	v1unattended.Register(mux)
 	v1machines.Register(mux)

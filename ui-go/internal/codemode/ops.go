@@ -372,7 +372,60 @@ var Ops = []Op{
 		Params: []Param{p("remote", "string", "body", ""), p("name", "string", "body", "job name on the remote"),
 			opt("gpu_ids", "string", "body", ""), opt("start", "boolean", "body", ""),
 			opt("force", "boolean", "body", "take over a lease another live server holds")}},
-
+	// the LoRA collection, its gallery and stacks, kept on a remote
+	{Group: "collection", Name: "list", Method: "GET", Path: "/v1/collection/loras", Result: "Items<CollectionLora>",
+		Doc:    "The LoRA collection on a remote, newest first: each LoRA's card (name, description, usage, trigger words, strength, base model), its file (sha256 and a signed url for files.fetch on a GPU server) and its samples (gallery items, cover first).",
+		Params: []Param{p("remote", "string", "query", "remote id or name")}},
+	{Group: "collection", Name: "get", Method: "GET", Path: "/v1/collection/loras/{id}", Result: "CollectionLora", Doc: "One LoRA of the collection.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "add", Method: "POST", Path: "/v1/collection/loras", Result: "CollectionLora",
+		Doc:    "Copy a LoRA already on the remote into the collection: a run's LoRA or checkpoint (run + key from portable.files; samples brings run samples along into the gallery), or any .safetensors key (a merge a GPU server uploaded with uploads.create; delete_source removes it after).",
+		Params: []Param{p("remote", "string", "body", ""), p("key", "string", "body", "the .safetensors key on the remote"), opt("run", "string", "body", "the run it belongs to"),
+			opt("name", "string", "body", "defaults to the file name"), opt("description", "string", "body", ""), opt("usage", "string", "body", "how to use it"),
+			opt("trigger_words", "string[]", "body", ""), opt("strength", "number", "body", "suggested strength, default 1"), opt("base_model", "string", "body", ""),
+			opt("samples", "{ key: string; prompt: string; negative?: string; seed?: number; width?: number; height?: number; settings?: unknown }[]", "body", "run samples (portable.files kind sample)"),
+			opt("from", "string[]", "body", "for a merge: the collection LoRAs it was made of"), opt("delete_source", "boolean", "body", "")}},
+	{Group: "collection", Name: "update", Method: "PATCH", Path: "/v1/collection/loras/{id}", Result: "CollectionLora", Doc: "Rename a LoRA or change its card; only the fields given change.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", ""), opt("name", "string", "body", ""), opt("description", "string", "body", ""), opt("usage", "string", "body", ""),
+			opt("trigger_words", "string[]", "body", ""), opt("strength", "number", "body", ""), opt("base_model", "string", "body", "")}},
+	{Group: "collection", Name: "delete", Method: "DELETE", Path: "/v1/collection/loras/{id}", Result: "void", Doc: "Delete a LoRA and its file. Its samples stay in the gallery.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "addSamples", Method: "POST", Path: "/v1/collection/loras/{id}/samples", Result: "CollectionLora", Doc: "Make gallery items samples of a LoRA.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", ""), p("ids", "string[]", "body", "gallery item ids")}},
+	{Group: "collection", Name: "removeSample", Method: "DELETE", Path: "/v1/collection/loras/{id}/samples/{sid}", Result: "CollectionLora", Doc: "Take a sample off a LoRA; the image stays in the gallery.",
+		Params: []Param{p("id", "string", "path", ""), p("sid", "string", "path", "gallery item id"), p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "coverSample", Method: "POST", Path: "/v1/collection/loras/{id}/samples/{sid}/cover", Result: "CollectionLora", Doc: "Make a sample the LoRA's cover (first).",
+		Params: []Param{p("id", "string", "path", ""), p("sid", "string", "path", ""), p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "startUpload", Method: "POST", Path: "/v1/collection/uploads", Result: "CollectionUpload",
+		Doc:    "Start uploading a .safetensors LoRA from the browser in chunks (PUT ?offset=), then collection.finishUpload. Agents with the file on a GPU server use uploads.create and collection.add instead.",
+		Params: []Param{p("remote", "string", "body", ""), p("name", "string", "body", "file name"), p("size", "number", "body", "bytes")}},
+	{Group: "collection", Name: "finishUpload", Method: "POST", Path: "/v1/collection/uploads/{id}/finish", Result: "CollectionLora", Doc: "Put a complete upload in the collection.",
+		Params: []Param{p("id", "string", "path", ""), opt("name", "string", "body", ""), opt("description", "string", "body", ""), opt("usage", "string", "body", ""),
+			opt("trigger_words", "string[]", "body", ""), opt("strength", "number", "body", ""), opt("base_model", "string", "body", "")}},
+	{Group: "collection", Name: "cancelUpload", Method: "DELETE", Path: "/v1/collection/uploads/{id}", Result: "void", Doc: "Drop an unfinished upload.",
+		Params: []Param{p("id", "string", "path", "")}},
+	{Group: "collection", Name: "gallery", Method: "GET", Path: "/v1/collection/gallery", Result: "Items<GalleryItem>",
+		Doc:    "Every image kept in the gallery, newest first, with how it was made (prompt, seed, size, model, LoRAs, the full settings) and a signed url; lora: only that LoRA's samples.",
+		Params: []Param{p("remote", "string", "query", ""), opt("lora", "string", "query", "a collection LoRA id")}},
+	{Group: "collection", Name: "addImage", Method: "POST", Path: "/v1/collection/gallery", Result: "GalleryItem",
+		Doc:    "Keep an image (or video) in the gallery, with how it was made; lora also makes it that LoRA's sample. 16 MiB of base64 at most.",
+		Params: []Param{p("remote", "string", "query", ""), opt("lora", "string", "query", ""), p("data_base64", "string", "body", "the file"), p("ext", "string", "body", ".png, .jpg, .webp, .gif, .mp4 or .webm"),
+			opt("item", "Partial<GalleryItem>", "body", "prompt, negative, seed, width, height, steps, guidance, model, loras, settings, from")}},
+	{Group: "collection", Name: "addRunSamples", Method: "POST", Path: "/v1/collection/gallery/from-run", Result: "Items<GalleryItem>", Doc: "Copy a run's samples into the gallery (with lora, as its samples).",
+		Params: []Param{p("remote", "string", "query", ""), p("run", "string", "body", ""),
+			p("samples", "{ key: string; prompt: string; negative?: string; seed?: number; width?: number; height?: number; settings?: unknown }[]", "body", "portable.files kind sample"), opt("lora", "string", "body", "")}},
+	{Group: "collection", Name: "updateImage", Method: "PATCH", Path: "/v1/collection/gallery/{id}", Result: "GalleryItem", Doc: "Change a gallery image's prompt or negative prompt.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", ""), opt("prompt", "string", "body", ""), opt("negative", "string", "body", "")}},
+	{Group: "collection", Name: "deleteImage", Method: "DELETE", Path: "/v1/collection/gallery/{id}", Result: "void", Doc: "Delete an image from the gallery and the LoRAs showing it.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "stacks", Method: "GET", Path: "/v1/collection/stacks", Result: "Items<CollectionStack>", Doc: "Saved combinations of collection LoRAs and strengths.",
+		Params: []Param{p("remote", "string", "query", "")}},
+	{Group: "collection", Name: "createStack", Method: "POST", Path: "/v1/collection/stacks", Result: "CollectionStack", Doc: "Save a combination of collection LoRAs and strengths.",
+		Params: []Param{p("remote", "string", "query", ""), p("name", "string", "body", ""), opt("description", "string", "body", ""), p("items", "{ id: string; strength: number }[]", "body", "collection LoRA ids")}},
+	{Group: "collection", Name: "updateStack", Method: "PUT", Path: "/v1/collection/stacks/{id}", Result: "CollectionStack", Doc: "Replace a stack.",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", ""), p("name", "string", "body", ""), opt("description", "string", "body", ""), p("items", "{ id: string; strength: number }[]", "body", "")}},
+	{Group: "collection", Name: "deleteStack", Method: "DELETE", Path: "/v1/collection/stacks/{id}", Result: "void", Doc: "Delete a stack (its LoRAs stay).",
+		Params: []Param{p("id", "string", "path", ""), p("remote", "string", "query", "")}},
 	// events
 	{Group: "events", Name: "list", Method: "GET", Path: "/v1/events", Result: "EventPage", Doc: "Events after a cursor (oldest first).",
 		Params: []Param{opt("after", "number", "query", "last event id seen"), opt("job_id", "string", "query", ""),
@@ -660,6 +713,10 @@ type PortableFiles = { name: string; step: number; state: string; files: Portabl
 type PortableRunView = { name: string; state: string; step: number; total_steps: number | null; config: JobConfig; datasets: string[]; updated_at: string; training: boolean; training_on: string; samples: { key: string; name: string; size: number; step: number | null; index: number | null; /** straight from the bucket for 6 hours */ url?: string }[]; chosen: Chosen | null; outcome: Outcome | null; links: boolean; has_loss: boolean; has_log: boolean };
 type PortableFileLink = { url: string; filename: string; size: number; expires_at: string };
 type PortableDeletedFiles = { name: string; deleted: string[]; bytes: number; resume: boolean };
+type GalleryItem = { id: string; key: string; size: number; kind: "image" | "video"; prompt: string; negative?: string; seed?: number; width?: number; height?: number; steps?: number; guidance?: number; /** base model */ model?: string; loras?: { id?: string; name: string; strength: number }[]; /** the whole generation request, to make it again */ settings?: unknown; from: "generate" | "run" | "upload"; run?: string; step?: number; /** collection LoRAs showing it as a sample */ lora_ids: string[]; created_at: string; /** signed, 6 hours */ url?: string };
+type CollectionLora = { id: string; name: string; description: string; usage: string; trigger_words: string[]; strength: number; base_model: string; file: { key: string; size: number; sha256: string; /** signed, 6 hours: files.fetch it onto a GPU server as loras/<name>.safetensors */ url?: string }; source: { kind: "run" | "upload" | "merge" | "key"; run?: string; step?: number; key?: string; from?: string[] }; samples: GalleryItem[]; created_at: string; updated_at: string };
+type CollectionStack = { id: string; name: string; description: string; items: { id: string; strength: number }[]; created_at: string; updated_at: string };
+type CollectionUpload = { id: string; remote: string; name: string; size: number; offset: number; started_at: string };
 type PortableJob = { name: string; step: number; state: string; lease: Lease; updated_at: string; datasets: string[]; chosen: Chosen | null; outcome: Outcome | null; dataset_files: number };
 type Outcome = { rating: "great" | "okay" | "poor"; note?: string; at: number };
 /** The vault: state open (encrypting), sealed (its key is missing or wrong: secrets can't be read) or off (a GPU server). key_source env is AITK_VAULT_KEY, kept outside the data; file is key_file, beside the data. */

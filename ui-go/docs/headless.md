@@ -1377,6 +1377,49 @@ const check = await aitk.images.check({ image: rec.choice.image, offer: ref, mod
 return { ok: check.ok, launch_ref: check.launch_ref, disk_gb: check.need?.disk_gb, checks: check.checks };
 ```
 
+## LoRA collection
+
+LoRAs kept on a remote apart from the runs that made them, a gallery of
+images with how each was made, and stacks of LoRAs used together. Every
+route takes `?remote=` (an id or name); the studio's Collection page uses the
+default sync remote. MCP: the `collection` group.
+
+On the remote, one JSON record per LoRA, image and stack, so two edits never
+overwrite each other's records:
+
+```
+collection/loras/<id>/card.json          name, description, usage, trigger_words, strength, base_model, file {key, size, sha256}, source, samples
+collection/loras/<id>/model.safetensors
+collection/gallery/<id>.<ext>            an image or video
+collection/gallery/<id>.json             prompt, negative, seed, size, steps, guidance, model, loras, settings (the whole request), from, lora_ids
+collection/stacks/<id>.json              name, description, items [{id, strength}]
+```
+
+- `GET /v1/collection/loras` → `{items: Card[]}` with signed links (6 h) for
+  the file and samples. A GPU server pulls a LoRA with `files.fetch` from
+  `file.url`, checking `file.sha256`.
+- `POST /v1/collection/loras {remote, key, run?, name?, …, samples?, from?, delete_source?}`
+  → 201 Card: copies a `.safetensors` key on the remote into the collection.
+  With `run`, the key must be that run's LoRA or checkpoint (`portable.files`)
+  and `samples` brings run samples along into the gallery.
+- `PATCH /v1/collection/loras/{id}`: rename or change the card. The id never
+  changes; the name is what a GPU server saves the file as.
+- `DELETE /v1/collection/loras/{id}`: the file and card. Its samples stay in
+  the gallery; stacks keep the id and show it as missing.
+- `POST /v1/collection/loras/{id}/samples {ids}`, `DELETE …/samples/{sid}`,
+  `POST …/samples/{sid}/cover`: a LoRA's samples are gallery items.
+- Upload from a browser: `POST /v1/collection/uploads {remote, name, size}`,
+  `PUT /v1/collection/uploads/{id}?offset=` (raw chunks, in order), then
+  `POST /v1/collection/uploads/{id}/finish {name?, description?, …}` → Card.
+  Unfinished uploads are dropped after a day or a studio restart.
+- `GET /v1/collection/gallery?lora=` → `{items: Item[]}`, newest first.
+  `POST /v1/collection/gallery?lora=` stores one image: multipart `file` +
+  `meta` (an Item as JSON), or JSON `{data_base64, ext, item}`.
+  `POST /v1/collection/gallery/from-run {run, samples, lora?}` copies run
+  samples. `PATCH` / `DELETE /v1/collection/gallery/{id}`.
+- `GET /v1/collection/stacks`, `POST`, `PUT /{id}`, `DELETE /{id}`.
+- `GET /v1/collection/raw?key=`: what `<img>` loads (a redirect to the signed
+  link, or the file through the studio for a remote without links).
 ## MCP (code mode)
 
 `/mcp` speaks MCP over Streamable HTTP (same bearer auth). With

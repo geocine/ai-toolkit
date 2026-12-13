@@ -20,6 +20,8 @@ var notOps = map[string]string{
 
 	"GET /v1/media/img/{path...}":            "what <img> tags load without a token; agents read the same files with files.readText or hand them on with files.link",
 	"GET /v1/media/files/{path...}":          "a browser download; agents use files.link (or files.readText) on the same file",
+	"GET /v1/collection/raw":                 "what <img> tags load for a collection image; agents use the signed url collection.gallery returns",
+	"PUT /v1/collection/uploads/{id}":        "a browser's raw upload chunk; agents put a LoRA on the remote with uploads.create from a GPU server, then collection.add",
 	"GET /v1/portable/jobs/{name}/files/raw": "what <img> tags and browser downloads load for a run kept on a remote; agents use portable.file_link on the same file",
 	"GET /v1/media/art/{path...}":            "an audio file's cover for an <img> tag; agents read the audio itself with files.link",
 	"GET /v1/inference/stream/{request_id}":  "a generation's progress stream never ends inside one sandboxed call; inference.generate with wait: true returns the result",

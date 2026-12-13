@@ -1,0 +1,162 @@
+package collection
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/state"
+)
+
+func setup(t *testing.T) (context.Context, string) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := state.Open(filepath.Join(root, "aitk_go.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { state.DB.Close() })
+	shared := filepath.Join(root, "bucket")
+	cfg, _ := json.Marshal(map[string]string{"path": shared})
+	if _, err := remote.Create(ctx, "shared", "fs", cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, shared
+}
+
+func writeObj(t *testing.T, shared, key string, data []byte) {
+	t.Helper()
+	p := filepath.Join(shared, filepath.FromSlash(key))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCollection(t *testing.T) {
+	ctx, shared := setup(t)
+	weights := []byte("lora weights")
+	writeObj(t, shared, "training/merged/out.safetensors", weights)
+
+	// a key on the remote into the collection
+	card, err := Add(ctx, AddRequest{Remote: "shared", Key: "training/merged/out.safetensors", Name: "My Style", Triggers: []string{" ohwx ", ""}, DeleteSource: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(weights)
+	if card.Name != "My Style" || card.File.SHA256 != hex.EncodeToString(sum[:]) || card.File.Size != int64(len(weights)) || len(card.Triggers) != 1 || card.Triggers[0] != "ohwx" || card.Strength != 1 {
+		t.Fatalf("card: %+v", card)
+	}
+	if _, err := os.Stat(filepath.Join(shared, "training", "merged", "out.safetensors")); !os.IsNotExist(err) {
+		t.Fatal("delete_source left the upload")
+	}
+	if _, err := Add(ctx, AddRequest{Remote: "shared", Key: card.File.Key}); err == nil {
+		t.Fatal("a collection file was added again")
+	}
+
+	// a gallery image with its settings, as a sample of the LoRA
+	img := filepath.Join(t.TempDir(), "a.png")
+	os.WriteFile(img, []byte("png"), 0o644)
+	seed := int64(42)
+	it, err := AddItem(ctx, "shared", NewItem{Local: img, Ext: ".png", Item: Item{Prompt: "a cat", Seed: &seed, Settings: json.RawMessage(`{"steps":9}`), From: "generate"}}, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := AddItem(ctx, "shared", NewItem{Local: img, Ext: ".png", Item: Item{Prompt: "a dog"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddItem(ctx, "shared", NewItem{Local: img, Ext: ".exe"}, ""); err == nil {
+		t.Fatal("an .exe went into the gallery")
+	}
+	all, err := Gallery(ctx, "shared", "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("gallery: %d %v", len(all), err)
+	}
+	mine, _ := Gallery(ctx, "shared", card.ID)
+	var settings bytes.Buffer
+	if len(mine) == 1 {
+		json.Compact(&settings, mine[0].Settings)
+	}
+	if len(mine) != 1 || mine[0].ID != it.ID || settings.String() != `{"steps":9}` {
+		t.Fatalf("the LoRA's samples: %+v", mine)
+	}
+	if card, err = LinkSamples(ctx, "shared", card.ID, []string{other.ID}); err != nil || len(card.Samples) != 2 {
+		t.Fatalf("link: %+v %v", card, err)
+	}
+	if card, err = CoverSample(ctx, "shared", card.ID, other.ID); err != nil || card.Samples[0].ID != other.ID {
+		t.Fatalf("cover: %+v %v", card, err)
+	}
+	p := "a black cat"
+	if _, err := UpdateItem(ctx, "shared", it.ID, ItemEdit{Prompt: &p}); err != nil {
+		t.Fatal(err)
+	}
+	if card, _ = Get(ctx, "shared", card.ID); card.Samples[1].Prompt != p {
+		t.Fatalf("the card's copy of the sample: %+v", card.Samples[1])
+	}
+	if card, err = UnlinkSample(ctx, "shared", card.ID, other.ID); err != nil || len(card.Samples) != 1 {
+		t.Fatalf("unlink: %v", err)
+	}
+
+	// rename
+	name := "My Style v2"
+	if card, err = Update(ctx, "shared", card.ID, Edit{Name: &name}); err != nil || card.Name != name {
+		t.Fatalf("rename: %v", err)
+	}
+
+	// stacks
+	st, err := SaveStack(ctx, "shared", "", StackInput{Name: "combo", Items: []StackItem{{ID: card.ID, Strength: 0.8}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveStack(ctx, "shared", st.ID, StackInput{Name: "combo 2", Items: st.Items}); err != nil {
+		t.Fatal(err)
+	}
+	if stacks, _ := ListStacks(ctx, "shared"); len(stacks) != 1 || stacks[0].Name != "combo 2" {
+		t.Fatalf("stacks: %+v", stacks)
+	}
+
+	// an upload from the browser, in two chunks
+	data := []byte("uploaded lora file")
+	u, err := StartUpload(ctx, "shared", "up.safetensors", int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PutChunk(u.ID, 5, bytes.NewReader(data)); err == nil {
+		t.Fatal("a chunk at the wrong offset was taken")
+	}
+	PutChunk(u.ID, 0, bytes.NewReader(data[:7]))
+	if _, err := FinishUpload(ctx, u.ID, FinishRequest{}); err == nil {
+		t.Fatal("an incomplete upload finished")
+	}
+	PutChunk(u.ID, 7, bytes.NewReader(data[7:]))
+	up, err := FinishUpload(ctx, u.ID, FinishRequest{Description: "d"})
+	if err != nil || up.Name != "up" || up.Source.Kind != "upload" || up.File.Size != int64(len(data)) {
+		t.Fatalf("upload: %+v %v", up, err)
+	}
+	if loras, _ := List(ctx, "shared"); len(loras) != 2 {
+		t.Fatalf("list: %d", len(loras))
+	}
+
+	// deleting the LoRA keeps its samples in the gallery, unmarked
+	if err := Delete(ctx, "shared", card.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := Gallery(ctx, "shared", ""); len(left) != 2 || len(left[0].LoRAIDs)+len(left[1].LoRAIDs) != 0 {
+		t.Fatalf("after delete: %+v", left)
+	}
+	if err := DeleteItem(ctx, "shared", it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteStack(ctx, "shared", st.ID); err != nil {
+		t.Fatal(err)
+	}
+}
