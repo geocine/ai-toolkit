@@ -7726,6 +7726,68 @@ a.runs-row:hover {
   display: flex;
 }
 
+/* Generate: size presets and prompt Enhance */
+.gen-ratios,
+.gen-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gen-sizes {
+  margin-top: 4px;
+}
+
+.gen-ratio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2, inherit);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.gen-ratio:hover {
+  border-color: var(--border-strong);
+}
+
+.gen-ratio.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.gen-ratio-box {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.gen-enhance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gen-enhance .select {
+  width: auto;
+}
+
+.gen-enhance-error {
+  margin-top: 4px;
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+}
+
 /* Back up: tick results, then upload them to storage */
 .gen-thumb.is-picked {
   border-color: var(--accent);

@@ -136,6 +136,66 @@ function Num({ label, value, onChange, min, max, step, hint }: { label: string; 
   );
 }
 
+// Size presets: a ratio at about this many megapixels, both sides a multiple of 32
+const RATIOS: [number, number][] = [
+  [1, 1],
+  [4, 5],
+  [3, 4],
+  [2, 3],
+  [9, 16],
+  [5, 4],
+  [4, 3],
+  [3, 2],
+  [16, 9],
+  [21, 9],
+];
+const SIZES = [0.5, 1, 1.5, 2];
+function sizeFor([rw, rh]: [number, number], mp: number): [number, number] {
+  const area = mp * 1024 * 1024;
+  const w = Math.sqrt((area * rw) / rh);
+  const snap = (n: number) => Math.max(256, Math.round(n / 32) * 32);
+  return [snap(w), snap(area / w)];
+}
+
+function SizePicker({ width, height, onPick }: { width: number; height: number; onPick: (w: number, h: number) => void }) {
+  const mp = SIZES.reduce((best, m) => (Math.abs(m - (width * height) / 1048576) < Math.abs(best - (width * height) / 1048576) ? m : best), 1);
+  const on = RATIOS.find(r => Math.abs(width / height - r[0] / r[1]) < 0.02);
+  return (
+    <div className="field">
+      <span>Size</span>
+      <div className="gen-ratios" role="group" aria-label="Aspect ratio">
+        {RATIOS.map(r => {
+          const [w, h] = sizeFor(r, mp);
+          const active = on === r;
+          return (
+            <button
+              key={r.join(':')}
+              type="button"
+              className={`gen-ratio${active ? ' is-on' : ''}`}
+              title={`${w} × ${h}`}
+              aria-pressed={active}
+              onClick={() => onPick(w, h)}
+            >
+              <span className="gen-ratio-box" style={{ width: r[0] >= r[1] ? 14 : (14 * r[0]) / r[1], height: r[0] >= r[1] ? (14 * r[1]) / r[0] : 14 }} />
+              {r[0]}:{r[1]}
+            </button>
+          );
+        })}
+      </div>
+      <div className="gen-sizes" role="group" aria-label="Megapixels">
+        {SIZES.map(m => {
+          const [w, h] = sizeFor(on ?? [width, height], m);
+          return (
+            <button key={m} type="button" className={`gen-ratio${m === mp ? ' is-on' : ''}`} title={`${w} × ${h}`} onClick={() => onPick(w, h)}>
+              {m} MP
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void }) {
   const persisted = useMemo(() => load(server), [server]);
 
@@ -592,6 +652,36 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
     if (failed.length) setError(`Backing up to ${rem.name} failed for ${failed.join('; ')}`);
   };
 
+  // ---- Enhance: a small model on the GPU server rewrites the prompt (ui_scripts/enhance_prompt.py) ----
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhanceStyle, setEnhanceStyle] = useState<'detailed' | 'faithful'>('detailed');
+  const [beforeEnhance, setBeforeEnhance] = useState<string | null>(null);
+  const [enhanceError, setEnhanceError] = useState<string | null>(null);
+  const enhance = async () => {
+    const prompt = String(sample.prompt ?? '').trim();
+    if (!prompt) return;
+    setEnhancing(true);
+    setEnhanceError(null);
+    try {
+      const r = await post<{ ok: boolean; result: { prompt?: string } | null; stderr: string; error?: string; timedOut: boolean }>(server, '/v1/scripts', {
+        script: 'enhance_prompt.py',
+        args: { prompt, style: enhanceStyle, hint: entry?.label ?? arch },
+      });
+      const next = r.result?.prompt;
+      if (!r.ok || !next) {
+        const tail = (r.stderr || '').trim().split('\n').slice(-2).join(' ');
+        throw new Error(r.error || tail || 'the enhancer returned nothing');
+      }
+      setBeforeEnhance(prompt);
+      setSample(s => ({ ...s, prompt: next }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setEnhanceError(/unknown script/i.test(msg) ? 'This GPU server is older than the Enhance button: rent a new one, or update its image, to use it.' : msg);
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
   const modality = entry?.modality ?? 'image';
   const vram = health?.vram ? `${bytes(health.vram.used)} / ${bytes(health.vram.total)}` : null;
   const engineLine = ready
@@ -1023,15 +1113,47 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                   );
                 })
               ) : (
-                <label className="field">
+                <div className="field">
                   <span>Prompt</span>
                   <textarea
+                    aria-label="Prompt"
                     rows={5}
                     value={sample.prompt ?? ''}
                     placeholder={modality === 'audio' ? 'song description, lyrics, bpm…' : 'describe what to generate'}
                     onChange={e => setSample(s => ({ ...s, prompt: e.target.value }))}
                   />
-                </label>
+                  {modality !== 'audio' && (
+                    <span className="gen-enhance">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={enhancing || !String(sample.prompt ?? '').trim()}
+                        onClick={enhance}
+                        title="Rewrite the prompt with a small model on this GPU server. The first time downloads it (about 3.5 GB)."
+                      >
+                        {enhancing ? <Loader2 className="spin" /> : <Sparkles />}
+                        {enhancing ? 'Enhancing…' : 'Enhance'}
+                      </button>
+                      <Select value={enhanceStyle} onChange={e => setEnhanceStyle(e.target.value as 'detailed' | 'faithful')} aria-label="Enhance style">
+                        <option value="detailed">Add detail</option>
+                        <option value="faithful">Keep it close</option>
+                      </Select>
+                      {beforeEnhance !== null && !enhancing && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => {
+                            setSample(s => ({ ...s, prompt: beforeEnhance }));
+                            setBeforeEnhance(null);
+                          }}
+                        >
+                          Undo
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  {enhanceError && <span className="gen-enhance-error">{enhanceError}</span>}
+                </div>
               )}
               {(sample.guidance_scale ?? 4) > 1 && modality !== 'audio' && (
                 <label className="field">
@@ -1039,6 +1161,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                   <textarea rows={2} value={sample.negative_prompt ?? ''} onChange={e => setSample(s => ({ ...s, negative_prompt: e.target.value }))} />
                 </label>
               )}
+              {modality !== 'audio' && <SizePicker width={sample.width ?? 1024} height={sample.height ?? 1024} onPick={(w, h) => setSample(s => ({ ...s, width: w, height: h }))} />}
               <div className="gen-three">
                 {modality !== 'audio' && (
                   <>
