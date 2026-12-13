@@ -28,6 +28,9 @@ type RunFile struct {
 	// Older: a step checkpoint the remote keeps (keep_checkpoints) that the
 	// manifest doesn't name: downloadable, but continuing the run doesn't use it.
 	Older bool `json:"older,omitempty"`
+	// SHA256: the file's full hash, for a server that fetches it from a link
+	// and checks it (empty for older checkpoints: their key holds only a prefix).
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // RunFiles is GET /v1/portable/jobs/{name}/files.
@@ -98,7 +101,7 @@ func ListRunFiles(ctx context.Context, remoteName, name string) (RunFiles, error
 	order := map[string]int{"lora": 0, "checkpoint": 1, "sample": 2, "optimizer": 3, "log": 4, "config": 5, "other": 6}
 	add := func(fs []File, sample bool) {
 		for _, f := range fs {
-			out.Files = append(out.Files, RunFile{Name: f.Name, Key: f.Key, Size: f.Size, Step: f.Step, Kind: fileKind(f, sample)})
+			out.Files = append(out.Files, RunFile{Name: f.Name, Key: f.Key, Size: f.Size, Step: f.Step, Kind: fileKind(f, sample), SHA256: f.SHA256})
 		}
 	}
 	addOlder := func(fs []File) {

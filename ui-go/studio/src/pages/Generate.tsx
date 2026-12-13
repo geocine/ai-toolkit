@@ -125,9 +125,9 @@ function Card({
   );
 }
 
-function Num({ label, value, onChange, min, max, step }: { label: string; value: number | string | undefined; onChange: (n: number) => void; min?: number; max?: number; step?: number }) {
+function Num({ label, value, onChange, min, max, step, hint }: { label: string; value: number | string | undefined; onChange: (n: number) => void; min?: number; max?: number; step?: number; hint?: string }) {
   return (
-    <label className="field">
+    <label className="field" title={hint}>
       <span>{label}</span>
       <input type="number" value={value ?? ''} min={min} max={max} step={step} onChange={e => onChange(Number(e.target.value))} />
     </label>
@@ -937,7 +937,7 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                 )}
                 <Num label="Steps" value={sample.num_inference_steps ?? 25} min={1} max={200} onChange={v => setSample(s => ({ ...s, num_inference_steps: v }))} />
                 <Num label="Guidance" value={sample.guidance_scale ?? 4} min={1} max={30} step={0.5} onChange={v => setSample(s => ({ ...s, guidance_scale: v }))} />
-                <Num label="Seed (-1 random)" value={sample.seed ?? -1} min={-1} onChange={v => setSample(s => ({ ...s, seed: v }))} />
+                <Num label="Seed" hint="-1 picks a random seed" value={sample.seed ?? -1} min={-1} onChange={v => setSample(s => ({ ...s, seed: v }))} />
                 {modality === 'audio' && sample.duration !== undefined && (
                   <Num label="Duration (s)" value={sample.duration} min={1} max={600} onChange={v => setSample(s => ({ ...s, duration: v }))} />
                 )}

@@ -7,7 +7,7 @@ import { Download, Loader2, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { get, url, type Items, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
-import { copyLora, type FetchTask, type Lora } from '../lib/copy';
+import { copyLora, copyStoredLora, storedLoras, type FetchTask, type Lora, type StoredLora } from '../lib/copy';
 import { bytes } from '../lib/format';
 import { Dialog } from './Dialog';
 import { ErrorNote, useLoad } from './ui';
@@ -49,7 +49,7 @@ async function uploadLora(s: Server, f: File, onProgress: (done: number) => void
 }
 
 export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPick: (p: LoraPick) => void; onClose: () => void }) {
-  const { servers } = useStudio();
+  const { servers, home } = useStudio();
   const [q, setQ] = useState('');
   const [copying, setCopying] = useState<Record<string, FetchTask | 'starting'>>({});
   const [error, setError] = useState<unknown>(null);
@@ -68,6 +68,8 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
     );
     return out.filter(x => x.loras?.length);
   }, [others.map(s => s.id).join()]);
+  // LoRAs and newest checkpoints of runs kept on storage: the server pulls them from the bucket
+  const stored = useLoad(home, h => storedLoras(h, AbortSignal.timeout(20000)), []);
   const match = (l: Lora) => !q.trim() || `${l.name} ${l.run}`.toLowerCase().includes(q.trim().toLowerCase());
   const hereList = useMemo(() => (here.data ?? []).filter(match), [here.data, q]);
 
@@ -90,6 +92,29 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
       });
     }
   };
+
+  const pull = async (s: StoredLora) => {
+    const key = `stored|${s.remote.id}|${s.file.key}`;
+    setError(null);
+    setCopying(c => ({ ...c, [key]: 'starting' }));
+    try {
+      const t = await copyStoredLora(home!, s, server, t => setCopying(c => ({ ...c, [key]: t })));
+      onPick({ path: t.abs_path, name: s.file.name });
+      here.reload();
+      onClose();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setCopying(c => {
+        const n = { ...c };
+        delete n[key];
+        return n;
+      });
+    }
+  };
+  const storedList = (stored.data ?? []).filter(s => !q.trim() || `${s.file.name} ${s.run}`.toLowerCase().includes(q.trim().toLowerCase()));
+  // a stored file already on this server (same name and size) is offered as Use above
+  const storedNew = storedList.filter(s => !(here.data ?? []).some(l => l.name === s.file.name && l.size === s.file.size));
 
   const upload = async (f: File) => {
     setError(null);
@@ -123,7 +148,7 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
   return (
     <Dialog
       title="Add a LoRA"
-      description={`For inference on ${server.name}. LoRAs on your other servers are copied here first, server to server.`}
+      description={`For inference on ${server.name}. LoRAs kept on your storage or on your other servers are copied here first.`}
       wide
       onClose={onClose}
       footer={
@@ -180,6 +205,47 @@ export function LoraLibrary({ server, onPick, onClose }: { server: Server; onPic
           <p className="muted">{q ? 'None match.' : 'No LoRA files here yet.'}</p>
         )}
       </section>
+      {home && (stored.data == null || storedNew.length > 0 || !!stored.error) && (
+        <section className="lib-group">
+          <h3>Kept on storage</h3>
+          <ErrorNote error={stored.error} />
+          {stored.data == null && !stored.error ? (
+            <p className="muted">
+              <Loader2 size={14} className="spin" /> Looking on your storage…
+            </p>
+          ) : (
+            <ul className="lib-list">
+              {storedNew.map(s => {
+                const key = `stored|${s.remote.id}|${s.file.key}`;
+                const t = copying[key];
+                return (
+                  <li key={key} className="lib-row">
+                    <span className="lib-name">
+                      <span className="ellipsis" title={s.file.name}>
+                        {s.file.name}
+                      </span>
+                      <span className="muted lib-meta">
+                        {s.run} · {s.file.kind === 'lora' ? 'finished LoRA' : `checkpoint ${s.file.step ?? ''}`} · {s.remote.name} · {bytes(s.file.size)}
+                      </span>
+                    </span>
+                    {t ? (
+                      <span className="muted num lib-progress">
+                        <Loader2 size={14} className="spin" />
+                        {t === 'starting' ? 'Starting…' : t.total ? `${Math.round((t.bytes / t.total) * 100)}%` : bytes(t.bytes)}
+                      </span>
+                    ) : (
+                      <button className="btn btn-sm" onClick={() => pull(s)} title={`Download it from ${s.remote.name} to ${server.name}, then use it`}>
+                        <Download />
+                        Copy here
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
       {there.data == null && others.length > 0 && (
         <p className="muted">
           <Loader2 size={14} className="spin" /> Looking on your other servers…
