@@ -31,6 +31,9 @@ docker push -q "$STUDIO:$SHA"
 docker push -q "$STUDIO:latest"
 echo "Pushed $STUDIO:$SHA and :latest"
 
+# keep ghcr small: only the newest 5 releases of each image (a failure here never fails the release)
+python ui-go/scripts/ghcr_prune.py --apply || echo "release.sh: ghcr cleanup failed; run python ui-go/scripts/ghcr_prune.py --apply later"
+
 if $GIT; then
   git push origin "$(git rev-parse --abbrev-ref HEAD)"
   echo "Pushed the branch: Dokploy's automatic deploy now pulls $SHA"
