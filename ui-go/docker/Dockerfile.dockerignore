@@ -16,6 +16,8 @@
 !extensions/*/ui.js
 # always there (tracked), so COPY extensions has something when the user has no packages
 !extensions/example/__init__.py
+# the LoRA merge script, copied over the base image's (stack Merge)
+!ui_scripts/merge_loras.py
 ui-go/studio/node_modules
 ui-go/studio/dist
 ui-go/aitk-server*
