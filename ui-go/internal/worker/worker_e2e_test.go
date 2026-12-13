@@ -276,3 +276,46 @@ func mustEval(t *testing.T, p string) string {
 	}
 	return r
 }
+
+// A job queued behind another on the same GPU says what it waits for; one held
+// by a start guard keeps the guard's reason.
+func TestQueuedBehindBusyGPUSaysWhy(t *testing.T) {
+	setupRoot(t)
+	ctx := context.Background()
+	train := createJob(t, "hyewon_kr", "run", "0")
+	caption := createJob(t, "hyewon_caption", "run", "0")
+	held := createJob(t, "other", "run", "0")
+	other := createJob(t, "elsewhere", "run", "1")
+	mustUpdate := func(id string, f store.Fields) {
+		if _, err := store.UpdateJob(ctx, id, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustUpdate(train.ID, store.Fields{"status": "running"})
+	mustUpdate(caption.ID, store.Fields{"status": "queued"})
+	mustUpdate(held.ID, store.Fields{"status": "queued", "info": "Waiting: mega already keeps a different run named other."})
+	mustUpdate(other.ID, store.Fields{"status": "queued", "info": "Job queued"})
+	train.Status = "running"
+	if err := markWaiting(ctx, train); err != nil {
+		t.Fatal(err)
+	}
+	get := func(id string) string {
+		j, err := store.GetJob(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.Info
+	}
+	if got, want := get(caption.ID), WaitInfo(train); got != want {
+		t.Fatalf("caption info = %q, want %q", got, want)
+	}
+	if !strings.Contains(get(caption.ID), "training (hyewon_kr)") {
+		t.Fatalf("info does not name the training run: %q", get(caption.ID))
+	}
+	if got := get(held.ID); !strings.Contains(got, "mega already keeps") {
+		t.Fatalf("a guard's hold was overwritten: %q", got)
+	}
+	if got := get(other.ID); got != "Job queued" {
+		t.Fatalf("a job on another GPU was touched: %q", got)
+	}
+}

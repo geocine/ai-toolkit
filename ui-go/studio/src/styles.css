@@ -1445,6 +1445,14 @@ a.runs-row:hover {
   text-align: right;
 }
 
+.runs-held {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--warn, #b45309);
+  white-space: normal;
+}
 .runs-name {
   font-weight: 500;
   overflow: hidden;
@@ -8915,7 +8923,14 @@ a.runs-row:hover {
   gap: 6px;
 }
 .monitor-actions-power {
-  margin-left: auto;
+  /* its own row under the everyday actions, so a narrow card never leaves
+     Stop and Terminate hanging on a half-empty line */
+  flex-basis: 100%;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.monitor-actions-power:empty {
+  display: none;
 }
 
 /* runs left on storage (components/LeftOnStorage.tsx) */
@@ -9363,4 +9378,9 @@ a.ds-run:hover {
   .ds-run {
     grid-template-columns: 1fr auto;
   }
+}
+.gen-busy {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  text-align: left;
 }

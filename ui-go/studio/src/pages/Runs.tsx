@@ -122,6 +122,8 @@ export function Runs() {
               <a key={`${server.id}/${j.id}`} className="runs-row" role="row" href={href({ page: 'run', id: j.id, on: serverKey(server) })}>
                 <span role="cell" className="runs-name">
                   {j.name}
+                  {/* a queued run the worker holds back says why (e.g. a saved run on storage has its name) */}
+                  {j.state === 'queued' && j.info?.startsWith('Waiting:') && <span className="runs-held">{j.info.replace(/^Waiting:\s*/, '')}</span>}
                 </span>
                 {many && (
                   <span role="cell" className="runs-server ellipsis">

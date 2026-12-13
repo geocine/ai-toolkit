@@ -5,7 +5,9 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/store"
@@ -71,6 +73,12 @@ func processQueue(ctx context.Context) error {
 			return err
 		}
 		if active != nil {
+			// a queued job on the same GPU waits its turn: say for what, so a
+			// caption or a Generate engine queued behind a training run (or a
+			// training run behind a loaded engine) does not just sit "queued"
+			if err := markWaiting(ctx, active); err != nil {
+				return err
+			}
 			continue
 		}
 		next, err := store.FindFirstJob(ctx, store.JobQuery{
@@ -101,4 +109,41 @@ func processQueue(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// markWaiting sets the info of the jobs queued on active's GPU(s) to what they
+// wait for, unless a start guard already holds them for another reason.
+func markWaiting(ctx context.Context, active *store.Job) error {
+	waiting, err := store.FindJobs(ctx, store.JobQuery{
+		Where: `"status" = 'queued' AND "gpu_ids" = ?`, Args: []any{active.GpuIDs},
+	})
+	if err != nil {
+		return err
+	}
+	info := WaitInfo(active)
+	for _, j := range waiting {
+		if j.Info == info || (strings.HasPrefix(j.Info, "Waiting:") && !strings.HasPrefix(j.Info, waitPrefix)) {
+			continue
+		}
+		if _, err := store.UpdateJob(ctx, j.ID, store.Fields{"info": info}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const waitPrefix = "Waiting: the GPU is busy"
+
+// WaitInfo is the info of a job queued behind active on the same GPU.
+func WaitInfo(active *store.Job) string {
+	what := "a run"
+	switch active.JobType {
+	case "inference":
+		what = "the Generate engine"
+	case "caption":
+		what = "captioning"
+	case "train", "":
+		what = "training"
+	}
+	return fmt.Sprintf("%s with %s (%s); this starts when that ends. Running both at once would run the GPU out of memory.", waitPrefix, what, active.Name)
 }

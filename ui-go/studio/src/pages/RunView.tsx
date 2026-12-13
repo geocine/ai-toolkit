@@ -1,11 +1,13 @@
-import { ArrowLeft, Camera, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Upload as UploadIcon, X } from 'lucide-react';
+import { ArrowLeft, Camera, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Trash2, Upload as UploadIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Confirm } from '../components/Dialog';
 import { ExportDialog } from '../components/ExportDialog';
 import { LossChart } from '../components/LossChart';
 import { Callout, ErrorNote, NeedServer, Progress, Section, StatePill, useLoad } from '../components/ui';
 import {
   call,
+  del,
   get,
   mediaUrl,
   post,
@@ -125,6 +127,30 @@ export function RunView({ id }: { id: string }) {
     );
   }, [server, id]);
 
+  // deleting the run: a queued or running one is stopped first (the server refuses to delete a busy run)
+  const [askDelete, setAskDelete] = useState(false);
+  const [withFiles, setWithFiles] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    if (!server) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      let cur = job.data;
+      if (cur && (cur.state === 'queued' || cur.state === 'running')) cur = await post<Job>(server, `/v1/jobs/${id}/stop`);
+      for (let i = 0; i < 60 && cur && ['queued', 'running', 'stopping'].includes(cur.state); i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        cur = await get<Job>(server, `/v1/jobs/${id}`);
+      }
+      await del(server, `/v1/jobs/${id}${withFiles ? '?files=true' : ''}`);
+      go({ page: 'runs' });
+    } catch (e) {
+      setError(e);
+      setDeleting(false);
+      setAskDelete(false);
+    }
+  };
+
   const act = useCallback(
     async (action: 'start' | 'stop' | 'kill' | 'sample_now' | 'save_now') => {
       if (!server) return;
@@ -202,6 +228,15 @@ export function RunView({ id }: { id: string }) {
         <ArrowLeft aria-hidden />
         Runs
       </a>
+      {askDelete && (
+        <Confirm title={`Delete ${j.name}?`} confirm="Delete run" busy={deleting} busyText="Deleting…" onConfirm={remove} onClose={() => !deleting && setAskDelete(false)}>
+          <p>It leaves this server's run list{j.state === 'queued' ? ' (it is stopped first, so it never starts)' : ''}. A copy saved on storage stays under Runs, Saved runs.</p>
+          <label className="check">
+            <input type="checkbox" checked={withFiles} onChange={e => setWithFiles(e.target.checked)} />
+            Also delete its files on this server (checkpoints, samples, log)
+          </label>
+        </Confirm>
+      )}
       <header className="run-head">
         <div className="run-title">
           <h1>{j.name}</h1>
@@ -250,6 +285,12 @@ export function RunView({ id }: { id: string }) {
                   {j.step > 0 ? `Resume from ${j.latest_checkpoint?.step ?? 'last checkpoint'}` : 'Start'}
                 </button>
               )
+            )}
+            {j.state !== 'running' && j.state !== 'stopping' && (
+              <button className="btn btn-ghost btn-danger" disabled={deleting} onClick={() => setAskDelete(true)}>
+                <Trash2 />
+                {deleting ? 'Deleting…' : 'Delete'}
+              </button>
             )}
           </div>
         </div>

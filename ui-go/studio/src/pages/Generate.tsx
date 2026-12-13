@@ -147,6 +147,8 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const system = useLoad(server, s => get<SystemInfo>(s, '/v1/system'), []);
+  // a training run on the GPU: the engine would wait for it (one job per GPU at a time)
+  const jobs = useLoad(server, s => get<Items<Job>>(s, '/v1/jobs', AbortSignal.timeout(8000)), [], 5000);
   const gpus = system.data?.gpus?.length ? system.data.gpus : [{ index: 0, name: 'GPU 0' }];
 
   const engineJob = status?.engine?.jobId ?? null;
@@ -190,6 +192,8 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
       clearInterval(t);
     };
   }, [server, starting, stopping]);
+
+  const training = (jobs.data?.items ?? []).find(j => j.type !== 'inference' && ['running', 'stopping'].includes(j.state) && j.gpu_ids === gpuId);
 
   const startEngine = async () => {
     setBusy(true);
@@ -642,7 +646,9 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                   <p className="muted">
                     {isStarting
                       ? status?.engine?.status === 'queued'
-                        ? 'Waiting for the GPU to be free (a run may be training on it).'
+                        ? training
+                          ? `Waiting for ${training.name} to finish on this GPU: running both at once would run it out of memory. Cancel to keep the GPU for the run.`
+                          : 'Waiting for the GPU to be free (a run may be training on it).'
                         : 'Starting. The first model load downloads its weights, which can take a while.'
                       : 'It keeps models loaded between generations and runs until you stop it.'}
                   </p>
@@ -657,6 +663,12 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                     </div>
                   ) : (
                     <div className="gen-start-row">
+                      {training && (
+                        <p className="callout callout-warn gen-busy">
+                          {training.type === 'caption' ? 'Captioning' : 'The run'} <strong>{training.name}</strong> is using {gpus.length > 1 ? `GPU ${gpuId}` : 'this GPU'}. The engine would only
+                          start after it ends; running both at once would run the GPU out of memory.
+                        </p>
+                      )}
                       {gpus.length > 1 && (
                         <Select value={gpuId} onChange={e => setGpuId(e.target.value)} aria-label="GPU">
                           {gpus.map(g => (

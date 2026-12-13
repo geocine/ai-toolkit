@@ -34,6 +34,7 @@ import {
   type DatasetDetail,
   type DatasetItem,
   type Items,
+  type Job,
   type Server,
 } from '../lib/api';
 import { useStudio } from '../lib/context';
@@ -1216,6 +1217,9 @@ function CaptionDialog({
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   // the captioners come from the GPU server: it runs them
   const cat = useLoad(server, s => (pick ? get<CaptionCatalog>(relayed(s, pick), '/v1/templates/captioners') : Promise.resolve(null)), [pick?.id]);
+  // what already uses that GPU: captioning waits its turn (one job per GPU at a time)
+  const onGpu = useLoad(server, s => (pick ? get<Items<Job>>(relayed(s, pick), '/v1/jobs', AbortSignal.timeout(8000)) : Promise.resolve(null)), [pick?.id], 5000);
+  const busyWith = (onGpu.data?.items ?? []).find(j => j.type !== 'caption' && ['running', 'stopping'].includes(j.state) && j.gpu_ids === '0');
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -1285,6 +1289,17 @@ function CaptionDialog({
     >
       <div className="form-grid">
         <GpuPick gpus={gpus} value={pick?.id ?? ''} onChange={setGpu} />
+        {pick && busyWith && (
+          <Callout kind="warn">
+            {busyWith.type === 'inference' ? 'The Generate engine' : (
+              <>
+                The run <strong>{busyWith.name}</strong>
+              </>
+            )}{' '}
+            is using {pick.name}'s GPU. Captioning waits until it ends, because running both at once would run the GPU out of memory.
+            {busyWith.type === 'inference' ? ' Stop the engine on Generate to caption now.' : ' Pick another GPU server to caption now.'}
+          </Callout>
+        )}
         {pick && (
           <label className="field">
             <span>Captioner</span>
