@@ -22,6 +22,7 @@ import { Select } from '../components/Select';
 import { ErrorNote, PageHeader, useLoad } from '../components/ui';
 import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
 import { bytes } from '../lib/format';
+import { href } from '../lib/route';
 import { LoraLibrary, type LoraPick } from '../components/LoraLibrary';
 
 interface EngineRow {
@@ -193,7 +194,11 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
     };
   }, [server, starting, stopping]);
 
-  const training = (jobs.data?.items ?? []).find(j => j.type !== 'inference' && ['running', 'stopping'].includes(j.state) && j.gpu_ids === gpuId);
+  const busyOn = (id: string) => (jobs.data?.items ?? []).find(j => j.type !== 'inference' && ['running', 'stopping'].includes(j.state) && j.gpu_ids === id);
+  const training = busyOn(gpuId);
+  // where the engine could go instead: a free GPU here, or another GPU server
+  const freeGpu = training ? gpus.find(g => !busyOn(String(g.index))) : undefined;
+  const otherServers = gpuServers.filter(s => s.id !== server.id);
 
   const startEngine = async () => {
     setBusy(true);
@@ -665,8 +670,26 @@ function GenerateOn({ server, gpuServers, onServer }: { server: Server; gpuServe
                     <div className="gen-start-row">
                       {training && (
                         <p className="callout callout-warn gen-busy">
-                          {training.type === 'caption' ? 'Captioning' : 'The run'} <strong>{training.name}</strong> is using {gpus.length > 1 ? `GPU ${gpuId}` : 'this GPU'}. The engine would only
-                          start after it ends; running both at once would run the GPU out of memory.
+                          <span>
+                            {training.type === 'caption' ? 'Captioning' : 'The run'} <strong>{training.name}</strong> is using {gpus.length > 1 ? `GPU ${gpuId}` : 'this GPU'}. The engine would only
+                            start after it ends; running both at once would run the GPU out of memory.
+                            {freeGpu || otherServers.length ? ' Use another GPU instead:' : ' To generate now, use another GPU server.'}
+                            <span className="gen-busy-alts">
+                              {freeGpu && (
+                                <button className="btn btn-sm" onClick={() => setGpuId(String(freeGpu.index))}>
+                                  GPU {freeGpu.index} · {freeGpu.name} (free)
+                                </button>
+                              )}
+                              {otherServers.map(o => (
+                                <button key={o.id} className="btn btn-sm" onClick={() => onServer(o.id)}>
+                                  {o.name}
+                                </button>
+                              ))}
+                              <a className="btn btn-sm btn-ghost" href={href({ page: 'monitor' })}>
+                                Rent another GPU server
+                              </a>
+                            </span>
+                          </span>
                         </p>
                       )}
                       {gpus.length > 1 && (
