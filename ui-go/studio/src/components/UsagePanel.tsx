@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Server } from '../lib/api';
+import { useStored } from '../lib/store';
 import { perHour, providerNames } from '../lib/machines';
 import { providers, testKey } from '../lib/provision';
 import type { Machine, ProviderKind } from '../lib/provisionTypes';
@@ -61,7 +62,14 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
     300_000,
   );
   const accounts = credits.data ?? [];
+  // until the accounts are known, hold their place: as many cards as last time
+  const pending = !!owner && credits.data == null && credits.error == null;
+  const [seen, setSeen] = useStored('aitk.studio.usageAccounts', 0);
   const kinds = [...new Set<ProviderKind>([...accounts.map(a => a.kind), ...machines.map(m => m.provider), ...untracked.map(u => u.provider)])];
+  useEffect(() => {
+    if (credits.data) setSeen(kinds.length);
+  }, [credits.data, kinds.length, setSeen]);
+  if (pending) return <UsageSkeleton cards={Math.max(seen, kinds.length, 1)} />;
   if (!kinds.length) return null;
 
   const rows = kinds.map(k => {
@@ -120,6 +128,34 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
                 </a>
               )}
             </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** the panel's shape while the accounts load, so the page does not shift when they land */
+function UsageSkeleton({ cards }: { cards: number }) {
+  return (
+    <section className="usage" aria-label="Usage" aria-busy>
+      <div className="usage-top">
+        {['Billing now', 'Spent on these servers', 'Runs out first'].map(l => (
+          <div key={l} className="usage-stat">
+            <span className="usage-label">{l}</span>
+            <strong className="skel skel-stat" aria-hidden />
+          </div>
+        ))}
+      </div>
+      <ul className="usage-accounts">
+        {Array.from({ length: cards }, (_, i) => (
+          <li key={i} className="usage-account" aria-hidden>
+            <div className="usage-account-head">
+              <span className="skel skel-line" style={{ width: 70 }} />
+              <span className="skel skel-line" style={{ width: 48 }} />
+            </div>
+            <div className="usage-bar" />
+            <span className="skel skel-line" style={{ width: 110 }} />
           </li>
         ))}
       </ul>

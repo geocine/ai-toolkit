@@ -9038,6 +9038,26 @@ a.runs-row:hover {
   color: var(--danger);
   font-weight: 600;
 }
+.skel {
+  display: inline-block;
+  border-radius: 4px;
+  background: var(--surface-2);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+.skel-line {
+  height: 12px;
+}
+.skel-stat {
+  display: block;
+  width: 96px;
+  height: 24px;
+  margin-top: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel {
+    animation: none;
+  }
+}
 .usage-topup {
   margin-left: auto;
   font-weight: 500;
@@ -9213,4 +9233,7 @@ a.runs-row:hover {
 .saved-runs-head h2 {
   margin: 0;
   font-size: 18px;
+}
+.usage-account-head .skel-line {
+  height: 18px;
 }

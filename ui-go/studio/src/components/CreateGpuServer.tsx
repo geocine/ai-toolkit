@@ -578,17 +578,33 @@ function CreateForm({
   const [touched, setTouched] = useState(false);
   const [envText, setEnvText] = useState('');
   useEffect(() => setSelfKey(false), [p?.kind]);
+  // QuickPod stops or deletes a pod only with the key in it: a time limit or
+  // idle (switched on here or by a template) ticks Use my key, and unticking
+  // it switches them off again (the stalled-run stop needs no key: it stops the run)
+  const needsKey = triggers.limitH > 0 || triggers.idleMin > 0;
+  useEffect(() => {
+    if (p?.kind === 'quickpod' && needsKey) setSelfKey(true);
+  }, [p?.kind, needsKey]);
+  const toggleMyKey = (on: boolean) => {
+    setSelfKey(on);
+    if (!on && p?.kind === 'quickpod') {
+      setTriggers(t => ({ ...t, limitH: 0, idleMin: 0 }));
+      if (chosen !== 'keep') setChosen('keep');
+    }
+  };
 
   // When done follows D-6: Delete once a remote is picked (QuickPod: only with
   // the key), back to Keep when it is cleared, unless the user chose themselves.
   const keyDestroy = caps?.self_destroy === 'key';
   const canAct = !!remote && (kind !== 'quickpod' || selfKey);
+  // on QuickPod, Stop or Delete may still be picked: it ticks Use my key
+  const canPick = !!remote;
   const auto: WhenDone = canAct ? 'destroy' : 'keep';
   const whenDone: WhenDone = !touched ? auto : chosen !== 'keep' && !canAct ? 'keep' : chosen;
   const whenHint = !remote
     ? 'Stop and Delete need a remote so results are kept.'
     : kind === 'quickpod' && !selfKey
-      ? 'QuickPod can stop the pod only with your key: tick “Use my key” below.'
+      ? 'QuickPod can stop the pod only with your key: Stop or Delete ticks “Use my key” below.'
       : kind === 'runpod' && whenDone === 'destroy' && !selfKey
         ? 'Without your key (below) it can only stop itself.'
         : '';
@@ -1169,9 +1185,10 @@ function CreateForm({
                           role="radio"
                           aria-checked={whenDone === v}
                           className={whenDone === v ? 'is-on' : ''}
-                          disabled={v !== 'keep' && !canAct}
+                          disabled={v !== 'keep' && !canPick}
                           onClick={() => {
                             if (v === whenDone) return; // only a change stops the seg following the remote
+                            if (v !== 'keep' && kind === 'quickpod') setSelfKey(true);
                             setChosen(v);
                             setTouched(true);
                           }}
@@ -1182,19 +1199,17 @@ function CreateForm({
                     </div>
                     <small>{whenHint || 'Once nothing is left to train.'}</small>
                   </div>
-                  <Triggers
-                    value={triggers}
-                    onChange={setTriggers}
-                    actionsOff={kind === 'quickpod' && !selfKey}
-                    why="QuickPod can stop the pod only with your key: tick “Use my key” below to use a time limit or idle."
-                  />
+                  <Triggers value={triggers} onChange={setTriggers} />
                   {keyDestroy && (
                     <div className="end-row">
                       <label className="check trigger-name">
-                        <input type="checkbox" checked={selfKey} onChange={e => setSelfKey(e.target.checked)} />
+                        <input type="checkbox" checked={selfKey} onChange={e => toggleMyKey(e.target.checked)} />
                         Use my key
                       </label>
-                      <span className="trigger-off">Lets it stop or delete itself with your {p.label} key, even when this studio is away.</span>
+                      <span className="trigger-off">
+                        Lets it stop or delete itself with your {p.label} key, even when this studio is away.
+                        {kind === 'quickpod' && ' A time limit, idle, or Stop or Delete when done ticks it: QuickPod has no other way to stop a pod.'}
+                      </span>
                       {selfKey && <Callout kind="warn">Your provider key goes into the server&apos;s environment, visible in the provider console.</Callout>}
                     </div>
                   )}

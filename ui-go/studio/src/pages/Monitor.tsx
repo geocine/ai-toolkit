@@ -230,7 +230,7 @@ function MonitorCard({
       </p>
       {up && (
         <p className="monitor-up num">
-          Up {up.up}
+          {m?.status === 'stopped' ? `Stopped · rented ${up.up} ago` : `Up ${up.up}`}
           {up.spent != null && <span title="Estimated from the hourly price; the provider's bill is what counts"> · about ${up.spent.toFixed(2)} so far</span>}
         </p>
       )}
