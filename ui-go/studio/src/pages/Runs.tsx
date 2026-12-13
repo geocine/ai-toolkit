@@ -1,11 +1,13 @@
 import { Activity, Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ContinueDialog, type Left } from '../components/LeftOnStorage';
+import { ReportRuns } from '../components/OfflineReport';
 import { DataPresets } from './DataPresets';
 import { Callout, Empty, NeedGpu, PageHeader, Progress, ServerPicker, StatePill, useLoad } from '../components/ui';
 import { get, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, usePick, useStudio } from '../lib/context';
 import { ago } from '../lib/format';
+import type { Machine } from '../lib/provisionTypes';
 import { href } from '../lib/route';
 
 export const totalSteps = (j: Job): number | null => j.total_steps ?? j.config?.config?.process?.[0]?.train?.steps ?? null;
@@ -14,7 +16,7 @@ export const totalSteps = (j: Job): number | null => j.total_steps ?? j.config?.
 type Fleet = { server: Server; jobs: Job[] | null; error: unknown }[];
 
 export function Runs() {
-  const { gpuServers, fleetReady } = useStudio();
+  const { gpuServers, fleetReady, home } = useStudio();
   const keys = gpuServers.map(s => `${s.id} ${s.base} ${s.token}`).join('|');
   // every GPU server at once; one that does not answer only loses its own rows
   const fleet = useLoad(
@@ -31,6 +33,12 @@ export function Runs() {
     [keys],
     5000,
   );
+  // what the rented servers last said: an offline one's runs are listed from it
+  const machines = useLoad(home, s => get<Items<Machine>>(s, '/v1/machines', AbortSignal.timeout(15000)), [], 15000);
+  const reportOf = (s: Server) => {
+    const m = s.machine && machines.data?.items.find(x => x.id === s.machine!.id);
+    return m && m.status !== 'ready' && m.last_report?.runs.length ? m : null;
+  };
   // a server that failed this time keeps the runs it showed before
   const last = useRef(new Map<string, Job[]>());
   for (const f of fleet.data ?? []) if (f.jobs) last.current.set(f.server.id, f.jobs);
@@ -64,11 +72,24 @@ export function Runs() {
           </a>
         }
       />
-      {down.map(f => (
-        <Callout key={f.server.id} kind="warn">
-          {f.server.name} did not answer{items.some(x => x.server.id === f.server.id) ? ': its runs are shown as they were' : ''}. {f.error instanceof Error ? f.error.message : ''}
-        </Callout>
-      ))}
+      {down.map(f => {
+        const m = reportOf(f.server);
+        if (m)
+          return (
+            <section key={f.server.id} className="report-block" aria-label={`Runs on ${m.name}`}>
+              <p className="report-head">
+                {m.name} is {m.status === 'stopped' ? 'stopped' : 'offline'}. Its runs when last heard from ({ago(m.last_report!.at)})
+                {m.status === 'stopped' ? ': start it from GPU servers to open them and their files.' : ':'}
+              </p>
+              <ReportRuns m={m} />
+            </section>
+          );
+        return (
+          <Callout key={f.server.id} kind="warn">
+            {f.server.name} did not answer{items.some(x => x.server.id === f.server.id) ? ': its runs are shown as they were' : ''}. {f.error instanceof Error ? f.error.message : ''}
+          </Callout>
+        );
+      })}
       {fleet.data && !items.length && (
         <Empty
           icon={<Activity />}

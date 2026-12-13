@@ -23,6 +23,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/hostfit"
 	"github.com/geocine/aitoolkit/internal/httpx"
 	"github.com/geocine/aitoolkit/internal/links"
+	"github.com/geocine/aitoolkit/internal/logwin"
 	"github.com/geocine/aitoolkit/internal/provision"
 	"github.com/geocine/aitoolkit/internal/provision/relay"
 	"github.com/geocine/aitoolkit/internal/remote"
@@ -66,6 +67,8 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "DELETE /v1/machines/{id}", forgetMachine)
 	httpx.Handle(mux, "POST /v1/machines/{id}/link", linkMachine)
 	httpx.Handle(mux, "GET /v1/machines/{id}/logs", machineLogs)
+	httpx.Handle(mux, "GET /v1/machines/{id}/kept-logs", keptLogs)
+	httpx.Handle(mux, "GET /v1/machines/{id}/kept-logs/{log}", keptLog)
 	httpx.Handle(mux, "POST /v1/machines/{id}/hf-token", sendHFToken)
 	httpx.Handle(mux, "POST /v1/machines/{id}/secrets", sendSecrets)
 	// a worker dials this; its handshake is the credential (internal/tunnel)
@@ -480,6 +483,31 @@ func machineLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v1api.OK(w, l)
+}
+
+// keptLogs lists the logs this server copied from the machine while it ran:
+// its own log ("server") and each run's.
+func keptLogs(w http.ResponseWriter, r *http.Request) {
+	l, err := provision.Default.KeptLogs(r.Context(), r.PathValue("id"))
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	v1api.OK(w, l)
+}
+
+// keptLog is a window of one kept log by byte offset, like a run's log.
+func keptLog(w http.ResponseWriter, r *http.Request) {
+	p, err := provision.Default.KeptLogPath(r.Context(), r.PathValue("id"), r.PathValue("log"))
+	if err != nil {
+		respond(w, r, err)
+		return
+	}
+	if p == "" {
+		respond(w, r, v1api.Errorf(v1api.CodeNotFound, "no kept log "+strconv.Quote(r.PathValue("log"))))
+		return
+	}
+	logwin.Serve(w, r, p)
 }
 
 // sendHFToken gives a running GPU server this server's Hugging Face token

@@ -784,7 +784,7 @@ func TestLogText(t *testing.T) {
 		t.Fatalf("tail %q", got)
 	}
 	got := logText(rawPod{Logs: "No Logs", ResponseLog: `Pulling ghcr.io/x\nDigest: sha256:1` + "\r"})
-	if got != "The container has not logged anything yet. QuickPod's create output:\nPulling ghcr.io/x\nDigest: sha256:1\n" {
+	if got != "QuickPod has no live log for this pod now (it may be stopped). Its last saved output:\nPulling ghcr.io/x\nDigest: sha256:1\n" {
 		t.Fatalf("create output %q", got)
 	}
 	if got := logText(rawPod{}); got != "" {

@@ -52,6 +52,9 @@ var Ops = []Op{
 	// system
 	{Group: "system", Name: "health", Method: "GET", Path: "/v1/health", Result: "Health", Doc: "Server liveness and versions."},
 	{Group: "system", Name: "info", Method: "GET", Path: "/v1/system", Result: "SystemInfo", Doc: "GPUs, CPU, disks and the toolkit root."},
+	{Group: "system", Name: "server_log", Method: "GET", Path: "/v1/server/log", Result: "LogChunk",
+		Doc: "A slice of this GPU server's own log by byte offset, like jobs.log (empty off a GPU server). The studio keeps a copy: machines.kept_log.",
+		Params: []Param{opt("offset", "number", "query", "byte offset; negative counts from the end"), opt("limit", "number", "query", "bytes, default 65536, max 1048576")}},
 
 	// jobs
 	{Group: "jobs", Name: "list", Method: "GET", Path: "/v1/jobs", Result: "Items<Job>", Doc: "Jobs, newest first.",

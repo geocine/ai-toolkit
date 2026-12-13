@@ -151,6 +151,14 @@ func (f *fakeManager) Logs(_ context.Context, id string, tail int) (provision.Ma
 	f.id, f.tail = id, tail
 	return provision.MachineLogs{Text: "hello", Source: "runpod"}, f.note("Logs")
 }
+func (f *fakeManager) KeptLogs(_ context.Context, id string) (provision.KeptLogs, error) {
+	f.id = id
+	return provision.KeptLogs{Items: []provision.KeptLog{{ID: "server", Name: "Server", Size: 5}}}, f.note("KeptLogs")
+}
+func (f *fakeManager) KeptLogPath(_ context.Context, id, log string) (string, error) {
+	f.id = id
+	return "", f.note("KeptLogPath")
+}
 func (f *fakeManager) RelayTarget(_ context.Context, id string) (provision.RelayTarget, error) {
 	f.id = id
 	if f.relay != nil {

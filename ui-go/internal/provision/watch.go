@@ -19,6 +19,7 @@ func (s *Service) Run(ctx context.Context) {
 	for {
 		if state.DB != nil {
 			s.Tick(ctx)
+			s.reportTick(ctx)
 		}
 		jitter := time.Duration(rand.Int64N(int64(2*time.Second))) - time.Second
 		select {

@@ -618,6 +618,8 @@ type Machine struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 	ReadyAt             *time.Time `json:"ready_at"`
 	EndedAt             *time.Time `json:"ended_at"`
+	// what it last said about its runs and its when done (kept once it is offline)
+	LastReport *Report `json:"last_report"`
 }
 
 type MachinePatch struct {
@@ -673,6 +675,9 @@ type Manager interface {
 	Forget(ctx context.Context, id string, force bool) error
 	Link(ctx context.Context, id string) (MachineLink, error)
 	Logs(ctx context.Context, id string, tail int) (MachineLogs, error)
+	// the logs this studio API copied from the machine while it ran
+	KeptLogs(ctx context.Context, id string) (KeptLogs, error)
+	KeptLogPath(ctx context.Context, id, log string) (string, error)
 	RelayTarget(ctx context.Context, id string) (RelayTarget, error)
 	Run(ctx context.Context) // the watcher loop (bg.Go)
 }

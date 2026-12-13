@@ -887,12 +887,27 @@ Shapes (`studio/src/lib/provisionTypes.ts` is the exact contract):
   image_digest, image_launch_ref, image_warnings, disk_gb, base_url, secure,
   tunnel, relay_path, price_per_hour, stopped_price_per_hour, when_done,
   self_destroy_key, copied_remote, actions, self, simulated, warnings,
-  created_at, updated_at, ready_at, ended_at}`. `actions` is what works now
+  created_at, updated_at, ready_at, ended_at, last_report}`. `actions` is what works now
   (`stop`, `start`, `terminate`, `forget`); `self` marks the machine this
   server runs on. It never holds the token. `tunnel` marks a machine reached
   through its tunnel to this server (`base_url` is then
   `http://<hex id>.tunnel.aitk`, which only this server can dial): use
   `relay_path`. `secure` is true for https and for a tunnel.
+  `last_report` (null until read) is what the machine last said through its
+  tunnel, read every 10 s and kept once it goes offline: `{at, runs,
+  lifecycle}`, with each run's `{id, name, type, state, info, step,
+  total_steps, updated_at, sync_remote, checkpoint}` and its when done
+  `{mode, state, reason, cause, action, results}`. A worker waits 12 s
+  before it stops or destroys itself, so the last report says why.
+- Kept logs: on the same 10 s read the studio API copies the machine's own
+  log (`GET /v1/server/log` on the worker: everything it logs, in
+  `server.log` beside its database, starting over past 64 MB) and every
+  run's `log.txt` as they grow, into `<data dir>/machine-logs/<machine id>/`
+  (256 MB per log at most). They stay after the machine stops, crashes or is
+  terminated, and go when it is forgotten. `GET /v1/machines/{id}/kept-logs`
+  lists them (`server`, then each run by job id) and
+  `GET /v1/machines/{id}/kept-logs/{log}?offset=&limit=` reads one like
+  `GET /v1/jobs/{id}/log`.
 - `MachineLink = {name, base_url, token, secure, tunnel, relay_path}`;
   `MachineLogs = {text, source, truncated}`; `ProviderTemplate = {id, name,
   image, ours, publishes_port, has_token}`.

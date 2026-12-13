@@ -800,7 +800,7 @@ func (adapter) Terminate(ctx context.Context, key, id string) error {
 }
 
 // logText is a pod's uploaded tail, or its create output (written with
-// literal \n) while the container has logged nothing ("No Logs").
+// literal \n) while there is no live tail ("No Logs": still creating, or stopped).
 func logText(p rawPod) string {
 	raw := brTag.ReplaceAllString(p.Logs, "\n")
 	if t := strings.TrimSpace(raw); t != "" && !strings.EqualFold(t, "No Logs") {
@@ -810,7 +810,7 @@ func logText(p rawPod) string {
 	if r == "" {
 		return ""
 	}
-	return "The container has not logged anything yet. QuickPod's create output:\n" + r + "\n"
+	return "QuickPod has no live log for this pod now (it may be stopped). Its last saved output:\n" + r + "\n"
 }
 
 // brTag is how the host agent joins the log lines it uploads.

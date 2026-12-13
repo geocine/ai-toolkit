@@ -211,6 +211,10 @@ func listRows(ctx context.Context, activeOnly bool) ([]*row, error) {
 
 func deleteRow(ctx context.Context, id string) error {
 	_, err := state.DB.ExecContext(ctx, `DELETE FROM machines WHERE id = ?`, id)
+	if err == nil {
+		forgetReport(ctx, id)
+		forgetKeptLogs(id)
+	}
 	return err
 }
 
@@ -281,7 +285,7 @@ func (s *Service) machine(r *row) Machine {
 		WhenDone: r.Spec.WhenDone, SelfDestroyKey: r.Spec.SelfDestroyKey, CopiedRemote: r.Spec.CopiedRemote,
 		Actions: s.actions(r), Self: r.isSelf(), Simulated: r.Simulated, Warnings: nonNil(r.Spec.Warnings),
 		CreatedAt: state.Time(r.CreatedAt), UpdatedAt: state.Time(r.UpdatedAt), ReadyAt: msTime(r.ReadyAt),
-		EndedAt: msTime(r.EndedAt),
+		EndedAt: msTime(r.EndedAt), LastReport: lastReport(context.Background(), r.ID),
 	}
 	if m.GPUCount == 0 {
 		m.GPUCount = r.Spec.Offer.GPUCount

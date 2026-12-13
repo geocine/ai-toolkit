@@ -12,6 +12,7 @@ import type {
   Machine,
   MachineLink,
   MachineLogs,
+  KeptLog,
   MachinePatch,
   Offer,
   OfferQuery,
@@ -102,3 +103,8 @@ export const forget = (s: Server, id: string, force = false) => del<void>(s, `/v
 /** The machine's URL and token; only for a ready machine that is not open. */
 export const link = (s: Server, id: string) => post<MachineLink>(s, `/v1/machines/${m(id)}/link`);
 export const logs = (s: Server, id: string, tail = 200) => get<MachineLogs>(s, `/v1/machines/${m(id)}/logs?tail=${tail}`);
+/** The logs this studio copied from the machine while it ran: its own ("server") and each run's. */
+export const keptLogs = (s: Server, id: string) => get<{ items: KeptLog[] }>(s, `/v1/machines/${m(id)}/kept-logs`);
+/** A window of one kept log by byte offset (negative: from the end). */
+export const keptLog = (s: Server, id: string, log: string, offset = -262144) =>
+  get<{ offset: number; next_offset: number; size: number; text: string }>(s, `/v1/machines/${m(id)}/kept-logs/${encodeURIComponent(log)}?offset=${offset}&limit=1048576`);

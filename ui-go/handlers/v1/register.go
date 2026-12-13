@@ -40,6 +40,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/jobs/{id}/dataset-snapshot", datasetSnapshot)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/attempts", jobAttempts)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/log", jobLog)
+	httpx.Handle(mux, "GET /v1/server/log", serverLog)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/loss", jobLoss)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/checkpoints", jobCheckpoints)
 	httpx.Handle(mux, "GET /v1/jobs/{id}/samples", jobSamples)

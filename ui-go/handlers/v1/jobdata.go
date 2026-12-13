@@ -4,24 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/geocine/aitoolkit/internal/artifacts"
+	"github.com/geocine/aitoolkit/internal/logwin"
 	"github.com/geocine/aitoolkit/internal/portable"
+	"github.com/geocine/aitoolkit/internal/serverlog"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/store"
 	"github.com/geocine/aitoolkit/internal/v1api"
-)
-
-const (
-	logDefaultLimit = 64 << 10
-	logMaxLimit     = 1 << 20
 )
 
 // jobLog returns a window of log.txt by byte offset. A negative offset counts
@@ -32,83 +27,23 @@ func jobLog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
-	offset, limit := int64(0), int64(logDefaultLimit)
-	if s := q.Get("offset"); s != "" {
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			v1api.Fail(w, v1api.CodeInvalidRequest, "offset must be an integer")
-			return
-		}
-		offset = n
-	}
-	if s := q.Get("limit"); s != "" {
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || n <= 0 {
-			v1api.Fail(w, v1api.CodeInvalidRequest, "limit must be a positive integer")
-			return
-		}
-		limit = min(n, logMaxLimit)
-	}
 	folder, err := jobFolder(r.Context(), j.Name)
 	if err != nil {
 		v1api.Internal(w, r, err)
 		return
 	}
-	f, err := os.Open(filepath.Join(folder, "log.txt"))
-	if os.IsNotExist(err) {
+	logwin.Serve(w, r, filepath.Join(folder, "log.txt"))
+}
+
+// serverLog is a window of this GPU server's own log (internal/serverlog),
+// by byte offset like a run's log; empty where the server keeps none.
+func serverLog(w http.ResponseWriter, r *http.Request) {
+	p := serverlog.Path()
+	if p == "" {
 		v1api.OK(w, map[string]any{"offset": 0, "next_offset": 0, "size": 0, "text": ""})
 		return
 	}
-	if err != nil {
-		v1api.Internal(w, r, err)
-		return
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		v1api.Internal(w, r, err)
-		return
-	}
-	size := st.Size()
-	if offset < 0 {
-		offset = max(size+offset, 0)
-	}
-	offset = min(offset, size)
-	n := min(limit, size-offset)
-	// read a few bytes either side to land on character boundaries
-	buf := make([]byte, n+utf8.UTFMax)
-	read, err := f.ReadAt(buf, offset)
-	if err != nil && err != io.EOF {
-		v1api.Internal(w, r, err)
-		return
-	}
-	buf = buf[:read]
-	start := 0
-	for start < len(buf) && start < utf8.UTFMax && !utf8.RuneStart(buf[start]) {
-		start++
-	}
-	end := min(int(n), len(buf))
-	if offset+int64(end) < size {
-		// drop a trailing character the window cut in half
-		for i := end - 1; i >= max(start, end-utf8.UTFMax); i-- {
-			if utf8.RuneStart(buf[i]) {
-				if !utf8.FullRune(buf[i:end]) {
-					end = i
-				}
-				break
-			}
-		}
-	}
-	if end < start {
-		end = start
-	}
-	v1api.OK(w, map[string]any{
-		"offset":      offset + int64(start),
-		"next_offset": offset + int64(end),
-		"size":        size,
-		"text":        strings.ToValidUTF8(string(buf[start:end]), "�"),
-	})
+	logwin.Serve(w, r, p)
 }
 
 type lossPoint struct {

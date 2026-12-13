@@ -36,6 +36,8 @@ func init() {
 		op{"POST", "/v1/machines/{id}/secrets", "Machines", "Give the ready machine secrets saved here (body {names?}; default all)", nil, "object", 200, "object"},
 		op{"POST", "/v1/machines/{id}/link", "Machines", "The ready machine's URL and token, to add it as a server", nil, "", 200, "object"},
 		op{"GET", "/v1/machines/{id}/logs", "Machines", "Container log tail from the provider", []string{"tail:integer"}, "", 200, "object"},
+		op{"GET", "/v1/machines/{id}/kept-logs", "Machines", "Logs copied from the machine while it ran (its own and each run's)", nil, "", 200, "object"},
+		op{"GET", "/v1/machines/{id}/kept-logs/{log}", "Machines", "A window of one kept log by byte offset", []string{"offset:integer", "limit:integer"}, "", 200, "LogChunk"},
 		op{"GET", "/v1/machines/{id}/relay/{path}", "Machines", "Relay a request to the machine (plain-http hosts)", nil, "", 200, "binary"},
 		op{"POST", "/v1/machines/{id}/relay/{path}", "Machines", "Relay a request to the machine", nil, "binary", 200, "binary"},
 		op{"PUT", "/v1/machines/{id}/relay/{path}", "Machines", "Relay a request to the machine", nil, "binary", 200, "binary"},

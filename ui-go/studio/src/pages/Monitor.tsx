@@ -3,6 +3,7 @@
 // card per saved server added by hand. A card whose server the studio can
 // reach polls it every 5 s while the page is visible: GPU use, VRAM,
 // temperature and power (GET /v1/system) and the run it is on (GET /v1/jobs).
+import { ReportRuns, whyEnded } from '../components/OfflineReport';
 import { Activity, Cpu, ExternalLink, Link2, Play, ScrollText, Square, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CreateGpuServer } from '../components/CreateGpuServer';
@@ -241,7 +242,13 @@ function MonitorCard({
           <p className="quiet-note">{pendingNote(m, provider ?? m.provider)}</p>
         </div>
       )}
-      {m && m.status !== 'ready' && m.detail && <p className="quiet-note">{m.detail}</p>}
+      {m && m.status !== 'ready' && (whyEnded(m) || m.detail) && <p className="quiet-note">{whyEnded(m) ?? m.detail}</p>}
+      {m && m.status !== 'ready' && m.status !== 'terminated' && m.last_report && m.last_report.runs.length > 0 && (
+        <div className="report-block">
+          <p className="report-head">Its runs when last heard from{m.status === 'stopped' ? ': Start it to open them and their files' : ''}</p>
+          <ReportRuns m={m} />
+        </div>
+      )}
       {m && m.status === 'ready' && !server && m.problem !== 'open_server' && (
         <p className="quiet-note">
           Removed from your servers in this browser, so its GPUs can't be read here.{' '}

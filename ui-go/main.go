@@ -33,6 +33,7 @@ import (
 	"github.com/geocine/aitoolkit/internal/photocheck"
 	"github.com/geocine/aitoolkit/internal/provision/sim"
 	"github.com/geocine/aitoolkit/internal/server"
+	"github.com/geocine/aitoolkit/internal/serverlog"
 	"github.com/geocine/aitoolkit/internal/settings"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/vault"
@@ -83,6 +84,10 @@ func main() {
 		tunnelClient, err = workerTunnel()
 		if err != nil {
 			log.Fatal(err)
+		}
+		// its own log, on its disk: the studio API copies it as it grows
+		if err := serverlog.Start(filepath.Join(paths.ToolkitRoot, "server.log")); err != nil {
+			log.Printf("server log: %v", err)
 		}
 	}
 
@@ -344,6 +349,14 @@ func workerTunnel() (*tunnel.Client, error) {
 	if c.MachineID == "" || c.Token == "" {
 		return nil, errors.New("AITK_MODE=worker needs AITK_MACHINE_ID and AI_TOOLKIT_AUTH, which the studio API sets when it launches the server")
 	}
+	// the studio API reads this server's runs and when done every 10 s and
+	// keeps the last answer: give it time to read why the server is ending
+	lifecycle.OnBeforeAct(func(ctx context.Context) {
+		select {
+		case <-time.After(12 * time.Second):
+		case <-ctx.Done():
+		}
+	})
 	return c, nil
 }
 

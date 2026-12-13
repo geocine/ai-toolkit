@@ -37,6 +37,7 @@ var ops = []op{
 	{"POST", "/v1/jobs/{id}/sample_now", "jobs", "Sample on the next step", nil, "", 200, "Job"},
 	{"GET", "/v1/jobs/{id}/attempts", "jobs", "Launches of the job", nil, "", 200, "items:Attempt"},
 	{"GET", "/v1/jobs/{id}/log", "jobs", "A window of log.txt by byte offset (negative = from the end)", []string{"offset:integer", "limit:integer"}, "", 200, "LogChunk"},
+	{"GET", "/v1/server/log", "system", "A window of this GPU server's own log by byte offset (empty off a GPU server)", []string{"offset:integer", "limit:integer"}, "", 200, "LogChunk"},
 	{"GET", "/v1/jobs/{id}/loss", "jobs", "Loss history", []string{"key:string", "after_step:integer", "limit:integer", "stride:integer"}, "", 200, "Loss"},
 	{"GET", "/v1/jobs/{id}/checkpoints", "jobs", "Saved checkpoints", []string{"hash:boolean"}, "", 200, "items:Checkpoint"},
 	{"GET", "/v1/jobs/{id}/samples", "jobs", "Generated samples", nil, "", 200, "items:Sample"},

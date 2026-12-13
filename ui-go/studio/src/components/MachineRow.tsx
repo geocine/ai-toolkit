@@ -3,8 +3,8 @@ import { Menu } from './Menu';
 import { useEffect, useRef, useState } from 'react';
 import type { Server } from '../lib/api';
 import { copyText, perHour, pillState, providerNames, stateLabel, type Tracked } from '../lib/machines';
-import { forget, link, logs, patchMachine, start, stop, terminate } from '../lib/provision';
-import type { Machine, MachineLogs } from '../lib/provisionTypes';
+import { forget, keptLog, keptLogs, link, logs, patchMachine, start, stop, terminate } from '../lib/provision';
+import type { KeptLog, Machine } from '../lib/provisionTypes';
 import { Confirm, Dialog } from './Dialog';
 import { Callout, ErrorNote, Spinner, StatePill } from './ui';
 
@@ -289,11 +289,24 @@ export function MachineRow({
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g; // eslint-disable-line no-control-regex
 
 export function LogsDialog({ server, machine, onClose }: { server: Server; machine: Machine; onClose: () => void }) {
-  const [data, setData] = useState<MachineLogs | null>(null);
+  // what the studio kept from the server while it ran, beside the provider's live tail
+  const [kept, setKept] = useState<KeptLog[]>([]);
+  const [src, setSrc] = useState<string | null>(null);
+  const [data, setData] = useState<{ text: string; note: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const live = machine.status === 'ready' || machine.status === 'running' || machine.status === 'starting' || machine.status === 'creating';
+  const pick = src ?? (live || !kept.length ? 'live' : (kept.find(k => k.id === 'server') ?? kept[0]).id);
+  const provider = providerNames[machine.provider as keyof typeof providerNames] ?? machine.provider;
+  const load = (which: string) =>
+    which === 'live'
+      ? logs(server, machine.id, 500).then(l => ({
+          text: l.text,
+          note: `Live from ${providerNames[l.source as keyof typeof providerNames] ?? l.source}${l.truncated ? ', the last part only' : ''}`,
+        }))
+      : keptLog(server, machine.id, which).then(c => ({ text: c.text, note: `Kept by the studio${c.offset > 0 ? ', the last 256 KB' : ''}` }));
   const read = () => {
     setError(null);
-    logs(server, machine.id, 500).then(setData, setError);
+    load(pick).then(setData, setError);
   };
   // follow the end, like a terminal, unless scrolled up to read
   const box = useRef<HTMLPreElement>(null);
@@ -309,19 +322,39 @@ export function LogsDialog({ server, machine, onClose }: { server: Server; machi
     if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [data?.text]);
   useEffect(() => {
-    read();
-    // QuickPod's host uploads a fresh tail every 15 s after each request; the
-    // others answer at once, so refreshing keeps them live too
-    const t = setInterval(() => document.visibilityState === 'visible' && logs(server, machine.id, 500).then(setData, () => {}), 5000);
+    const list = () =>
+      keptLogs(server, machine.id).then(
+        l => setKept(l.items),
+        () => {},
+      );
+    list();
+    const t = setInterval(() => document.visibilityState === 'visible' && list(), 15000);
     return () => clearInterval(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setData(null);
+    atEnd.current = true;
+    read();
+    // QuickPod's host uploads a fresh tail every 15 s after each request; the
+    // others answer at once, and kept logs grow every 10 s: refresh them all
+    const t = setInterval(() => document.visibilityState === 'visible' && load(pick).then(setData, () => {}), 5000);
+    return () => clearInterval(t);
+  }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Dialog
-      terminal
-      title={`Logs of ${machine.name}`}
-      description={data ? `From ${providerNames[data.source as keyof typeof providerNames] ?? data.source}${data.truncated ? ', the last part only' : ''} · refreshes every 5 s` : undefined}
-      onClose={onClose}
-    >
+    <Dialog terminal title={`Logs of ${machine.name}`} description={data ? `${data.note} · refreshes every 5 s` : undefined} onClose={onClose}>
+      {kept.length > 0 && (
+        <div className="term-tabs" role="tablist" aria-label="Which log">
+          {[
+            { id: 'live', name: `Live (${provider})`, state: undefined as string | undefined },
+            ...kept.map(k => ({ id: k.id, name: k.id === 'server' ? 'Server (kept)' : `Run: ${k.name}`, state: k.state })),
+          ].map(t => (
+            <button key={t.id} type="button" role="tab" aria-selected={pick === t.id} className={pick === t.id ? 'term-tab is-on' : 'term-tab'} onClick={() => setSrc(t.id)}>
+              {t.name}
+              {t.state && <span className="term-tab-state">{t.state}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       {!!error && (
         <div className="term-error">
           <ErrorNote error={error} />
