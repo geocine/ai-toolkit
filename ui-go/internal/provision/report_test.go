@@ -26,7 +26,7 @@ func TestReportKeptAfterOffline(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/jobs":
 			w.Write([]byte(`{"items":[{"id":"j1","name":"hyewon_kr2","type":"train","state":"failed","info":"Error: out of memory","step":0,
-				"total_steps":2000,"config":{"big":true},"policy":{"sync_remote":"mega"},"latest_checkpoint":null}]}`))
+				"total_steps":2000,"config":{"config":{"process":[{"datasets":[{"folder_path":"/app/ai-toolkit/datasets/hyewon/"}]}]}},"policy":{"sync_remote":"mega"},"latest_checkpoint":null}]}`))
 		case "/v1/lifecycle":
 			w.Write([]byte(`{"mode":"destroy","state":"acting","reason":"results are safe on remotes; destroying via quickpod","cause":"done",
 				"action":"destroy","results":[{"job_name":"hyewon_kr2","safe":true,"via":"none","detail":"no checkpoints to keep"}]}`))
@@ -53,7 +53,7 @@ func TestReportKeptAfterOffline(t *testing.T) {
 	reportMu.Unlock()
 	got := lastReport(ctx, "mch_1")
 	if got == nil || len(got.Runs) != 1 || got.Runs[0].Name != "hyewon_kr2" || got.Runs[0].State != "failed" ||
-		got.Runs[0].SyncRemote == nil || *got.Runs[0].SyncRemote != "mega" {
+		got.Runs[0].SyncRemote == nil || *got.Runs[0].SyncRemote != "mega" || len(got.Runs[0].Datasets) != 1 || got.Runs[0].Datasets[0] != "hyewon" {
 		t.Fatalf("runs = %+v", got)
 	}
 	if got.Lifecycle == nil || got.Lifecycle.Cause != "done" || len(got.Lifecycle.Results) != 1 || got.Lifecycle.Results[0].Detail != "no checkpoints to keep" {

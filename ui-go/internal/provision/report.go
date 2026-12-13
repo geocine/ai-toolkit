@@ -7,6 +7,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +43,8 @@ type ReportRun struct {
 	SyncRemote *string `json:"sync_remote"`
 	// the newest checkpoint file, when there is one
 	Checkpoint *string `json:"checkpoint"`
+	// the datasets it trains on: their folder names
+	Datasets []string `json:"datasets"`
 }
 
 // ReportLifecycle is the server's when done, trimmed to what explains an ending.
@@ -142,6 +146,15 @@ func fetchReport(ctx context.Context, id, token string) (*Report, error) {
 			LatestCheckpoint *struct {
 				Name string `json:"name"`
 			} `json:"latest_checkpoint"`
+			Config struct {
+				Config struct {
+					Process []struct {
+						Datasets []struct {
+							FolderPath string `json:"folder_path"`
+						} `json:"datasets"`
+					} `json:"process"`
+				} `json:"config"`
+			} `json:"config"`
 		} `json:"items"`
 	}
 	if err := getJSON(ctx, base+"/v1/jobs", token, &jobs); err != nil {
@@ -151,6 +164,14 @@ func fetchReport(ctx context.Context, id, token string) (*Report, error) {
 	for _, j := range jobs.Items {
 		run := ReportRun{ID: j.ID, Name: j.Name, Type: j.Type, State: j.State, Info: Clip(j.Info, 300), Step: j.Step,
 			TotalSteps: j.TotalSteps, UpdatedAt: j.UpdatedAt, SyncRemote: j.Policy.SyncRemote}
+		run.Datasets = []string{}
+		for _, p := range j.Config.Config.Process {
+			for _, d := range p.Datasets {
+				if n := folderName(d.FolderPath); n != "" && !slices.Contains(run.Datasets, n) {
+					run.Datasets = append(run.Datasets, n)
+				}
+			}
+		}
 		if j.LatestCheckpoint != nil && j.LatestCheckpoint.Name != "" {
 			n := j.LatestCheckpoint.Name
 			run.Checkpoint = &n
@@ -169,6 +190,15 @@ func fetchReport(ctx context.Context, id, token string) (*Report, error) {
 		rep.Lifecycle = &lc
 	}
 	return rep, nil
+}
+
+// folderName is a dataset folder's last part, on either path style.
+func folderName(p string) string {
+	p = strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/")
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		p = p[i+1:]
+	}
+	return p
 }
 
 func getJSON(ctx context.Context, url, token string, into any) error {

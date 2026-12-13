@@ -9235,7 +9235,7 @@ a.runs-row:hover {
   font-size: 18px;
 }
 .usage-account-head .skel-line {
-  height: 18px;
+  height: 20px;
 }
 
 /* an offline GPU server's last report: its runs and where their results are (components/OfflineReport.tsx) */
@@ -9312,4 +9312,55 @@ a.runs-row:hover {
 .term-tab-state {
   font-size: 11px;
   color: #7d8590;
+}
+
+/* the runs training on a dataset, on its page (components/DatasetRuns.tsx) */
+.ds-runs {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.ds-runs-head {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ds-runs-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ds-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  font-size: 13px;
+}
+a.ds-run:hover {
+  border-color: var(--border-strong);
+}
+.ds-run-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-run-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .ds-run {
+    grid-template-columns: 1fr auto;
+  }
 }

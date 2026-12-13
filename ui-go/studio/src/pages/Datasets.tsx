@@ -14,6 +14,7 @@ import { Menu } from '../components/Menu';
 import { CaptionViewer } from '../components/CaptionViewer';
 import { CropStudio } from '../components/CropStudio';
 import { NextStep } from '../components/NextStep';
+import { DatasetRuns } from '../components/DatasetRuns';
 import type { PhotoFilter } from '../components/PhotoGrid';
 import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Progress, useLoad } from '../components/ui';
@@ -611,6 +612,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
       {note && <Callout kind="ok">{note}</Callout>}
       {/* a face check's progress shows in the photos panel */}
       {task && task.kind !== 'faces' && <TaskLine task={task} />}
+      <DatasetRuns name={name} fleet={fleet.data ?? undefined} />
       {d && (
         <NextStep
           review={review}

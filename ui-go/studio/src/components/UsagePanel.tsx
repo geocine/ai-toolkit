@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { Server } from '../lib/api';
-import { useStored } from '../lib/store';
 import { perHour, providerNames } from '../lib/machines';
 import { providers, testKey } from '../lib/provision';
 import type { Machine, ProviderKind } from '../lib/provisionTypes';
@@ -62,15 +61,9 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
     300_000,
   );
   const accounts = credits.data ?? [];
-  // until the accounts are known, hold their place: as many cards as last time
+  // the three provider cards are always there: only their numbers load
   const pending = !!owner && credits.data == null && credits.error == null;
-  const [seen, setSeen] = useStored('aitk.studio.usageAccounts', 0);
-  const kinds = [...new Set<ProviderKind>([...accounts.map(a => a.kind), ...machines.map(m => m.provider), ...untracked.map(u => u.provider)])];
-  useEffect(() => {
-    if (credits.data) setSeen(kinds.length);
-  }, [credits.data, kinds.length, setSeen]);
-  if (pending) return <UsageSkeleton cards={Math.max(seen, kinds.length, 1)} />;
-  if (!kinds.length) return null;
+  const kinds: ProviderKind[] = ['runpod', 'vast', 'quickpod'];
 
   const rows = kinds.map(k => {
     const a = accounts.find(x => x.kind === k);
@@ -78,7 +71,8 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
     const burn = machines.filter(m => m.provider === k).reduce((n, m) => n + billingNow(m), 0) + other.reduce((n, u) => n + (u.price_per_hour ?? 0), 0);
     const servers = machines.filter(m => m.provider === k && billingNow(m) > 0).length + other.length;
     const left = a?.credit != null && burn > 0 ? a.credit / burn : null;
-    return { kind: k, label: a?.label ?? providerNames[k] ?? k, console: a?.console, credit: a?.credit ?? null, burn, servers, left };
+    const keyed = !!a || !credits.data; // no key: said once the list is known
+    return { kind: k, label: a?.label ?? providerNames[k] ?? k, console: a?.console, credit: a?.credit ?? null, burn, servers, left, keyed };
   });
   const burn = rows.reduce((n, r) => n + r.burn, 0);
   const spent = machines.reduce((n, m) => n + spentSoFar(m, now), 0);
@@ -99,7 +93,11 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
         </div>
         <div className={`usage-stat${first ? ` ${tone(first.left!)}` : ''}`}>
           <span className="usage-label">Runs out first</span>
-          <strong className="num">{first ? `${first.label} · ${span(first.left!)}` : burn > 0 ? 'credit not reported' : 'nothing billing'}</strong>
+          {pending ? (
+            <strong className="skel skel-stat" aria-hidden />
+          ) : (
+            <strong className="num">{first ? `${first.label} · ${span(first.left!)}` : burn > 0 ? 'credit not reported' : 'nothing billing'}</strong>
+          )}
         </div>
       </div>
       <ul className="usage-accounts">
@@ -107,7 +105,7 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
           <li key={r.kind} className="usage-account">
             <div className="usage-account-head">
               <span className="usage-provider">{r.label}</span>
-              <strong className="num">{r.credit != null ? money(r.credit) : '—'}</strong>
+              {pending ? <span className="skel skel-line" style={{ width: 52 }} aria-hidden /> : <strong className="num">{r.credit != null ? money(r.credit) : '—'}</strong>}
             </div>
             <div className={`usage-bar${r.left != null ? ` ${tone(r.left)}` : ''}`} aria-hidden>
               <span style={{ width: r.left != null ? `${Math.max(3, Math.min(100, (r.left / FULL_H) * 100))}%` : r.credit != null ? '100%' : '0%' }} />
@@ -120,7 +118,7 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
                   {r.left != null && <span className={`usage-left ${tone(r.left)}`}> · {span(r.left)} left</span>}
                 </>
               ) : (
-                <span className="muted">{r.credit != null ? 'nothing billing' : 'credit not reported'}</span>
+                <span className="muted">{pending ? '\u00a0' : !r.keyed ? 'no key added' : r.credit != null ? 'nothing billing' : 'credit not reported'}</span>
               )}
               {r.console && r.left != null && r.left < 24 && (
                 <a className="usage-topup" href={r.console} target="_blank" rel="noreferrer">
@@ -128,34 +126,6 @@ export function UsagePanel({ owner, machines, untracked = [] }: { owner: Server 
                 </a>
               )}
             </p>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** the panel's shape while the accounts load, so the page does not shift when they land */
-function UsageSkeleton({ cards }: { cards: number }) {
-  return (
-    <section className="usage" aria-label="Usage" aria-busy>
-      <div className="usage-top">
-        {['Billing now', 'Spent on these servers', 'Runs out first'].map(l => (
-          <div key={l} className="usage-stat">
-            <span className="usage-label">{l}</span>
-            <strong className="skel skel-stat" aria-hidden />
-          </div>
-        ))}
-      </div>
-      <ul className="usage-accounts">
-        {Array.from({ length: cards }, (_, i) => (
-          <li key={i} className="usage-account" aria-hidden>
-            <div className="usage-account-head">
-              <span className="skel skel-line" style={{ width: 70 }} />
-              <span className="skel skel-line" style={{ width: 48 }} />
-            </div>
-            <div className="usage-bar" />
-            <span className="skel skel-line" style={{ width: 110 }} />
           </li>
         ))}
       </ul>
