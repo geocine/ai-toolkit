@@ -1466,6 +1466,7 @@ function OfferList({
           const facts = [
             fit?.pull_min != null ? `≈ ${minutes(fit.pull_min)} to download` : '',
             model && fit && vramLine[fit.vram] ? vramLine[fit.vram](model) : '',
+            o.host?.ram_gb ? `${Math.round(o.host.ram_gb)} GB RAM` : '',
             o.location || (kind === 'runpod' ? `${providerNames.runpod} picks the data center` : ''),
             o.reliability != null ? `${Math.round(o.reliability * 100)}% reliable` : '',
             availability[o.availability] ?? '',
