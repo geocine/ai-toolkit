@@ -4,7 +4,7 @@
 // model arch with its generate defaults, LoRAs, live latent previews,
 // reattach after a reload, cancel, results history. The stream reader and
 // the per-arch defaults are upstream's own code, compiled in.
-import { Check, ChevronDown, ChevronRight, CloudCheck, CloudUpload, Loader2, OctagonX, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Cloud, CloudCheck, CloudUpload, Loader2, OctagonX, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   defaultInferenceJobConfig,
@@ -21,7 +21,7 @@ import {
 import { Select } from '../components/Select';
 import { ErrorNote, PageHeader, useLoad } from '../components/ui';
 import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
-import { addImage, getLora, listLoras, listStacks, loraFileName, useCollectionRemote, type CollectionLora } from '../lib/collection';
+import { addImage, getLora, imgSrc, listLoras, listStacks, loraFileName, useCollectionRemote, type CollectionLora } from '../lib/collection';
 import { useStudio } from '../lib/context';
 import { fetchInto } from '../lib/copy';
 import { bytes } from '../lib/format';
@@ -44,6 +44,8 @@ interface Health {
   current?: { request_id: string; arch: string; step?: number; total_steps?: number } | null;
   active?: { arch: string; model?: { name_or_path?: string } } | null;
   vram?: { used: number; total: number } | null;
+  /** this GPU has a kreata build (Krea 2 in Rust); worker images before it omit this */
+  kreata?: boolean;
 }
 interface ResultItem {
   request_id: string;
@@ -59,6 +61,10 @@ interface ResultItem {
   arch: string;
   /** where it was backed up (Back up): the gallery */
   backed?: string;
+  /** its copy in the gallery on the studio's storage (Back up) */
+  stored?: { remote: string; key: string };
+  /** deleted from the GPU server after it was kept: shown from storage */
+  offServer?: boolean;
   /** the request that made it (model, LoRAs, sample settings) */
   settings?: { model: Record<string, any>; sample: Record<string, any> };
 }
@@ -101,6 +107,52 @@ function fileUrl(s: Server, r: ResultItem): string {
 
 const authHeaders = (s: Server): Record<string, string> => (s.token ? { Authorization: `Bearer ${s.token}` } : {});
 
+export type GenerateResult = ResultItem;
+/** The Generate results this browser keeps for a GPU server, newest first. */
+export const generateResults = (s: Server): ResultItem[] => (load(s).results ?? []).filter(r => !r.offServer);
+export const generateResultUrl = fileUrl;
+/** Mark results as kept in the gallery in the GPU server's saved Generate state. */
+export function markBacked(s: Server, paths: string[]) {
+  const p = load(s);
+  if (!p.results) return;
+  p.results = p.results.map(r => (paths.includes(r.path) ? { ...r, backed: 'gallery' } : r));
+  try {
+    localStorage.setItem(storeKey(s), JSON.stringify(p));
+  } catch {
+    /* storage full */
+  }
+}
+
+/** Copy one Generate result from its GPU server into the gallery with how it
+ *  was made; lora: also make it a sample of that collection LoRA. */
+export async function keepResult(home: Server, remoteId: string, gpu: Server, r: ResultItem, lora?: string) {
+  const res = await fetch(fileUrl(gpu, r), { headers: authHeaders(gpu), credentials: 'include' });
+  if (!res.ok) throw new Error(`the GPU server answered ${res.status}`);
+  const blob = await res.blob();
+  const set = r.settings;
+  const used = (set?.model?.loras ?? []) as LoraItem[];
+  return addImage(
+    home,
+    remoteId,
+    blob,
+    `${r.request_id || 'result'}.${r.ext || 'png'}`,
+    {
+      from: 'generate',
+      prompt: r.prompt,
+      negative: set?.sample?.negative_prompt || undefined,
+      seed: r.seed,
+      width: r.width,
+      height: r.height,
+      steps: r.steps ?? set?.sample?.num_inference_steps ?? set?.sample?.sample_steps,
+      guidance: set?.sample?.guidance_scale,
+      model: [r.arch, set?.model?.backend === 'kreata' ? 'kreata' : set?.model?.name_or_path].filter(Boolean).join(' · '),
+      loras: used.filter(l => !l.disabled).map(l => ({ id: l.cid, name: l.name, strength: l.strength })),
+      settings: set ?? null,
+    },
+    lora,
+  );
+}
+
 /** load: a collection LoRA or stack to copy onto the server and add, once */
 type Load = { lora?: string; stack?: string };
 
@@ -136,7 +188,23 @@ function Card({
   );
 }
 
-function Num({ label, value, onChange, min, max, step, hint }: { label: string; value: number | string | undefined; onChange: (n: number) => void; min?: number; max?: number; step?: number; hint?: string }) {
+function Num({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  step,
+  hint,
+}: {
+  label: string;
+  value: number | string | undefined;
+  onChange: (n: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  hint?: string;
+}) {
   return (
     <label className="field" title={hint}>
       <span>{label}</span>
@@ -177,14 +245,7 @@ function SizePicker({ width, height, onPick }: { width: number; height: number; 
           const [w, h] = sizeFor(r, mp);
           const active = on === r;
           return (
-            <button
-              key={r.join(':')}
-              type="button"
-              className={`gen-ratio${active ? ' is-on' : ''}`}
-              title={`${w} × ${h}`}
-              aria-pressed={active}
-              onClick={() => onPick(w, h)}
-            >
+            <button key={r.join(':')} type="button" className={`gen-ratio${active ? ' is-on' : ''}`} title={`${w} × ${h}`} aria-pressed={active} onClick={() => onPick(w, h)}>
               <span className="gen-ratio-box" style={{ width: r[0] >= r[1] ? 14 : (14 * r[0]) / r[1], height: r[0] >= r[1] ? (14 * r[1]) / r[0] : 14 }} />
               {r[0]}:{r[1]}
             </button>
@@ -481,7 +542,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
               steps: header.steps,
               prompt: info.prompt,
               arch: info.arch,
-              settings: requestRef.current ? { model: requestRef.current.model, sample: { ...requestRef.current.sample, seed: header.seed } } : undefined,
+              settings: (s => (s ? { model: s.model, sample: { ...s.sample, seed: header.seed } } : undefined))(recalled(header.request_id) ?? requestRef.current),
             };
             setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
             setSelected(item);
@@ -524,12 +585,59 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     }
   };
 
+  // ---- queue: the engine on the GPU server keeps it, so it carries on when this
+  // page closes. Each click submits its own settings; Batch submits several at
+  // once (a fixed seed counts up). Settings are kept here per request id, so a
+  // result that finishes while the page is away still has them when it comes back.
+  type Request = NonNullable<ResultItem['settings']>;
+  const [batch, setBatch] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
   const generate = async () => {
-    if (!ready || running || !model.name_or_path) return;
+    if (!ready || !model.name_or_path || submitting) return;
+    const seed = sample.seed === '' || sample.seed == null ? -1 : Number(sample.seed);
+    const n = Math.max(1, Math.min(32, batch || 1));
+    setSubmitting(true);
+    setError(null);
+    try {
+      for (let i = 0; i < n; i++) {
+        const request: Request = { model: { ...model, arch, loras: activeLoras }, sample: { ...sample, seed: seed >= 0 ? seed + i : -1 } };
+        if (!running && !abortRef.current) {
+          // nothing shown yet: watch this one live
+          runRequest(request);
+          // wait for its id before the next goes in, so order holds
+          await new Promise<void>(res => {
+            const t = setInterval(() => {
+              if (requestIdRef.current || !abortRef.current) {
+                clearInterval(t);
+                res();
+              }
+            }, 50);
+          });
+          continue;
+        }
+        const res = await fetch(url(server, proxy('generate')), {
+          method: 'POST',
+          headers: { ...authHeaders(server), 'Content-Type': 'application/json' },
+          // raw latents too, so attaching to it later streams its preview
+          body: JSON.stringify({ ...request, stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 } }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+        const id = res.headers.get('x-request-id');
+        if (id) remember(id, request);
+        // the engine keeps going without a reader; this tab attaches when it starts
+        res.body?.cancel().catch(() => undefined);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  const runRequest = async (request: Request) => {
     const abort = begin();
     setStatusLine('Submitting');
-    sizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
-    const request = { model: { ...model, arch, loras: activeLoras }, sample: { ...sample, seed: sample.seed === '' ? -1 : sample.seed } };
+    const sm = request.sample;
+    sizeRef.current = sm.width && sm.height ? { width: sm.width, height: sm.height } : null;
     requestRef.current = request;
     try {
       const res = await fetch(url(server, proxy('generate')), {
@@ -540,13 +648,63 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
       });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
       const id = res.headers.get('x-request-id');
-      if (id) localStorage.setItem(activeKey(server), id);
+      if (id) {
+        requestIdRef.current = id;
+        remember(id, request);
+        attached.current.add(id);
+        localStorage.setItem(activeKey(server), id);
+      }
       await consume(res, abort);
     } catch (e) {
       if ((e as Error)?.name !== 'AbortError') setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
+      collectFinished();
     }
+  };
+
+  // the settings each request was sent with, by request id (newest 200)
+  const reqKey = `aitk.studio.generate.requests.${server.id}`;
+  const remember = (id: string, request: Request) => {
+    try {
+      const all: Record<string, Request & { at: number }> = JSON.parse(localStorage.getItem(reqKey) || '{}');
+      all[id] = { ...request, at: Date.now() };
+      const keep = Object.entries(all)
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, 200);
+      localStorage.setItem(reqKey, JSON.stringify(Object.fromEntries(keep)));
+    } catch {
+      /* storage full */
+    }
+  };
+  const recalled = (id: string): Request | undefined => {
+    try {
+      const r = JSON.parse(localStorage.getItem(reqKey) || '{}')[id];
+      return r ? { model: r.model, sample: r.sample } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // results of this browser's requests that finished while the page was away
+  type Recent = { request_id: string; status: string; arch: string; prompt: string; results: Omit<ResultItem, 'request_id' | 'prompt' | 'arch'>[] };
+  const collectFinished = async () => {
+    const q = await get<{ queued: { request_id: string }[]; recent: Recent[] }>(server, proxy('queue')).catch(() => null);
+    if (!q) return;
+    const found: ResultItem[] = [];
+    for (const j of q.recent ?? []) {
+      const settings = recalled(j.request_id);
+      if (j.status !== 'done' || !settings) continue;
+      for (const r of j.results ?? []) found.push({ ...r, request_id: j.request_id, prompt: j.prompt, arch: j.arch, settings: { ...settings, sample: { ...settings.sample, seed: r.seed } } });
+    }
+    if (found.length) setResults(prev => [...found.filter(f => !prev.some(p => p.path === f.path)).reverse(), ...prev]);
+  };
+  useEffect(() => {
+    if (ready) collectFinished();
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const queued = (health as { queue?: number } | null)?.queue ?? 0;
+  const clearQueue = async () => {
+    const q = await get<{ queued: { request_id: string }[] }>(server, proxy('queue')).catch(() => null);
+    for (const j of q?.queued ?? []) await post(server, proxy(`cancel/${j.request_id}`)).catch(() => undefined);
   };
 
   // reattach to a run already going on the engine (a reload, another tab)
@@ -602,10 +760,14 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // a result kept on storage and freed from the GPU server shows its stored copy
+  const srcOf = (r: ResultItem, thumb = false) =>
+    r.offServer && r.stored && home ? imgSrc(home, r.stored.remote, r.stored) : thumb && r.kind === 'image' ? mediaUrl(server, r.path, true) : fileUrl(server, r);
   const deleteResults = async (items: ResultItem[]) => {
     const paths = items.map(i => i.path);
+    const onServer = items.filter(i => !i.offServer).map(i => i.path);
     try {
-      await post(server, '/v1/inference/outputs/delete', { paths });
+      if (onServer.length) await post(server, '/v1/inference/outputs/delete', { paths: onServer });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;
@@ -630,10 +792,11 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
   const [sampleOf, setSampleOf] = useState('');
   const [backing, setBacking] = useState<Record<string, number>>({}); // path -> 0 while uploading
   const togglePick = (path: string) => setPicked(p => (p.includes(path) ? p.filter(x => x !== path) : [...p, path]));
-  const backUp = async () => {
+  const backUp = async (free = false) => {
     const rem = collectionRemote.data;
     if (!rem || !home) return;
-    const items = results.filter(r => picked.includes(r.path));
+    const items = results.filter(r => picked.includes(r.path) && !r.offServer);
+    const kept: string[] = [];
     const lora = sampleOf || undefined;
     setPicking(false);
     setPicked([]);
@@ -642,32 +805,11 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     for (const r of items) {
       setBacking(b => ({ ...b, [r.path]: 0 }));
       try {
-        const res = await fetch(fileUrl(server, r), { headers: authHeaders(server), credentials: 'include' });
-        if (!res.ok) throw new Error(`the GPU server answered ${res.status}`);
-        const blob = await res.blob();
-        const set = r.settings;
-        const used = (set?.model?.loras ?? []) as LoraItem[];
-        await addImage(
-          home,
-          rem.id,
-          blob,
-          `${r.request_id || 'result'}.${r.ext || 'png'}`,
-          {
-            from: 'generate',
-            prompt: r.prompt,
-            negative: set?.sample?.negative_prompt || undefined,
-            seed: r.seed,
-            width: r.width,
-            height: r.height,
-            steps: r.steps ?? set?.sample?.num_inference_steps,
-            guidance: set?.sample?.guidance_scale,
-            model: [r.arch, set?.model?.name_or_path].filter(Boolean).join(' · '),
-            loras: used.map(l => ({ id: l.cid, name: l.name, strength: l.strength })),
-            settings: set ?? null,
-          },
-          lora,
-        );
-        setResults(prev => prev.map(x => (x.path === r.path ? { ...x, backed: 'gallery' } : x)));
+        // kept already (and no LoRA to add it to): just free it
+        const g = r.stored && !lora ? null : await keepResult(home, rem.id, server, r, lora);
+        const stored = g ? { remote: rem.id, key: g.key } : r.stored;
+        setResults(prev => prev.map(x => (x.path === r.path ? { ...x, backed: 'gallery', stored } : x)));
+        if (stored) kept.push(r.path);
       } catch (e) {
         failed.push(`${r.path.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : e}`);
       } finally {
@@ -676,6 +818,14 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
           delete n[r.path];
           return n;
         });
+      }
+    }
+    if (free && kept.length) {
+      try {
+        await post(server, '/v1/inference/outputs/delete', { paths: kept });
+        setResults(prev => prev.map(x => (kept.includes(x.path) ? { ...x, offServer: true } : x)));
+      } catch (e) {
+        failed.push(`freeing the GPU server: ${e instanceof Error ? e.message : e}`);
       }
     }
     if (failed.length) setError(`Keeping in the gallery failed for ${failed.join('; ')}`);
@@ -923,17 +1073,17 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
             {!showPreview && selected && (
               <div className="gen-result">
                 {selected.kind === 'video' ? (
-                  <video key={selected.path} src={fileUrl(server, selected)} controls autoPlay loop />
+                  <video key={selected.path} src={srcOf(selected)} controls autoPlay loop />
                 ) : selected.kind === 'audio' ? (
                   <div className="gen-audio">
                     <p className="ellipsis" title={selected.prompt}>
                       {selected.prompt}
                     </p>
-                    <audio key={selected.path} src={fileUrl(server, selected)} controls autoPlay />
+                    <audio key={selected.path} src={srcOf(selected)} controls autoPlay />
                   </div>
                 ) : (
-                  <a href={fileUrl(server, selected)} target="_blank" rel="noreferrer">
-                    <img key={selected.path} src={fileUrl(server, selected)} alt={selected.prompt} />
+                  <a href={srcOf(selected)} target="_blank" rel="noreferrer">
+                    <img key={selected.path} src={srcOf(selected)} alt={selected.prompt} />
                   </a>
                 )}
               </div>
@@ -956,7 +1106,13 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   <button
                     type="button"
                     className={`gen-thumb${selected?.path === r.path && !showPreview && !picking ? ' is-on' : ''}${isPicked ? ' is-picked' : ''}`}
-                    title={picking ? (isPicked ? 'Untick' : 'Tick to keep') : `${r.arch} · seed ${r.seed} · ${r.prompt}${r.backed ? ` · kept in the gallery` : ''}`}
+                    title={
+                      picking
+                        ? isPicked
+                          ? 'Untick'
+                          : 'Tick to keep'
+                        : `${r.arch} · seed ${r.seed} · ${r.prompt}${r.offServer ? ' · only on storage (deleted from the GPU server)' : r.backed ? ' · kept in the gallery' : ''}`
+                    }
                     aria-pressed={picking ? isPicked : undefined}
                     onClick={() => {
                       if (picking) return togglePick(r.path);
@@ -964,7 +1120,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                       setShowPreview(false);
                     }}
                   >
-                    {r.kind === 'video' ? <video src={fileUrl(server, r)} muted /> : r.kind === 'audio' ? <span className="muted">audio</span> : <img src={mediaUrl(server, r.path, true)} alt="" />}
+                    {r.kind === 'video' ? <video src={srcOf(r)} muted /> : r.kind === 'audio' ? <span className="muted">audio</span> : <img src={srcOf(r, true)} alt="" />}
                     {picking && <span className="gen-thumb-tick">{isPicked && <Check size={12} />}</span>}
                     {pct !== undefined ? (
                       <span className="gen-thumb-cloud" title="Backing up">
@@ -972,15 +1128,26 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                       </span>
                     ) : (
                       r.backed &&
-                      !picking && (
+                      !picking &&
+                      (r.offServer ? (
+                        <span className="gen-thumb-cloud is-off" title="Only on storage: deleted from the GPU server">
+                          <Cloud size={12} />
+                        </span>
+                      ) : (
                         <span className="gen-thumb-cloud" title="Kept in the gallery">
                           <CloudCheck size={12} />
                         </span>
-                      )
+                      ))
                     )}
                   </button>
                   {!picking && (
-                    <button type="button" className="gen-thumb-x" aria-label="Delete" title="Delete" onClick={() => deleteResults([r])}>
+                    <button
+                      type="button"
+                      className="gen-thumb-x"
+                      aria-label="Delete"
+                      title={r.offServer ? 'Take off this list (it stays in the gallery)' : 'Delete'}
+                      onClick={() => deleteResults([r])}
+                    >
                       <X size={12} />
                     </button>
                   )}
@@ -1008,7 +1175,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                 className="btn btn-icon btn-ghost gen-clear"
                 title="Delete all results"
                 aria-label="Delete all results"
-                onClick={() => confirm(`Delete all ${results.length} generated files from the server? This cannot be undone.`) && deleteResults(results)}
+                onClick={() => confirm(`Delete all ${results.length} results? Files on the GPU server are deleted for good; copies kept in the gallery stay there.`) && deleteResults(results)}
               >
                 <Trash2 />
               </button>
@@ -1031,8 +1198,17 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   ))}
                 </Select>
               )}
-              <button type="button" className="btn btn-sm btn-primary" disabled={!picked.length || !collectionRemote.data} onClick={backUp}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!picked.length || !collectionRemote.data} onClick={() => backUp()}>
                 <CloudUpload /> Keep{picked.length ? ` ${picked.length}` : ''} in the gallery
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!picked.length || !collectionRemote.data}
+                title="Keep them in the gallery, then delete them from the GPU server. They stay on this list, shown from storage."
+                onClick={() => backUp(true)}
+              >
+                <Cloud /> Keep and free the server
               </button>
               <button
                 type="button"
@@ -1065,7 +1241,17 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   ))}
                 </Select>
               </label>
-              <label className="field">
+              {arch === 'krea2' && health?.kreata && (
+                <label className="field">
+                  <span>Engine</span>
+                  <Select value={model.backend === 'kreata' ? 'kreata' : ''} onChange={e => setModel(m => ({ ...m, backend: e.target.value || undefined }))}>
+                    <option value="kreata">kreata (Rust, fast)</option>
+                    <option value="">ai-toolkit (Python)</option>
+                  </Select>
+                  <span className="quiet-note">kreata renders Krea 2 Turbo with your LoRAs, much faster. It downloads its own weights (about 18 GB) on first use.</span>
+                </label>
+              )}
+              <label className="field" hidden={arch === 'krea2' && model.backend === 'kreata'}>
                 <span>Name or path</span>
                 <input list="gen-nop" value={model.name_or_path ?? ''} placeholder="hub repo, local folder, or .safetensors" onChange={e => setModel(m => ({ ...m, name_or_path: e.target.value }))} />
                 <datalist id="gen-nop">{entry?.model?.name_or_path && <option value={entry.model.name_or_path} />}</datalist>
@@ -1268,15 +1454,31 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
             </Card>
           </div>
           <div className="gen-action">
-            <button className="btn btn-primary" onClick={generate} disabled={!ready || running || !model.name_or_path} title="Ctrl/Cmd + Enter">
-              {running ? <Loader2 className="spin" /> : <Sparkles />} Generate
+            <label className="gen-batch" title="How many images one click makes. A fixed seed counts up (42, 43, …); -1 picks a new seed each time.">
+              <span>Batch</span>
+              <input type="number" min={1} max={32} value={batch} onChange={e => setBatch(Math.max(1, Math.min(32, Number(e.target.value) || 1)))} aria-label="Batch" />
+            </label>
+            <button className="btn btn-primary" onClick={generate} disabled={!ready || !model.name_or_path || submitting} title={running ? 'Adds to the queue (Ctrl/Cmd + Enter)' : 'Ctrl/Cmd + Enter'}>
+              {running ? <Loader2 className="spin" /> : <Sparkles />} {running ? 'Queue' : 'Generate'}
+              {batch > 1 ? ` ${batch}` : ''}
             </button>
             {running && (
-              <button className="btn" onClick={cancel}>
+              <button className="btn" onClick={cancel} title="Stop this image; the queue carries on">
                 Cancel
               </button>
             )}
           </div>
+          {queued > 0 && (
+            <div className="gen-queue">
+              <span className="num">
+                {queued} queued on {server.name}
+                {running ? ' after this one' : ''}
+              </span>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={clearQueue}>
+                Clear queue
+              </button>
+            </div>
+          )}
         </aside>
       </div>
       <EngineLog server={server} jobId={engineJob ?? starting} line={running ? statusLine || 'Generating' : error || engineLine} />

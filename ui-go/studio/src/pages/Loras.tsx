@@ -91,7 +91,15 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
             <li key={l.id}>
               <a className="lora-card" href={href({ page: 'lora', id: l.id })}>
                 <span className="lora-cover">
-                  {l.samples[0] ? l.samples[0].kind === 'video' ? <video src={imgSrc(server, rid, l.samples[0])} muted /> : <img src={imgSrc(server, rid, l.samples[0])} alt="" loading="lazy" /> : <Library />}
+                  {l.samples[0] ? (
+                    l.samples[0].kind === 'video' ? (
+                      <video src={imgSrc(server, rid, l.samples[0])} muted />
+                    ) : (
+                      <img src={imgSrc(server, rid, l.samples[0])} alt="" loading="lazy" />
+                    )
+                  ) : (
+                    <Library />
+                  )}
                 </span>
                 <span className="lora-card-body">
                   <strong className="ellipsis">{l.name}</strong>
@@ -242,14 +250,7 @@ function UploadDialog({ server, remote, onClose, onDone }: { server: Server; rem
     setDone(0);
     abort.current = new AbortController();
     try {
-      const l = await uploadLora(
-        server,
-        remote.id,
-        f,
-        { name: v.name, trigger_words: splitTriggers(v.triggers), base_model: v.base_model, description: v.description },
-        setDone,
-        abort.current.signal,
-      );
+      const l = await uploadLora(server, remote.id, f, { name: v.name, trigger_words: splitTriggers(v.triggers), base_model: v.base_model, description: v.description }, setDone, abort.current.signal);
       onDone(l);
     } catch (e) {
       if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e);
@@ -473,44 +474,53 @@ function StackDialog({ server, remote, loras, stack, onClose, onDone }: { server
         </>
       }
     >
-      <label className="field">
-        <span>Name</span>
-        <input value={name} onChange={e => setName(e.target.value)} autoFocus />
-      </label>
-      <label className="field">
-        <span>Description</span>
-        <textarea rows={2} value={description} onChange={e => setDescription(e.target.value)} />
-      </label>
-      <ul className="stack-pick">
-        {loras.map(l => {
-          const it = has(l.id);
-          return (
-            <li key={l.id}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!!it}
-                  onChange={e => setItems(e.target.checked ? [...items, { id: l.id, strength: l.strength || 1 }] : items.filter(i => i.id !== l.id))}
-                />
-                <span className="ellipsis">{l.name}</span>
-              </label>
-              {it && (
-                <input
-                  type="number"
-                  className="stack-strength"
-                  step={0.05}
-                  min={-4}
-                  max={4}
-                  value={it.strength}
-                  aria-label={`${l.name} strength`}
-                  onChange={e => setItems(items.map(i => (i.id === l.id ? { ...i, strength: Number(e.target.value) } : i)))}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <ErrorNote error={error} />
+      <div className="stack-form">
+        <label className="field">
+          <span>Name</span>
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Hyewon in film style" autoFocus />
+        </label>
+        <label className="field">
+          <span>Description</span>
+          <textarea rows={2} value={description} onChange={e => setDescription(e.target.value)} placeholder="What this combination is for (optional)" />
+        </label>
+        <div className="field">
+          <div className="stack-pick-head">
+            <span>LoRAs</span>
+            <span className="muted">{items.length ? `${items.length} picked` : 'Tick at least one'}</span>
+          </div>
+          <ul className="stack-pick">
+            {loras.map(l => {
+              const it = has(l.id);
+              return (
+                <li key={l.id} className={it ? 'is-on' : undefined}>
+                  <label className="stack-pick-name">
+                    <input type="checkbox" checked={!!it} onChange={e => setItems(e.target.checked ? [...items, { id: l.id, strength: l.strength || 1 }] : items.filter(i => i.id !== l.id))} />
+                    <span className="ellipsis" title={l.name}>
+                      {l.name}
+                    </span>
+                    {l.base_model && <span className="stack-pick-base">{l.base_model}</span>}
+                  </label>
+                  {it && (
+                    <label className="stack-strength">
+                      <span>Strength</span>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={-4}
+                        max={4}
+                        value={it.strength}
+                        aria-label={`${l.name} strength`}
+                        onChange={e => setItems(items.map(i => (i.id === l.id ? { ...i, strength: Number(e.target.value) } : i)))}
+                      />
+                    </label>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <ErrorNote error={error} />
+      </div>
     </Dialog>
   );
 }

@@ -1,7 +1,7 @@
 // One LoRA of the collection: its card (name, how to use it, trigger words,
 // strength, base model), its samples with how each was made, and adding more
 // samples: tick gallery images, upload images, or take its run's samples.
-import { Download, Images, Plus, Sparkles, Star, Trash2, Upload, X } from 'lucide-react';
+import { Download, Images, Plus, Sparkles, WandSparkles, Star, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog';
 import { GalleryViewer } from '../components/GalleryViewer';
@@ -29,9 +29,10 @@ import { ago, bytes } from '../lib/format';
 import { go, href } from '../lib/route';
 import { PromptEdit } from './Gallery';
 import { runSampleMeta } from './Loras';
+import { generateResults, generateResultUrl, keepResult, markBacked, type GenerateResult } from './Generate';
 
 export function LoraDetail({ id }: { id: string }) {
-  const { home } = useStudio();
+  const { home, gpuServers } = useStudio();
   const remote = useCollectionRemote(home);
   if (!home) return <NeedServer title="LoRA" />;
   if (!remote.data)
@@ -41,10 +42,10 @@ export function LoraDetail({ id }: { id: string }) {
         {remote.error ? <ErrorNote error={remote.error} /> : <p className="muted">Loading…</p>}
       </>
     );
-  return <LoraOn server={home} remote={remote.data} id={id} />;
+  return <LoraOn server={home} remote={remote.data} id={id} gpuServers={gpuServers} />;
 }
 
-function LoraOn({ server, remote, id }: { server: Server; remote: Remote; id: string }) {
+function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Remote; id: string; gpuServers: Server[] }) {
   const rid = remote.id;
   const lora = useLoad(server, s => getLora(s, rid, id), [rid, id]);
   const [card, setCard] = useState<CollectionLora | null>(null);
@@ -54,7 +55,7 @@ function LoraOn({ server, remote, id }: { server: Server; remote: Remote; id: st
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [view, setView] = useState<GalleryItem | null>(null);
-  const [adding, setAdding] = useState<'gallery' | 'run' | null>(null);
+  const [adding, setAdding] = useState<'gallery' | 'run' | 'generate' | null>(null);
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
@@ -233,6 +234,9 @@ function LoraOn({ server, remote, id }: { server: Server; remote: Remote; id: st
             <button className="btn btn-sm" onClick={() => setAdding('gallery')}>
               <Images /> From the gallery
             </button>
+            <button className="btn btn-sm" onClick={() => setAdding('generate')}>
+              <WandSparkles /> From Generate
+            </button>
             {card.source.run && (
               <button className="btn btn-sm" onClick={() => setAdding('run')}>
                 <Plus /> From its run
@@ -302,6 +306,28 @@ function LoraOn({ server, remote, id }: { server: Server; remote: Remote; id: st
           }}
         />
       )}
+      {adding === 'generate' && (
+        <GeneratePick
+          gpuServers={gpuServers}
+          onClose={() => setAdding(null)}
+          onPick={async (gpu, items) => {
+            setError(null);
+            const done: string[] = [];
+            try {
+              for (const r of items) {
+                await keepResult(server, rid, gpu, r, id);
+                done.push(r.path);
+              }
+              setAdding(null);
+            } catch (e) {
+              setError(e);
+            } finally {
+              markBacked(gpu, done);
+              lora.reload();
+            }
+          }}
+        />
+      )}
       {adding === 'run' && card.source.run && (
         <RunSamplesPick
           server={server}
@@ -363,6 +389,88 @@ function GalleryPick({ server, remote, exclude, onPick, onClose }: { server: Ser
         </Callout>
       ) : (
         <ImageGrid items={list} src={it => imgSrc(server, remote.id, it)} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
+      )}
+    </Dialog>
+  );
+}
+
+/** Images made in Generate on a GPU server (the results this browser keeps for
+ *  it). Ticked ones are copied into the gallery with how they were made, as
+ *  samples of this LoRA. */
+function GeneratePick({ gpuServers, onPick, onClose }: { gpuServers: Server[]; onPick(gpu: Server, items: GenerateResult[]): Promise<void>; onClose(): void }) {
+  const withResults = gpuServers.filter(s => generateResults(s).some(r => r.kind === 'image'));
+  const [sid, setSid] = useState(withResults[0]?.id ?? gpuServers[0]?.id ?? '');
+  const gpu = gpuServers.find(s => s.id === sid);
+  const results = useMemo(() => (gpu ? generateResults(gpu).filter(r => r.kind === 'image') : []), [gpu]);
+  const items = useMemo(() => results.map(r => ({ id: r.path, kind: 'image', prompt: r.prompt }) as unknown as GalleryItem), [results]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog
+      title="Add samples from Generate"
+      description="Tick images you made in Generate. Each is kept in the gallery with its prompt, seed, size and LoRAs, and shown on this LoRA."
+      xl
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={!picked.length || busy || !gpu}
+            onClick={async () => {
+              if (!gpu) return;
+              setBusy(true);
+              await onPick(
+                gpu,
+                results.filter(r => picked.includes(r.path)),
+              );
+              setBusy(false);
+            }}
+          >
+            {busy ? 'Adding…' : `Add ${picked.length || ''}`}
+          </button>
+        </>
+      }
+    >
+      {gpuServers.length > 1 && (
+        <label className="field">
+          <span>GPU server</span>
+          <select
+            value={sid}
+            onChange={e => {
+              setSid(e.target.value);
+              setPicked([]);
+            }}
+          >
+            {gpuServers.map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name} ({generateResults(s).filter(r => r.kind === 'image').length} images)
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!gpu ? (
+        <Callout>No GPU server is online. Generate runs on one.</Callout>
+      ) : !items.length ? (
+        <Callout>
+          No Generate results on {gpu.name} yet. Make some in <a href={href({ page: 'generate' })}>Generate</a>.
+        </Callout>
+      ) : (
+        <ImageGrid
+          items={items}
+          src={it =>
+            generateResultUrl(
+              gpu,
+              results.find(r => r.path === it.id)!,
+            )
+          }
+          picking
+          picked={picked}
+          onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))}
+        />
       )}
     </Dialog>
   );

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  EyeOff,
   GalleryHorizontalEnd,
   Images,
   KeyRound,
@@ -33,6 +34,8 @@ import { LifecycleProvider } from './lib/lifecycle';
 import { useStored } from './lib/store';
 import { href, useRoute, type Route } from './lib/route';
 import { useTheme, type Theme } from './lib/theme';
+import { usePanic, usePanicHotkey } from './lib/panic';
+import { ActivityPanel } from './components/ActivityPanel';
 import { Lifecycle } from './pages/Lifecycle';
 import { NewRun } from './pages/NewRun';
 import { PresetEdit, Presets } from './pages/Presets';
@@ -128,7 +131,24 @@ function ThemeToggle() {
   );
 }
 
+function PanicButton() {
+  const [on, setOn] = usePanic();
+  return (
+    <button
+      type="button"
+      className={`btn btn-icon btn-ghost panic-btn${on ? ' is-on' : ''}`}
+      aria-pressed={on}
+      aria-label={on ? 'Show images' : 'Hide all images'}
+      title={on ? 'Show images again (Ctrl+Shift+H or )' : 'Panic: hide every image (Ctrl+Shift+H or )'}
+      onClick={() => setOn(!on)}
+    >
+      <EyeOff />
+    </button>
+  );
+}
+
 function Shell() {
+  usePanicHotkey();
   const route = useRoute();
   const { servers, home, gpuServers, health } = useStudio();
   const hosted = isHosted(useContext(AuthCtx).session);
@@ -201,6 +221,7 @@ function Shell() {
                 })}
             </nav>
             <div className="sidebar-foot">
+              <ActivityPanel />
               <div className="server-pick">
                 {home ? (
                   <>
@@ -223,6 +244,7 @@ function Shell() {
               <div className="theme-row">
                 <span>Theme</span>
                 <ThemeToggle />
+                <PanicButton />
               </div>
               <Account />
             </div>
@@ -237,9 +259,9 @@ function Shell() {
             {route.page === 'run' && <RunRoute id={route.id} on={route.on} />}
             {route.page === 'saved' && <SavedRun remote={route.remote} name={route.name} />}
             {route.page === 'generate' && <GenerateRoute lora={route.lora} stack={route.stack} />}
-          {route.page === 'loras' && <Loras />}
-          {route.page === 'lora' && <LoraDetail id={route.id} />}
-          {route.page === 'gallery' && <Gallery />}
+            {route.page === 'loras' && <Loras />}
+            {route.page === 'lora' && <LoraDetail id={route.id} />}
+            {route.page === 'gallery' && <Gallery />}
             {route.page === 'new' && <NewRun />}
             {route.page === 'presets' && (route.edit ? <PresetEditRoute id={route.edit} /> : <Presets />)}
             {route.page === 'lifecycle' &&
