@@ -2,12 +2,11 @@
 // GPU servers it creates, encrypted on disk by its vault (internal/vault):
 // what is kept, where the vault's key comes from, the Hugging Face token
 // (write-only), and a rotation of the data key.
-import { KeyRound, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CopySecret } from '../components/CopySecret';
 import { Confirm } from '../components/Dialog';
 import { InfoTip } from '../components/InfoTip';
-import { Select } from '../components/Select';
 import { Callout, ErrorNote, PageHeader, Section, useLoad } from '../components/ui';
 import { call, get, type Items, type Server } from '../lib/api';
 import { useStudio } from '../lib/context';
@@ -191,14 +190,10 @@ const HF = 'HF_TOKEN';
 
 function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; locked: boolean; hfSet: boolean; onChanged: () => unknown }) {
   const list = useLoad(server, s => get<Items<{ name: string }>>(s, '/v1/secrets').then(r => r.items.map(i => i.name)), []);
-  const { gpuServers } = useStudio();
-  const rented = gpuServers.filter(s => s.machine && s.machine.control === server.id);
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [replacing, setReplacing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [to, setTo] = useState('');
-  const target = rented.find(s => s.id === to) ?? rented[0] ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
@@ -231,20 +226,12 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
       setValue('');
       setReplacing(null);
     });
-  const give = () =>
-    target?.machine &&
-    run(async () => {
-      const id = encodeURIComponent(target.machine!.id);
-      if (names.length) await call(server, 'POST', `/v1/machines/${id}/secrets`);
-      if (hfSet) await call(server, 'POST', `/v1/machines/${id}/hf-token`);
-    }, `${target.name} has them now: its next runs and captions get them.`);
-
   const newName = name.trim().toUpperCase();
   const nameBad = newName !== '' && !NAME.test(newName);
   return (
     <Section
       title="Your secrets"
-      description="The Hugging Face token, and keys your training scripts read from the environment, such as WANDB_API_KEY. Every run and caption job gets them; a GPU server gets the ones you tick when it's created, or all of them now from here."
+      description="The Hugging Face token, and keys your training scripts read from the environment, such as WANDB_API_KEY. Every run and caption job gets them, and so does every GPU server: when it's ready, and again within a few seconds whenever you add, replace or remove one here."
     >
       <ErrorNote error={list.error ?? error} />
       {done && <Callout kind="ok">{done}</Callout>}
@@ -260,8 +247,8 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
                   <span className="env-secret-name">
                     Hugging Face token
                     <InfoTip label="About the Hugging Face token">
-                      For gated base models such as FLUX.1-dev. Create one at huggingface.co → Settings → Access Tokens (Read is enough), and accept the model&apos;s license on its page. A GPU server
-                      gets it when you tick &ldquo;Give it this server&apos;s Hugging Face token&rdquo; or use a launch profile that does.
+                      For gated base models such as FLUX.1-dev. Create one at huggingface.co → Settings → Access Tokens (Read is enough), and accept the model&apos;s license on its page. Every GPU server
+                      gets it.
                     </InfoTip>
                     {!hfSet && <span className="muted">not set</span>}
                   </span>
@@ -339,25 +326,6 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
           </button>
           {nameBad && <small className="field-error">Capitals, digits and _ only, not starting with a digit.</small>}
         </form>
-        {(names.length > 0 || hfSet) && rented.length > 0 && (
-          <div className="secret-actions env-secret-give">
-            <span>Give to a GPU server</span>
-            {rented.length > 1 && (
-              <Select value={target?.id ?? ''} onChange={e => setTo(e.target.value)}>
-                {rented.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <button type="button" className="btn btn-sm" disabled={busy || !target} onClick={give}>
-              <Send />
-              {rented.length > 1 ? 'Give' : `Give ${target?.name}`}{' '}
-              {names.length ? `${names.length === 1 ? 'it' : `all ${names.length}`}${hfSet ? ' and the Hugging Face token' : ''}` : 'the Hugging Face token'}
-            </button>
-          </div>
-        )}
       </div>
       {removing && (
         <Confirm
@@ -372,7 +340,7 @@ function YourSecrets({ server, locked, hfSet, onChanged }: { server: Server; loc
             ).then(() => setRemoving(null))
           }
         >
-          GPU servers created from now on won&apos;t get it. Ones it was given keep theirs until they&apos;re deleted.
+          It's removed from your GPU servers too, within a few seconds.
         </Confirm>
       )}
     </Section>

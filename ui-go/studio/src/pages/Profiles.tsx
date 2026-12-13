@@ -194,14 +194,6 @@ function ProfilesFor({ server }: { server: Server }) {
               <Triggers value={form.triggers} onChange={t => set({ triggers: t })} />
             </div>
             <label className="field">
-              <span>Hugging Face token</span>
-              <Select value={form.hf} onChange={e => set({ hf: e.target.value as Form['hf'] })}>
-                <option value="">Decide when creating</option>
-                <option value="yes">Give it this server's token</option>
-                <option value="no">Don't</option>
-              </Select>
-            </label>
-            <label className="field">
               <span>Notifications</span>
               <Select value={form.notify} onChange={e => set({ notify: e.target.value as Form['notify'] })}>
                 <option value="">Decide when creating</option>

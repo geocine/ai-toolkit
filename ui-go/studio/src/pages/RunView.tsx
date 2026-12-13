@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Trash2, Upload as UploadIcon, X } from 'lucide-react';
+import { ArrowLeft, Camera, Check, CopyPlus, Download, FileArchive, OctagonX, Pencil, Play, Save, Sparkles, Square, Trash2, Upload as UploadIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Confirm } from '../components/Dialog';
@@ -370,7 +370,7 @@ export function RunView({ id }: { id: string }) {
       )}
 
       <Section title="Checkpoints">
-        <Checkpoints job={j} items={ckpts} remotes={remotes.data?.items ?? []} uploads={uploads.data?.items ?? []} onUpload={uploads.reload} onJob={job.setData} />
+        <Checkpoints job={j} items={ckpts} remotes={remotes.data?.items ?? []} uploads={uploads.data?.items ?? []} synced={sync.data} onUpload={uploads.reload} onJob={job.setData} />
       </Section>
 
       <Section title="Log">
@@ -425,12 +425,34 @@ function TrainedOn({ server, jobId }: { server: Server; jobId: string }) {
   );
 }
 
-function Checkpoints({ job, items, remotes, uploads, onUpload, onJob }: { job: Job; items: Checkpoint[]; remotes: Remote[]; uploads: Upload[]; onUpload: () => void; onJob: (j: Job) => void }) {
+function Checkpoints({
+  job,
+  items,
+  remotes,
+  uploads,
+  synced,
+  onUpload,
+  onJob,
+}: {
+  job: Job;
+  items: Checkpoint[];
+  remotes: Remote[];
+  uploads: Upload[];
+  /** the run's portable sync: checkpoints up to its step are already on that remote */
+  synced: SyncStatus | null | undefined;
+  onUpload: () => void;
+  onJob: (j: Job) => void;
+}) {
   const server = useServer()!;
   const [remote, setRemote] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState('');
   if (!items.length) return <p className="quiet-note">Checkpoints appear every {job.config?.config?.process?.[0]?.save?.save_every ?? '…'} steps.</p>;
+  // already on the sync remote: its sync keeps the newest step checkpoint (older ones are pruned) and the final file
+  const onSyncRemote = (c: Checkpoint) =>
+    !!synced?.remote &&
+    synced.step != null &&
+    (c.step != null ? c.step === synced.step : job.state === 'completed' && !!synced.last_sync_at && Date.parse(synced.last_sync_at) >= Date.parse(String(c.modified)));
   const uploadFor = (c: Checkpoint) => uploads.find(u => u.path.replace(/\\/g, '/').endsWith('/' + c.name));
   const dl = async (c: Checkpoint) => {
     setBusy(c.name);
@@ -525,12 +547,18 @@ function Checkpoints({ job, items, remotes, uploads, onUpload, onJob }: { job: J
                         <Download />
                         {busy === c.name ? 'Preparing…' : 'Download'}
                       </button>
-                      {remotes.length > 0 && (
-                        <button className="btn btn-sm" disabled={!remote} onClick={() => push(c)}>
-                          <UploadIcon />
-                          Push
-                        </button>
-                      )}
+                      {remotes.length > 0 &&
+                        (onSyncRemote(c) && (!remote || remote === synced?.remote) ? (
+                          <button className="btn btn-sm" disabled title={`The run's sync already copied it to ${synced?.remote} (synced at step ${synced?.step})`}>
+                            <Check />
+                            On {synced?.remote}
+                          </button>
+                        ) : (
+                          <button className="btn btn-sm" disabled={!remote} onClick={() => push(c)}>
+                            <UploadIcon />
+                            Push
+                          </button>
+                        ))}
                     </div>
                   </td>
                 </tr>

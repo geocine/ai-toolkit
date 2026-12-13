@@ -521,15 +521,10 @@ function CreateForm({
   useEffect(() => {
     if (!notifyPicked && (extras.data?.sinks ?? 0) > 0) setCopyNotify(true);
   }, [extras.data, notifyPicked]);
-  const [copyHf, setCopyHf] = useState(false);
-  const [hfPicked, setHfPicked] = useState(false);
-  // a saved token goes along unless unticked: a server gets it only when created
-  useEffect(() => {
-    if (!hfPicked && extras.data?.hfToken) setCopyHf(true);
-  }, [extras.data, hfPicked]);
-  // the other secrets saved on Secrets: every one goes unless unticked
-  const [skipSecrets, setSkipSecrets] = useState<string[]>([]);
-  const copySecrets = (extras.data?.secrets ?? []).filter(n => !skipSecrets.includes(n));
+  // every GPU server gets the Hugging Face token and every saved secret: at launch,
+  // and again from the studio whenever they change (no ticks, no profile opt-out)
+  const copyHf = !!extras.data?.hfToken;
+  const copySecrets = extras.data?.secrets ?? [];
   // a launch profile fills the form below and is sent as profile_id, so its
   // env (secrets included) reaches the launch without passing through here
   const profiles = useLoad(s, x => launchProfiles(x).catch(() => ({ items: [] as LaunchProfile[], default_id: null })), []);
@@ -549,10 +544,6 @@ function CreateForm({
     if (pr.copy_remote !== undefined) {
       setRemote(pr.copy_remote);
       setRemotePicked(true);
-    }
-    if (pr.copy_hf_token !== undefined) {
-      setHfPicked(true);
-      setCopyHf(pr.copy_hf_token);
     }
     if (pr.copy_notify !== undefined) {
       setCopyNotify(pr.copy_notify);
@@ -699,7 +690,7 @@ function CreateForm({
         // always sent: "" is an explicit "none" (the server applies its default only when this is absent)
         copy_remote: remote,
         // with a profile, false is sent too: it must win over the profile's true
-        copy_hf_token: profile ? copyHf : copyHf || undefined,
+        copy_hf_token: copyHf || undefined,
         copy_notify: profile ? copyNotify : copyNotify || undefined,
         copy_secrets: copySecrets.length ? copySecrets : undefined,
         self_destroy_key: profile ? keyDestroy && selfKey : undefined,
@@ -1141,29 +1132,13 @@ function CreateForm({
                       Send its notifications where this server sends them
                     </label>
                   )}
-                  {extras.data?.hfToken && (
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={copyHf}
-                        onChange={e => {
-                          setHfPicked(true);
-                          setCopyHf(e.target.checked);
-                        }}
-                      />
-                      Give it this server's Hugging Face token
-                    </label>
+                  {(extras.data?.hfToken || (extras.data?.secrets.length ?? 0) > 0) && (
+                    <small>
+                      It gets {extras.data?.hfToken ? 'your Hugging Face token' : ''}
+                      {extras.data?.hfToken && extras.data.secrets.length ? ' and ' : ''}
+                      {extras.data?.secrets.length ? `your ${extras.data.secrets.length === 1 ? 'secret' : `${extras.data.secrets.length} secrets`} (${extras.data.secrets.join(', ')})` : ''}, and any you add later.
+                    </small>
                   )}
-                  {extras.data?.secrets.map(n => (
-                    <label key={n} className="check">
-                      <input
-                        type="checkbox"
-                        checked={!skipSecrets.includes(n)}
-                        onChange={e => setSkipSecrets(list => (e.target.checked ? list.filter(x => x !== n) : [...list, n]))}
-                      />
-                      Give it your secret <code className="mono">{n}</code>
-                    </label>
-                  ))}
                 </div>
               )}
               <div className="field field-wide">

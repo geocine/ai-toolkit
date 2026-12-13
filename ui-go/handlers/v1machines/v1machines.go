@@ -44,6 +44,7 @@ func Register(mux *http.ServeMux) {
 			m.Run(ctx)
 		}
 	})
+	bg.Go("machine-secrets", secretSyncLoop)
 
 	httpx.Handle(mux, "GET /v1/providers", listProviders)
 	httpx.Handle(mux, "PUT /v1/providers/{kind}", setKey)
