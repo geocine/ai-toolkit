@@ -2,18 +2,19 @@
 // that made them. Add one from a saved run (with its samples) or upload one,
 // then name it, describe how to use it and pick its samples on its own page.
 // Stacks save LoRAs that are used together, with their strengths.
-import { Layers, Library, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Combine, Layers, Library, Loader2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog';
 import { ImageGrid } from '../components/ImageGrid';
 import { Select } from '../components/Select';
 import { Callout, Empty, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
-import { get, url, type Items, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
+import { get, post, url, type Items, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
 import {
   addFromRun,
   deleteStack,
   imgSrc,
   listLoras,
+  loraFileName,
   listStacks,
   saveStack,
   uploadLora,
@@ -24,6 +25,7 @@ import {
   type Stack,
 } from '../lib/collection';
 import { useStudio } from '../lib/context';
+import { fetchInto } from '../lib/copy';
 import { ago, bytes } from '../lib/format';
 import { go, href } from '../lib/route';
 
@@ -57,6 +59,7 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
   const stacks = useLoad(server, s => listStacks(s, rid), [rid]);
   const [adding, setAdding] = useState<'upload' | 'run' | null>(null);
   const [stackEdit, setStackEdit] = useState<Stack | 'new' | null>(null);
+  const [merging, setMerging] = useState<Stack | null>(null);
   const [error, setError] = useState<unknown>(null);
   const byId = useMemo(() => Object.fromEntries((loras.data ?? []).map(l => [l.id, l])), [loras.data]);
   const list = loras.data ?? [];
@@ -133,6 +136,9 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
               <button className="btn btn-sm" onClick={() => go({ page: 'generate', stack: st.id })} disabled={st.items.some(it => !byId[it.id])}>
                 Use in Generate
               </button>
+              <button className="btn btn-sm" title="Merge into one LoRA file on a GPU server" onClick={() => setMerging(st)} disabled={st.items.length < 2 || st.items.some(it => !byId[it.id])}>
+                <Combine /> Merge
+              </button>
               <button className="btn btn-sm btn-icon btn-ghost" aria-label="Edit" title="Edit" onClick={() => setStackEdit(st)}>
                 <Pencil />
               </button>
@@ -159,6 +165,16 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
 
       {adding === 'upload' && <UploadDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
       {adding === 'run' && <FromRunDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
+      {merging && (
+        <MergeDialog
+          home={server}
+          remote={remote}
+          stack={merging}
+          cards={merging.items.map(it => byId[it.id]).filter(Boolean)}
+          onClose={() => setMerging(null)}
+          onDone={l => go({ page: 'lora', id: l.id })}
+        />
+      )}
       {stackEdit && (
         <StackDialog
           server={server}
@@ -494,6 +510,129 @@ function StackDialog({ server, remote, loras, stack, onClose, onDone }: { server
           );
         })}
       </ul>
+      <ErrorNote error={error} />
+    </Dialog>
+  );
+}
+
+/**
+ * Merge a stack into one LoRA: a GPU server pulls each LoRA from the bucket,
+ * merges them with their strengths (ui_scripts/merge_loras.py), and the browser
+ * hands the merged file to the collection.
+ */
+const authHeaders = (s: Server): Record<string, string> => (s.token ? { Authorization: `Bearer ${s.token}` } : {});
+
+function MergeDialog({ home, remote, stack, cards, onClose, onDone }: { home: Server; remote: Remote; stack: Stack; cards: CollectionLora[]; onClose(): void; onDone(l: CollectionLora): void }) {
+  const { gpuServers } = useStudio();
+  const [gpuId, setGpuId] = useState(gpuServers[0]?.id ?? '');
+  const gpu = gpuServers.find(g => g.id === gpuId) ?? gpuServers[0];
+  const [name, setName] = useState(`${stack.name} merged`);
+  const [step, setStep] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const strength = (id: string) => stack.items.find(i => i.id === id)?.strength ?? 1;
+
+  const run = async () => {
+    if (!gpu) return;
+    setError(null);
+    try {
+      const parts: { path: string; strength: number }[] = [];
+      for (const c of cards) {
+        if (!c.file.url) throw new Error(`${remote.name} hands out no download links, so ${gpu.name} cannot pull ${c.name}.`);
+        setStep(`Copying ${c.name} to ${gpu.name}…`);
+        const t = await fetchInto(gpu, c.file.url, `loras/${loraFileName(c.name)}`, c.file.sha256, c.file.size, t =>
+          setStep(`Copying ${c.name} to ${gpu.name}… ${t.total ? Math.round((t.bytes / t.total) * 100) + '%' : bytes(t.bytes)}`),
+        );
+        if (t.state !== 'done') throw new Error(t.error || `copying ${c.name} failed`);
+        parts.push({ path: t.abs_path, strength: strength(c.id) });
+      }
+      setStep('Merging…');
+      const settings = await get<{ training_folder: string }>(gpu, '/v1/settings');
+      const file = loraFileName(name);
+      const output = `${settings.training_folder.replace(/[\\/]+$/, '')}/${file}`;
+      const r = await post<{ ok: boolean; result: { output?: string } | null; stderr: string; error?: string }>(gpu, '/v1/scripts', {
+        script: 'merge_loras.py',
+        args: { loras: JSON.stringify(parts), output, device: 'cuda' },
+      });
+      if (!r.ok || !r.result?.output) {
+        const tail = (r.stderr || '').trim().split('\n').slice(-2).join(' ');
+        throw new Error(r.error || tail || 'the merge returned nothing');
+      }
+      setStep('Saving to the collection…');
+      const res = await fetch(url(gpu, `/v1/media/files/${encodeURIComponent(settings.training_folder.replace(/[\\/]+$/, ''))}/${encodeURIComponent(file)}`), {
+        headers: authHeaders(gpu),
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error(`${gpu.name} answered ${res.status} for the merged file`);
+      const blob = await res.blob();
+      const l = await uploadLora(
+        home,
+        remote.id,
+        new File([blob], file),
+        {
+          name: name.trim() || stack.name,
+          description: stack.description || `Merged from ${cards.map(c => `${c.name} (${strength(c.id)})`).join(', ')}.`,
+          trigger_words: [...new Set(cards.flatMap(c => c.trigger_words))],
+          base_model: cards[0]?.base_model,
+          merged_from: cards.map(c => c.id),
+        },
+        done => setStep(`Saving to the collection… ${Math.round((done / blob.size) * 100)}%`),
+      );
+      onDone(l);
+    } catch (e) {
+      setError(e);
+      setStep(null);
+    }
+  };
+
+  return (
+    <Dialog
+      title={`Merge ${stack.name}`}
+      description="A GPU server merges these LoRAs, each at its strength, into one LoRA file and saves it in the collection. The stack stays as it is."
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!gpu || !!step} onClick={run}>
+            {step ? <Loader2 className="spin" /> : <Combine />} {step ? 'Merging…' : 'Merge'}
+          </button>
+        </>
+      }
+    >
+      <ul className="stack-list">
+        {cards.map(c => (
+          <li key={c.id} className="stack-row">
+            <span className="stack-main">
+              <strong>{c.name}</strong>
+              <span className="muted">{bytes(c.file.size)}</span>
+            </span>
+            <span className="num">{strength(c.id)}</span>
+          </li>
+        ))}
+      </ul>
+      <label className="field">
+        <span>Name of the merged LoRA</span>
+        <input value={name} onChange={e => setName(e.target.value)} />
+      </label>
+      {gpuServers.length ? (
+        <label className="field">
+          <span>Merge on</span>
+          <Select value={gpu?.id ?? ''} onChange={e => setGpuId(e.target.value)}>
+            {gpuServers.map(g => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ) : (
+        <Callout>
+          Merging runs on a GPU server. <a href={href({ page: 'monitor' })}>Rent one</a>, then come back.
+        </Callout>
+      )}
+      {cards.some(c => c.base_model && c.base_model !== cards[0].base_model) && <Callout>These LoRAs name different base models. A merge only makes sense for LoRAs of the same model.</Callout>}
+      {step && <p className="muted num">{step}</p>}
       <ErrorNote error={error} />
     </Dialog>
   );

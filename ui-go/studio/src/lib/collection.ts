@@ -140,7 +140,7 @@ export async function uploadLora(
   s: Server,
   remote: string,
   f: File,
-  card: { name: string; description?: string; usage?: string; trigger_words?: string[]; strength?: number; base_model?: string },
+  card: { name: string; description?: string; usage?: string; trigger_words?: string[]; strength?: number; base_model?: string; merged_from?: string[] },
   onProgress: (done: number) => void,
   signal?: AbortSignal,
 ): Promise<CollectionLora> {

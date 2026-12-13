@@ -142,6 +142,19 @@ func TestCollection(t *testing.T) {
 	if err != nil || up.Name != "up" || up.Source.Kind != "upload" || up.File.Size != int64(len(data)) {
 		t.Fatalf("upload: %+v %v", up, err)
 	}
+	// a stack merged on a GPU server comes back as an upload that records it
+	mu, err := StartUpload(ctx, "shared", "m.safetensors", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	PutChunk(mu.ID, 0, bytes.NewReader([]byte("abc")))
+	merged, err := FinishUpload(ctx, mu.ID, FinishRequest{MergedFrom: []string{card.ID, up.ID}})
+	if err != nil || merged.Source.Kind != "merge" || len(merged.Source.From) != 2 {
+		t.Fatalf("merge: %+v %v", merged, err)
+	}
+	if err := Delete(ctx, "shared", merged.ID); err != nil {
+		t.Fatal(err)
+	}
 	if loras, _ := List(ctx, "shared"); len(loras) != 2 {
 		t.Fatalf("list: %d", len(loras))
 	}

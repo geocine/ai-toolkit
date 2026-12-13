@@ -116,6 +116,9 @@ type FinishRequest struct {
 	Triggers    []string `json:"trigger_words"`
 	Strength    *float64 `json:"strength"`
 	BaseModel   string   `json:"base_model"`
+	// MergedFrom: the collection LoRAs this file was merged from (a stack's
+	// Merge); the card then records it as a merge, not an upload.
+	MergedFrom []string `json:"merged_from"`
 }
 
 // FinishUpload puts a complete upload in the collection.
@@ -146,6 +149,9 @@ func FinishUpload(ctx context.Context, id string, req FinishRequest) (*Card, err
 		Strength: 1, BaseModel: req.BaseModel, Source: Source{Kind: "upload"}, Samples: []Sample{}, CreatedAt: time.Now().UTC()}
 	if req.Strength != nil {
 		card.Strength = *req.Strength
+	}
+	if len(req.MergedFrom) > 0 {
+		card.Source = Source{Kind: "merge", From: req.MergedFrom}
 	}
 	card.UpdatedAt = card.CreatedAt
 	card.File = File{Key: lorasPrefix + cid + "/" + modelName, Size: size, SHA256: sum}

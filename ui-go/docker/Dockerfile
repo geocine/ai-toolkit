@@ -44,6 +44,8 @@ COPY --from=studio-build /repo/ui-go/studio/dist /app/ai-toolkit/ui-go/studio/di
 COPY ui-go/docker/start-go.sh ui-go/docker/nextjs-encoded-paths.patch /tmp/ui-go/
 # Generate's Enhance button (POST /v1/scripts): a small model rewrites the prompt
 COPY ui-go/docker/enhance_prompt.py /app/ai-toolkit/ui_scripts/enhance_prompt.py
+# the stack Merge on the LoRAs page; the base image may carry an older copy
+COPY ui_scripts/merge_loras.py /app/ai-toolkit/ui_scripts/merge_loras.py
 
 # Keep upstream's pod setup (ssh, env export). Its final "Starting AI Toolkit
 # UI" step moves, unchanged, to /start-upstream-ui.sh, which start-go.sh runs
