@@ -7,6 +7,7 @@ import { Confirm } from '../components/Dialog';
 import { Dropzone } from '../components/Dropzone';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { BulkCaptions } from '../components/BulkCaptions';
+import { CaptionPromptField } from '../components/CaptionPromptField';
 import { DecidePairs, PhotoGrid, PhotoMenu, PhotoSummary, groupKey, partnerOf, suggested, type GridPhoto, type PhotoAction, type PhotoFilter } from '../components/PhotoGrid';
 import { Readiness } from '../components/Readiness';
 import { Callout, ErrorNote, NeedGpu, PageHeader, Progress, ServerPicker, useLoad } from '../components/ui';
@@ -837,7 +838,7 @@ function StepImages({ k, dataset, onDone, back }: { k: Knobs; dataset: string; o
           {review && <DecidePairs review={{ ...review, groups }} photos={grid} onToggle={toggle} onCompare={(x, y) => setCompare([x, y])} />}
         </>
       )}
-      {!local && (already || uploaded) && <DatasetPhotos key={name} server={server} name={name} resolution={k.resolution} />}
+      {!local && (already || uploaded) && <DatasetPhotos key={name} server={server} name={name} resolution={k.resolution} onChange={existing.reload} />}
       {a && b && <CompareDialog a={a} b={b} onClose={() => setCompare(null)} onLeaveOut={f => setOut([f], true)} onKeep={f => setOut([f], false)} lockStored />}
       {progress !== null && (
         <div className="upload-progress">
@@ -1206,6 +1207,7 @@ const CAPTION = 'config.process[0].caption.';
 // the preset's caption prompt is the starting prompt.
 function AutoCaption({ dataset, template, job, onChange }: { dataset: string; template?: string; job: Job | null; onChange: () => void }) {
   const server = useServer()!;
+  const { home } = useStudio();
   const cat = useLoad(server, s => get<CaptionCatalog>(s, '/v1/templates/captioners'), []);
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
@@ -1320,23 +1322,14 @@ function AutoCaption({ dataset, template, job, onChange }: { dataset: string; te
               </label>
             </div>
             {c.additional_sections.includes('caption.caption_prompt') && (
-              <label className="field">
-                <span>Prompt</span>
-                {prompts.length > 1 && (
-                  <Select value={prompts.find(([, v]) => v === prompt)?.[0] ?? ''} onChange={e => setPrompt(prompts.find(([k]) => k === e.target.value)?.[1] ?? prompt)} aria-label="Prompt preset">
-                    {!prompts.some(([, v]) => v === prompt) && <option value="">Your own</option>}
-                    {prompts.map(([k]) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-                <textarea rows={5} value={prompt} onChange={e => setPrompt(e.target.value)} />
-                <small>
-                  <span className="mono">[trigger]</span> in a caption becomes the trigger word when training.
-                </small>
-              </label>
+              <CaptionPromptField
+                server={home ?? server}
+                prompt={prompt}
+                setPrompt={setPrompt}
+                fallback={String(c.defaults[CAPTION + 'caption_prompt'] ?? '')}
+                extra={prompts}
+                className="field"
+              />
             )}
             <div className="auto-caption-foot">
               <label className="check">

@@ -4,12 +4,12 @@
 import { Download, Images, Plus, Sparkles, WandSparkles, Star, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog';
+import { GalleryUploadDialog, isGalleryMedia } from '../components/GalleryUploadDialog';
 import { GalleryViewer } from '../components/GalleryViewer';
 import { ImageGrid } from '../components/ImageGrid';
 import { Callout, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
 import { get, url, type Remote, type Server } from '../lib/api';
 import {
-  addImage,
   addRunSamples,
   addSamples,
   coverSample,
@@ -56,7 +56,8 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
   const [error, setError] = useState<unknown>(null);
   const [view, setView] = useState<GalleryItem | null>(null);
   const [adding, setAdding] = useState<'gallery' | 'run' | 'generate' | null>(null);
-  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[] | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -101,20 +102,9 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
     }
   };
 
-  const upload = async (files: File[]) => {
-    setError(null);
-    setUploading({ done: 0, total: files.length });
-    try {
-      for (let i = 0; i < files.length; i++) {
-        await addImage(server, rid, files[i], files[i].name, { from: 'upload', prompt: '', loras: [{ id, name: card.name, strength: card.strength }] }, id);
-        setUploading({ done: i + 1, total: files.length });
-      }
-    } catch (e) {
-      setError(e);
-    } finally {
-      setUploading(null);
-      lora.reload();
-    }
+  const openUpload = (files: File[]) => {
+    const valid = files.filter(isGalleryMedia);
+    if (valid.length) setUploadFiles(valid);
   };
 
   const act = async (fn: () => Promise<CollectionLora>) => {
@@ -214,46 +204,64 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
         </div>
       </Section>
 
-      <Section
-        title="Samples"
-        description="Images made with this LoRA and how each was made. The first one is its cover."
-        actions={
-          <>
-            <input
-              ref={file}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
-              multiple
-              hidden
-              onChange={e => {
-                const fs = [...(e.target.files ?? [])];
-                e.target.value = '';
-                if (fs.length) upload(fs);
-              }}
-            />
-            <button className="btn btn-sm" onClick={() => setAdding('gallery')}>
-              <Images /> From the gallery
-            </button>
-            <button className="btn btn-sm" onClick={() => setAdding('generate')}>
-              <WandSparkles /> From Generate
-            </button>
-            {card.source.run && (
-              <button className="btn btn-sm" onClick={() => setAdding('run')}>
-                <Plus /> From its run
-              </button>
-            )}
-            <button className="btn btn-sm" disabled={!!uploading} onClick={() => file.current?.click()}>
-              <Upload /> {uploading ? `Uploading ${uploading.done} / ${uploading.total}` : 'Upload'}
-            </button>
-          </>
-        }
+      <div
+        className={dragOver ? 'gal-drop-zone is-over' : 'gal-drop-zone'}
+        onDragOver={e => {
+          if (Array.from(e.dataTransfer.types).includes('Files')) {
+            e.preventDefault();
+            setDragOver(true);
+          }
+        }}
+        onDragLeave={e => {
+          if (e.currentTarget === e.target) setDragOver(false);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          setDragOver(false);
+          openUpload([...(e.dataTransfer.files ?? [])]);
+        }}
       >
-        {!card.samples.length ? (
-          <p className="quiet-note">No samples yet. Back up results in Generate with this LoRA picked, tick images in the gallery, or upload some.</p>
-        ) : (
-          <ImageGrid items={card.samples} src={src} onOpen={setView} badge={it => (it.id === card.samples[0].id ? 'cover' : null)} />
-        )}
-      </Section>
+        <Section
+          title="Samples"
+          description="Images made with this LoRA and how each was made. Drop ComfyUI / A1111 images here to keep their prompts and parameters automatically. The first one is its cover."
+          actions={
+            <>
+              <input
+                ref={file}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+                multiple
+                hidden
+                onChange={e => {
+                  const fs = [...(e.target.files ?? [])];
+                  e.target.value = '';
+                  if (fs.length) openUpload(fs);
+                }}
+              />
+              <button className="btn btn-sm" onClick={() => setAdding('gallery')}>
+                <Images /> From the gallery
+              </button>
+              <button className="btn btn-sm" onClick={() => setAdding('generate')}>
+                <WandSparkles /> From Generate
+              </button>
+              {card.source.run && (
+                <button className="btn btn-sm" onClick={() => setAdding('run')}>
+                  <Plus /> From its run
+                </button>
+              )}
+              <button className="btn btn-sm" onClick={() => file.current?.click()}>
+                <Upload /> Upload
+              </button>
+            </>
+          }
+        >
+          {!card.samples.length ? (
+            <p className="quiet-note">No samples yet. Drop ComfyUI / A1111 images here, back up results in Generate with this LoRA picked, or pick from the gallery.</p>
+          ) : (
+            <ImageGrid items={card.samples} src={src} onOpen={setView} badge={it => (it.id === card.samples[0].id ? 'cover' : null)} />
+          )}
+        </Section>
+      </div>
 
       {view && (
         <GalleryViewer
@@ -268,8 +276,8 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
               <PromptEdit
                 key={it.id}
                 item={it}
-                onSave={async prompt => {
-                  const n = await updateImage(server, rid, it.id, { prompt });
+                onSave={async patch => {
+                  const n = await updateImage(server, rid, it.id, patch);
                   lora.reload();
                   setView(n);
                 }}
@@ -292,6 +300,16 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
               </button>
             </>
           )}
+        />
+      )}
+      {uploadFiles && (
+        <GalleryUploadDialog
+          server={server}
+          remoteId={rid}
+          initialFiles={uploadFiles}
+          fixedLora={card}
+          onDone={lora.reload}
+          onClose={() => setUploadFiles(null)}
         />
       )}
       {adding === 'gallery' && (

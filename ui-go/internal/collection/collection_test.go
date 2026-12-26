@@ -96,11 +96,24 @@ func TestCollection(t *testing.T) {
 		t.Fatalf("cover: %+v %v", card, err)
 	}
 	p := "a black cat"
-	if _, err := UpdateItem(ctx, "shared", it.ID, ItemEdit{Prompt: &p}); err != nil {
+	neg := "blurry"
+	model := "flux1-dev"
+	newSeed := int64(42)
+	steps := 28
+	guidance := 3.5
+	loras := []UsedLora{{ID: card.ID, Name: card.Name, Strength: 0.85}}
+	if _, err := UpdateItem(ctx, "shared", it.ID, ItemEdit{
+		Prompt: &p, Negative: &neg, Model: &model, Seed: &newSeed, Steps: &steps, Guidance: &guidance, LoRAs: &loras,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if card, _ = Get(ctx, "shared", card.ID); card.Samples[1].Prompt != p {
+	if card, _ = Get(ctx, "shared", card.ID); card.Samples[1].Prompt != p || card.Samples[1].Model != model ||
+		card.Samples[1].Seed == nil || *card.Samples[1].Seed != 42 || card.Samples[1].Steps != 28 ||
+		card.Samples[1].Guidance == nil || *card.Samples[1].Guidance != 3.5 || len(card.Samples[1].LoRAs) != 1 {
 		t.Fatalf("the card's copy of the sample: %+v", card.Samples[1])
+	}
+	if got, err := UpdateItem(ctx, "shared", it.ID, ItemEdit{ClearSeed: true, ClearGuidance: true}); err != nil || got.Seed != nil || got.Guidance != nil {
+		t.Fatalf("clear seed/guidance: %+v %v", got, err)
 	}
 	if card, err = UnlinkSample(ctx, "shared", card.ID, other.ID); err != nil || len(card.Samples) != 1 {
 		t.Fatalf("unlink: %v", err)

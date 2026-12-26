@@ -172,8 +172,16 @@ export function GalleryViewer(p: {
 
       <div className="lb-strip" ref={strip} aria-label="Images">
         {items.map((x, i) => (
-          <button key={x.id} type="button" className={`lb-thumb${i === at ? ' is-current' : ''}`} onClick={() => onPick(x)} aria-current={i === at} title={x.prompt}>
-            {x.kind === 'video' ? <video className="photo-img" src={src(x)} muted /> : <img className="photo-img" src={src(x)} alt="" loading="lazy" draggable={false} />}
+          <button
+            key={x.id}
+            type="button"
+            className={`lb-thumb lb-thumb-media${i === at ? ' is-current' : ''}`}
+            style={x.width && x.height ? { aspectRatio: `${x.width} / ${x.height}` } : undefined}
+            onClick={() => onPick(x)}
+            aria-current={i === at}
+            title={x.prompt}
+          >
+            {x.kind === 'video' ? <video src={src(x)} muted /> : <img src={src(x)} alt="" loading="lazy" draggable={false} />}
           </button>
         ))}
       </div>

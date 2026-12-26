@@ -214,12 +214,12 @@ func TestSaveSettings(t *testing.T) {
 	if itemByFile(r, "c.jpg").Decision != DecisionKeep {
 		t.Fatalf("decision lost on rename: %+v", itemByFile(r, "c.jpg"))
 	}
-	r, err = SaveSettings(s.ctx, s.dir, SettingsPatch{Reference: json.RawMessage(`null`), Decisions: map[string]*Decision{"c.jpg": nil}})
+	r, err = SaveSettings(s.ctx, s.dir, SettingsPatch{Reference: json.RawMessage(`null`), Decisions: map[string]*Decision{"c.jpg": nil}, Resolution: json.RawMessage(`[512, 768]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Reference != "" || itemByFile(r, "c.jpg").Decision != "" || r.Kind != KindStyle {
-		t.Fatalf("clear: reference %q decision %q kind %s", r.Reference, itemByFile(r, "c.jpg").Decision, r.Kind)
+	if r.Reference != "" || itemByFile(r, "c.jpg").Decision != "" || r.Kind != KindStyle || r.Resolution != 768 {
+		t.Fatalf("clear: reference %q decision %q kind %s resolution %d", r.Reference, itemByFile(r, "c.jpg").Decision, r.Kind, r.Resolution)
 	}
 	var ue *UserError
 	bad := Kind("pet")
@@ -228,6 +228,7 @@ func TestSaveSettings(t *testing.T) {
 		{Reference: json.RawMessage(`"missing.jpg"`)},
 		{Reference: json.RawMessage(`"../escape.jpg"`)},
 		{Decisions: map[string]*Decision{"c.jpg": new(Decision("maybe"))}},
+		{Resolution: json.RawMessage(`"nope"`)},
 	} {
 		if _, err := SaveSettings(s.ctx, s.dir, p); !errors.As(err, &ue) || ue.Conflict {
 			t.Errorf("%+v: err %v, want a 400", p, err)

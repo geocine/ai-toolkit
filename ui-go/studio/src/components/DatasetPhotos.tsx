@@ -34,6 +34,7 @@ export function DatasetPhotos({
   resolution,
   kindPicker,
   onReview,
+  onChange,
   show,
   onCrop,
 }: {
@@ -43,6 +44,8 @@ export function DatasetPhotos({
   kindPicker?: boolean;
   /** Each review as it lands (the Datasets page's next step reads it). */
   onReview?: (r: PhotoReview) => void;
+  /** Called whenever a fix changes files on disk (leave out, restore, convert, crops), so the parent reloads counts. */
+  onChange?: () => void;
   /** A filter asked for from outside: applied, then the grid is scrolled to. */
   show?: { filter: PhotoFilter; at: number };
   /** Crop one photo (the gallery's Crop): the page opens its crop editor on it. */
@@ -110,12 +113,15 @@ export function DatasetPhotos({
     ++seq.current;
     setReview(r.review);
     setPick(null);
+    onChange?.();
     return r;
   };
   const asideOf = (r: PhotoFix) => r.changes.filter(c => c.op === 'set_aside' && c.to).map(c => c.to!);
   const settings = async (patch: PhotoSettingsPatch) => {
-    await photoSettings(server, name, patch);
-    await load(0);
+    const r = await photoSettings(server, name, resolution?.length ? { ...patch, resolution } : patch);
+    ++seq.current;
+    setReview(r);
+    setPick(null);
   };
 
   if (!review) {
@@ -166,6 +172,7 @@ export function DatasetPhotos({
     else if (a === 'keep' || a === 'intended') run(() => settings({ decisions: { [file]: a } }));
     else if (a === 'unkeep' || a === 'unintend') run(() => settings({ decisions: { [file]: null } }));
     else if (a === 'reference') run(() => settings({ reference: file }));
+    else if (a === 'unreference') run(() => settings({ reference: null }));
     else if (a === 'crop') onCrop?.(file);
     else if (a === 'compare') {
       const other = partnerOf(
@@ -262,7 +269,7 @@ export function DatasetPhotos({
       )}
       <ErrorNote error={error} />
       {photos.length > 0 && (
-        <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} groups={review.groups} picking={!!pick} canCrop={!!onCrop} />
+        <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} error={error} groups={review.groups} picking={!!pick} canCrop={!!onCrop} />
       )}
       <DecidePairs review={review} photos={photos} onToggle={f => leaveOut([f])} onCompare={(x, y) => setCompare([x, y])} busy={busy} />
       {review.set_aside.length > 0 && (

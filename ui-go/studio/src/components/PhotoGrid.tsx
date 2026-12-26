@@ -26,7 +26,7 @@ export type GridPhoto = {
   reason?: string;
   stored: boolean;
 };
-export type PhotoAction = 'leave_out' | 'restore' | 'keep' | 'unkeep' | 'intended' | 'unintend' | 'reference' | 'compare' | 'crop';
+export type PhotoAction = 'leave_out' | 'restore' | 'keep' | 'unkeep' | 'intended' | 'unintend' | 'reference' | 'unreference' | 'compare' | 'crop';
 export type PhotoFilter = PhotoFlag | 'flagged' | null;
 
 // The labels of internal/photocheck/flags.go Catalog (they read inside
@@ -349,6 +349,8 @@ export function PhotoGrid(p: {
   /** Offer "This is them" (person sets, stored photos). */
   person?: boolean;
   busy?: boolean;
+  /** Latest error from an action, shown inside the lightbox too. */
+  error?: unknown;
   /** The review's groups, for "Compare with" on similar and burst photos. */
   groups?: PhotoGroup[];
   /** A pick preview is showing: photos without a number dim. */
@@ -360,14 +362,24 @@ export function PhotoGrid(p: {
 }) {
   const shown = p.photos.filter(x => matches(x, p.filter));
   const [open, setOpen] = useState<string | null>(null);
-  if (!shown.length) return <p className="quiet-note photo-none">No photo matches this filter.</p>;
+  // Keep the currently open photo in the lightbox list even if an action
+  // ("This is them", "Keep anyway", "This is intended") clears the filtered
+  // flag, so the lightbox stays on it instead of jumping to photo #1 or closing.
+  const lbShown = open ? p.photos.filter(x => matches(x, p.filter) || x.file === open) : shown;
+  const openInList = !!open && lbShown.some(x => x.file === open);
   return (
-    <div className="photo-grid">
-      {open && <PhotoLightbox {...p} shown={shown} file={open} onFile={setOpen} />}
-      {shown.map(x => (
-        <PhotoCard key={x.key} onOpen={setOpen} photo={x} onToggle={p.onToggle} onAction={p.onAction} person={p.person} busy={p.busy} groups={p.groups} picking={p.picking} canCompare={p.canCompare} />
-      ))}
-    </div>
+    <>
+      {openInList && <PhotoLightbox {...p} shown={lbShown} file={open} onFile={setOpen} />}
+      {!shown.length ? (
+        <p className="quiet-note photo-none">No photo matches this filter.</p>
+      ) : (
+        <div className="photo-grid">
+          {shown.map(x => (
+            <PhotoCard key={x.key} onOpen={setOpen} photo={x} onToggle={p.onToggle} onAction={p.onAction} person={p.person} busy={p.busy} groups={p.groups} picking={p.picking} canCompare={p.canCompare} />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -417,45 +429,51 @@ function PhotoCard({
         </span>
         <PhotoMenu label={`More for ${file}`} disabled={busy}>
           {leftOut ? (
-            <button role="menuitem" onClick={() => onAction('restore', file)}>
+            <button type="button" role="menuitem" onClick={() => onAction('restore', file)}>
               Keep
             </button>
           ) : (
-            <button role="menuitem" onClick={() => onAction('leave_out', file)}>
+            <button type="button" role="menuitem" onClick={() => onAction('leave_out', file)}>
               Leave out
             </button>
           )}
           {item?.decision === 'keep' ? (
-            <button role="menuitem" onClick={() => onAction('unkeep', file)}>
+            <button type="button" role="menuitem" onClick={() => onAction('unkeep', file)}>
               Undo keep anyway
             </button>
           ) : (
             hasWarn && (
-              <button role="menuitem" onClick={() => onAction('keep', file)}>
+              <button type="button" role="menuitem" onClick={() => onAction('keep', file)}>
                 Keep anyway
               </button>
             )
           )}
           {item?.decision === 'intended' ? (
-            <button role="menuitem" onClick={() => onAction('unintend', file)}>
+            <button type="button" role="menuitem" onClick={() => onAction('unintend', file)}>
               Not intended
             </button>
           ) : (
             canIntend && (
-              <button role="menuitem" onClick={() => onAction('intended', file)}>
+              <button type="button" role="menuitem" onClick={() => onAction('intended', file)}>
                 This is intended
               </button>
             )
           )}
           {partner && (
-            <button role="menuitem" onClick={() => onAction('compare', file)}>
+            <button type="button" role="menuitem" onClick={() => onAction('compare', file)}>
               Compare with {partner}
             </button>
           )}
-          {photo.stored && person && !item?.reference && (
-            <button role="menuitem" onClick={() => onAction('reference', file)}>
-              This is them
-            </button>
+          {photo.stored && person && (
+            item?.reference ? (
+              <button type="button" role="menuitem" onClick={() => onAction('unreference', file)}>
+                Clear reference
+              </button>
+            ) : (
+              <button type="button" role="menuitem" onClick={() => onAction('reference', file)}>
+                This is them
+              </button>
+            )
           )}
           <span className="photo-menu-file mono" title={file}>
             {file}

@@ -55,16 +55,19 @@ function actsFor(f: PhotoFinding, p: NextStepProps, r: PhotoReview): Act[] {
   const k = f.files?.length ?? 0;
   switch (f.op?.op) {
     case 'set_aside':
-    case 'set_aside_flagged':
-      return [
-        {
-          label: k ? `Leave ${k === 1 ? 'it' : 'them'} out` : 'Leave them out',
-          icon: <Wand2 />,
-          primary: true,
-          run: () => p.onFix(f.op!, `Left out ${n(k, 'photo')}. They are under Left out below; Restore puts them back.`),
-        },
-        show(f.id === 'duplicates' ? 'duplicate' : f.id === 'identity_outliers' ? 'not_them' : 'flagged'),
-      ];
+    case 'set_aside_flagged': {
+      // Identity outliers often flip once the user sets the right reference photo:
+      // make reviewing them primary rather than bulk-excluding them on one click.
+      const reviewFirst = f.id === 'identity_outliers';
+      const showAct = show(f.id === 'duplicates' ? 'duplicate' : reviewFirst ? 'not_them' : 'flagged');
+      const leaveAct: Act = {
+        label: k ? `Leave ${k === 1 ? 'it' : 'them'} out` : 'Leave them out',
+        icon: <Wand2 />,
+        primary: !reviewFirst,
+        run: () => p.onFix(f.op!, `Left out ${n(k, 'photo')}. They are under Left out below; Restore puts them back.`),
+      };
+      return reviewFirst ? [{ ...showAct, primary: true }, leaveAct] : [leaveAct, showAct];
+    }
     case 'convert':
       return [{ label: 'Convert them', icon: <Wand2 />, primary: true, run: () => p.onFix(f.op!, `Converted ${n(k, 'file')}. The originals are kept under Originals kept.`) }];
     case 'rename_same_stem':

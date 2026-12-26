@@ -1,14 +1,15 @@
 // Gallery: every image kept on the studio's storage with how it was made:
 // Generate results (Back up), run samples and uploads. Tick some to make them
 // samples of a LoRA in the collection, or to delete them.
-import { Images, Trash2, Upload } from 'lucide-react';
+import { Images, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { GalleryUploadDialog, isGalleryMedia } from '../components/GalleryUploadDialog';
 import { GalleryViewer } from '../components/GalleryViewer';
 import { ImageGrid } from '../components/ImageGrid';
 import { Select } from '../components/Select';
 import { Callout, Empty, ErrorNote, NeedServer, PageHeader, useLoad } from '../components/ui';
 import type { Remote, Server } from '../lib/api';
-import { addImage, addSamples, deleteImage, imgSrc, listGallery, listLoras, updateImage, useCollectionRemote, type GalleryItem } from '../lib/collection';
+import { addSamples, deleteImage, imgSrc, listGallery, listLoras, updateImage, useCollectionRemote, type GalleryItem, type GalleryItemPatch, type UsedLora } from '../lib/collection';
 import { useStudio } from '../lib/context';
 import { href } from '../lib/route';
 
@@ -48,25 +49,15 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[] | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const list = items.data ?? [];
   const src = (it: GalleryItem) => imgSrc(server, rid, it);
 
-  const upload = async (files: File[]) => {
-    setError(null);
-    setUploading({ done: 0, total: files.length });
-    try {
-      for (let i = 0; i < files.length; i++) {
-        await addImage(server, rid, files[i], files[i].name, { from: 'upload', prompt: '' }, filter || undefined);
-        setUploading({ done: i + 1, total: files.length });
-      }
-    } catch (e) {
-      setError(e);
-    } finally {
-      setUploading(null);
-      items.reload();
-    }
+  const openUpload = (files: File[]) => {
+    const valid = files.filter(isGalleryMedia);
+    if (valid.length) setUploadFiles(valid);
   };
 
   const addToLora = async () => {
@@ -103,10 +94,26 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   };
 
   return (
-    <>
+    <div
+      className={dragOver ? 'gal-drop-zone is-over' : 'gal-drop-zone'}
+      onDragOver={e => {
+        if (Array.from(e.dataTransfer.types).includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={e => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={e => {
+        e.preventDefault();
+        setDragOver(false);
+        openUpload([...(e.dataTransfer.files ?? [])]);
+      }}
+    >
       <PageHeader
         title="Gallery"
-        description={`Every image you keep on ${remote.name}, with how it was made. Tick images to make them a LoRA's samples.`}
+        description={`Every image you keep on ${remote.name}, with how it was made. Drop or upload ComfyUI / A1111 images to keep their prompts and parameters automatically.`}
         actions={
           <>
             <input
@@ -118,11 +125,11 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
               onChange={e => {
                 const fs = [...(e.target.files ?? [])];
                 e.target.value = '';
-                if (fs.length) upload(fs);
+                if (fs.length) openUpload(fs);
               }}
             />
-            <button className="btn" disabled={!!uploading} onClick={() => file.current?.click()}>
-              <Upload /> {uploading ? `Uploading ${uploading.done} / ${uploading.total}` : 'Upload images'}
+            <button className="btn" onClick={() => file.current?.click()}>
+              <Upload /> Upload images
             </button>
             {list.length > 0 && (
               <button
@@ -208,8 +215,8 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
             <PromptEdit
               key={it.id}
               item={it}
-              onSave={async prompt => {
-                const n = await updateImage(server, rid, it.id, { prompt });
+              onSave={async patch => {
+                const n = await updateImage(server, rid, it.id, patch);
                 items.reload();
                 setView(n);
               }}
@@ -217,43 +224,99 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           )}
         />
       )}
-    </>
+      {uploadFiles && (
+        <GalleryUploadDialog
+          server={server}
+          remoteId={rid}
+          initialFiles={uploadFiles}
+          loras={loras.data ?? []}
+          defaultLoraId={filter}
+          onDone={items.reload}
+          onClose={() => setUploadFiles(null)}
+        />
+      )}
+    </div>
   );
 }
 
-/** Edit an image's prompt (uploads come without one). */
-export function PromptEdit({ item, onSave }: { item: GalleryItem; onSave(prompt: string): Promise<void> }) {
+/** Edit an image's prompt and generation parameters. */
+export function PromptEdit({ item, onSave }: { item: GalleryItem; onSave(patch: GalleryItemPatch): Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState(item.prompt);
+  const [prompt, setPrompt] = useState(item.prompt);
+  const [negative, setNegative] = useState(item.negative ?? '');
+  const [model, setModel] = useState(item.model ?? '');
+  const [seed, setSeed] = useState(item.seed !== undefined ? String(item.seed) : '');
+  const [steps, setSteps] = useState(item.steps ? String(item.steps) : '');
+  const [guidance, setGuidance] = useState(item.guidance !== undefined ? String(item.guidance) : '');
+  const [loras, setLoras] = useState<UsedLora[]>(() => (item.loras ?? []).map(l => ({ ...l })));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   if (!open)
     return (
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
-        {item.prompt ? 'Edit prompt' : 'Add prompt'}
+        {item.prompt || item.model || item.seed !== undefined ? 'Edit details' : 'Add prompt & params'}
       </button>
     );
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const seedN = seed.trim() !== '' && Number.isFinite(Number(seed)) ? Math.round(Number(seed)) : undefined;
+      const stepsN = steps.trim() !== '' && Number.isFinite(Number(steps)) ? Math.max(0, Math.round(Number(steps))) : 0;
+      const guidN = guidance.trim() !== '' && Number.isFinite(Number(guidance)) ? Number(guidance) : undefined;
+      const cleanLoras = loras.map(l => ({ ...l, name: l.name.trim(), strength: Number.isFinite(l.strength) ? l.strength : 1 })).filter(l => l.name);
+      await onSave({
+        prompt,
+        negative,
+        model: model.trim(),
+        seed: seedN,
+        clear_seed: seedN === undefined,
+        steps: stepsN,
+        guidance: guidN,
+        clear_guidance: guidN === undefined,
+        loras: cleanLoras,
+      });
+      setOpen(false);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="gv-edit">
-      <textarea rows={4} value={text} onChange={e => setText(e.target.value)} aria-label="Prompt" autoFocus />
+      <textarea rows={3} value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Prompt" aria-label="Prompt" autoFocus />
+      <input value={negative} onChange={e => setNegative(e.target.value)} placeholder="Negative prompt (optional)" aria-label="Negative prompt" />
+      <input value={model} onChange={e => setModel(e.target.value)} placeholder="Base model (optional)" aria-label="Base model" />
+      <div className="gv-edit-row">
+        <input value={seed} inputMode="numeric" onChange={e => setSeed(e.target.value)} placeholder="Seed" aria-label="Seed" />
+        <input value={steps} inputMode="numeric" onChange={e => setSteps(e.target.value)} placeholder="Steps" aria-label="Steps" />
+        <input value={guidance} inputMode="decimal" onChange={e => setGuidance(e.target.value)} placeholder="CFG" aria-label="Guidance" />
+      </div>
+      <div className="gu-loras">
+        {loras.map((l, i) => (
+          <div key={i} className="gu-lora-row">
+            <input value={l.name} placeholder="LoRA name" onChange={e => setLoras(ls => ls.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)))} />
+            <input
+              type="number"
+              step={0.05}
+              value={l.strength}
+              className="gu-lora-str"
+              aria-label="Strength"
+              onChange={e => setLoras(ls => ls.map((r, j) => (j === i ? { ...r, strength: Number(e.target.value) } : r)))}
+            />
+            <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="Remove LoRA" onClick={() => setLoras(ls => ls.filter((_, j) => j !== i))}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setLoras(ls => [...ls, { name: '', strength: 1 }])}>
+          <Plus size={14} /> Add LoRA
+        </button>
+      </div>
       <ErrorNote error={error} />
       <div className="gv-actions">
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await onSave(text);
-              setOpen(false);
-            } catch (e) {
-              setError(e);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={save}>
           {busy ? 'Saving…' : 'Save'}
         </button>
         <button type="button" className="btn btn-sm" onClick={() => setOpen(false)}>

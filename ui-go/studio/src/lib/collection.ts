@@ -98,9 +98,24 @@ export const addFromRun = (
   body: { remote: string; run: string; key: string; name: string; description?: string; usage?: string; trigger_words?: string[]; strength?: number; base_model?: string; samples?: RunSampleIn[] },
 ) => post<CollectionLora>(s, '/v1/collection/loras', body);
 
+export interface GalleryItemPatch {
+  prompt?: string;
+  negative?: string;
+  model?: string;
+  seed?: number;
+  clear_seed?: boolean;
+  steps?: number;
+  guidance?: number;
+  clear_guidance?: boolean;
+  width?: number;
+  height?: number;
+  loras?: UsedLora[];
+  settings?: Record<string, unknown> | null;
+}
+
 export const listGallery = (s: Server, remote: string, lora?: string) =>
   get<Items<GalleryItem>>(s, `/v1/collection/gallery?${q(remote, lora ? `&lora=${encodeURIComponent(lora)}` : '')}`).then(r => r.items);
-export const updateImage = (s: Server, remote: string, id: string, body: { prompt?: string; negative?: string }) => call<GalleryItem>(s, 'PATCH', `/v1/collection/gallery/${id}?${q(remote)}`, body);
+export const updateImage = (s: Server, remote: string, id: string, body: GalleryItemPatch) => call<GalleryItem>(s, 'PATCH', `/v1/collection/gallery/${id}?${q(remote)}`, body);
 export const deleteImage = (s: Server, remote: string, id: string) => del<void>(s, `/v1/collection/gallery/${id}?${q(remote)}`);
 export const addRunSamples = (s: Server, remote: string, run: string, samples: RunSampleIn[], lora?: string) =>
   post<Items<GalleryItem>>(s, `/v1/collection/gallery/from-run?${q(remote)}`, { run, samples, lora }).then(r => r.items);

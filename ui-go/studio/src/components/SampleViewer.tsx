@@ -186,13 +186,13 @@ export function SampleViewer(p: {
           <button
             key={x.name}
             type="button"
-            className={`lb-thumb${i === at ? ' is-current' : ''}${i > 0 && items[i - 1].step !== x.step ? ' sv-new-step' : ''}`}
+            className={`lb-thumb lb-thumb-media${i === at ? ' is-current' : ''}${i > 0 && items[i - 1].step !== x.step ? ' sv-new-step' : ''}`}
             onClick={() => onPick(x)}
             aria-label={`Step ${x.step ?? '?'}, prompt ${x.index != null ? x.index + 1 : '?'}`}
             aria-current={i === at}
             title={`Step ${x.step?.toLocaleString() ?? '?'} · prompt ${x.index != null ? x.index + 1 : '?'}`}
           >
-            <img className="photo-img" src={img(x, true)} alt="" loading="lazy" draggable={false} />
+            <img src={img(x, true)} alt="" loading="lazy" draggable={false} />
           </button>
         ))}
       </div>

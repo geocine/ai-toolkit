@@ -17,14 +17,18 @@ import (
 // their dataset path and stored by content, so a decision survives a
 // rename or a trip through .set_aside/. It returns the new review.
 func SaveSettings(ctx context.Context, dir string, p SettingsPatch) (*Review, error) {
+	res, err := ParseResolutions(p.Resolution)
+	if err != nil {
+		return nil, badRequest("%v", err)
+	}
 	dir = filepath.Clean(dir)
 	unlock := lockDir(dir)
-	err := saveSettings(ctx, dir, p)
+	err = saveSettings(ctx, dir, p)
 	unlock()
 	if err != nil {
 		return nil, err
 	}
-	return ReviewDataset(ctx, dir, Options{Wait: settleWait})
+	return ReviewDataset(ctx, dir, Options{Wait: settleWait, Resolutions: res})
 }
 
 func saveSettings(ctx context.Context, dir string, p SettingsPatch) error {

@@ -281,10 +281,20 @@ func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSam
 	return out, nil
 }
 
-// ItemEdit changes a gallery item's description.
+// ItemEdit changes a gallery item's description and generation parameters.
 type ItemEdit struct {
-	Prompt   *string `json:"prompt"`
-	Negative *string `json:"negative"`
+	Prompt   *string         `json:"prompt"`
+	Negative *string         `json:"negative"`
+	Model    *string         `json:"model"`
+	Seed     *int64          `json:"seed"`
+	ClearSeed bool           `json:"clear_seed,omitempty"`
+	Steps    *int            `json:"steps"`
+	Guidance *float64        `json:"guidance"`
+	ClearGuidance bool       `json:"clear_guidance,omitempty"`
+	Width    *int            `json:"width"`
+	Height   *int            `json:"height"`
+	LoRAs    *[]UsedLora     `json:"loras"`
+	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
 // UpdateItem edits an item and the copies on the LoRAs that show it.
@@ -292,6 +302,9 @@ func UpdateItem(ctx context.Context, remoteName, id string, e ItemEdit) (*Item, 
 	_, c, err := open(ctx, remoteName)
 	if err != nil {
 		return nil, err
+	}
+	if len(e.Settings) > 0 && !json.Valid(e.Settings) {
+		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "settings must be JSON")
 	}
 	unlock := lock(remoteName + "|" + id)
 	it, err := getItem(ctx, c, id)
@@ -304,6 +317,40 @@ func UpdateItem(ctx context.Context, remoteName, id string, e ItemEdit) (*Item, 
 	}
 	if e.Negative != nil {
 		it.Negative = *e.Negative
+	}
+	if e.Model != nil {
+		it.Model = *e.Model
+	}
+	if e.ClearSeed {
+		it.Seed = nil
+	} else if e.Seed != nil {
+		v := *e.Seed
+		it.Seed = &v
+	}
+	if e.Steps != nil {
+		it.Steps = max(0, *e.Steps)
+	}
+	if e.ClearGuidance {
+		it.Guidance = nil
+	} else if e.Guidance != nil {
+		v := *e.Guidance
+		it.Guidance = &v
+	}
+	if e.Width != nil {
+		it.Width = max(0, *e.Width)
+	}
+	if e.Height != nil {
+		it.Height = max(0, *e.Height)
+	}
+	if e.LoRAs != nil {
+		it.LoRAs = *e.LoRAs
+	}
+	if len(e.Settings) > 0 {
+		if string(e.Settings) == "null" {
+			it.Settings = nil
+		} else {
+			it.Settings = e.Settings
+		}
 	}
 	err = writeJSON(ctx, c, itemKey(id), it)
 	unlock()

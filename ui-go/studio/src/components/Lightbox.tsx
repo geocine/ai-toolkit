@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { PhotoGroup } from '../lib/photoTypes';
 import { ZoomStage, type ZoomHandle } from './ZoomStage';
 import { flagLabel, flagWarns, intendable, partnerOf, PhotoThumb, trainerUnreadable, type GridPhoto, type PhotoAction } from './PhotoGrid';
+import { ErrorNote } from './ui';
 
 // The photo gallery: one photo as large as the screen allows, a filmstrip of
 // the photos the grid shows, and a panel with what the check found and what
@@ -20,6 +21,7 @@ export type LightboxProps = {
   onAction(a: PhotoAction, file: string): void;
   person?: boolean;
   busy?: boolean;
+  error?: unknown;
   groups?: PhotoGroup[];
   canCompare?(file: string): boolean;
   /** Offer Crop (stored photos): onAction('crop') opens the crop editor on it. */
@@ -48,6 +50,7 @@ export function PhotoLightbox(p: LightboxProps) {
   const other = it && it.flags.some(f => f === 'duplicate' || f === 'similar' || f === 'burst') ? partnerOf(it, p.groups ?? []) : undefined;
   const partner = other && (!p.canCompare || p.canCompare(other)) ? other : undefined;
   const hasWarn = !!it?.flags.some(f => flagWarns(f) && !trainerUnreadable.includes(f));
+  const canKeep = !!it && (it.decision === 'keep' || hasWarn);
   const canIntend = !!it && (it.flags.some(f => intendable.includes(f)) || it.decision === 'intended');
 
   // a stored photo leaves the list when left out: move on first
@@ -98,7 +101,7 @@ export function PhotoLightbox(p: LightboxProps) {
       else if (k === 'i') setInfo(v => !v);
       else if (k === 'c' && p.canCrop && photo?.stored && !leftOut) act('crop');
       else if (k === 'x' || k === 'delete') leftOut ? putBack() : leaveOut();
-      else if (k === 'k' && hasWarn && !leftOut) act(it?.decision === 'keep' ? 'unkeep' : 'keep');
+      else if (k === 'k' && canKeep && !leftOut) act(it?.decision === 'keep' ? 'unkeep' : 'keep');
       else return;
       e.preventDefault();
     };
@@ -192,6 +195,8 @@ export function PhotoLightbox(p: LightboxProps) {
               <p className="lb-note lb-good">Nothing wrong found.</p>
             ) : null}
             {it?.waived && it.waived.length > 0 && <p className="lb-note muted">Kept anyway: {it.waived.map(flagLabel).join(', ')}.</p>}
+            {it?.reference && !it.face?.count && <p className="lb-note muted">Marked as reference. Run Check faces to compare other photos against it.</p>}
+            <ErrorNote error={p.error} />
 
             <div className="lb-acts">
               {leftOut ? (
@@ -203,7 +208,7 @@ export function PhotoLightbox(p: LightboxProps) {
                   Leave out <kbd>X</kbd>
                 </button>
               )}
-              {!leftOut && hasWarn && (
+              {!leftOut && canKeep && (
                 <button type="button" className="btn" disabled={busy} onClick={() => act(it?.decision === 'keep' ? 'unkeep' : 'keep')}>
                   {it?.decision === 'keep' ? 'Undo keep anyway' : 'Keep anyway'} <kbd>K</kbd>
                 </button>
@@ -213,10 +218,16 @@ export function PhotoLightbox(p: LightboxProps) {
                   {it?.decision === 'intended' ? 'Not intended' : 'This is intended'}
                 </button>
               )}
-              {photo.stored && p.person && !it?.reference && !leftOut && (
-                <button type="button" className="btn" disabled={busy} onClick={() => act('reference')}>
-                  This is them
-                </button>
+              {photo.stored && p.person && !leftOut && (
+                it?.reference ? (
+                  <button type="button" className="btn" disabled={busy} onClick={() => act('unreference')}>
+                    Clear reference
+                  </button>
+                ) : (
+                  <button type="button" className="btn" disabled={busy} onClick={() => act('reference')}>
+                    This is them
+                  </button>
+                )
               )}
               {partner && (
                 <button type="button" className="btn" disabled={busy} onClick={() => act('compare')}>

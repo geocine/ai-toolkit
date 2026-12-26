@@ -62,7 +62,7 @@ export type PhotoReview = {
   faces: PhotoFaces; reference?: string; pick?: PhotoPick; thresholds: Record<string, number>; convert: string[];
 };
 export type PhotoFix = { changes: { file: string; op: string; to?: string; reason?: string }[]; applied: boolean; review: PhotoReview };
-export type PhotoSettingsPatch = { kind?: PhotoKind; reference?: string | null; decisions?: Record<string, PhotoDecision | null> };
+export type PhotoSettingsPatch = { kind?: PhotoKind; reference?: string | null; decisions?: Record<string, PhotoDecision | null>; resolution?: number | number[] };
 export type PhotoAssess = { items: PhotoMetrics[]; kind?: PhotoKind; resolution?: number | number[]; dataset?: string; pick?: number;
   decisions?: Record<string, PhotoDecision>; captions?: Record<string, string> };
 export type UploadResult = { items: string[]; renamed: { from: string; to: string }[]; skipped: string[] };

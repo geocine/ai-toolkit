@@ -503,6 +503,8 @@ type SettingsPatch struct {
 	Reference json.RawMessage `json:"reference,omitempty"`
 	// Decisions by file; a null value clears it.
 	Decisions map[string]*Decision `json:"decisions,omitempty"`
+	// Resolution: optional target resolution(s) for the returned review (1024 or [512, 768, 1024]).
+	Resolution json.RawMessage `json:"resolution,omitempty"`
 }
 
 // AssessRequest is the POST /v1/photos/assess body.

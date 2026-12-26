@@ -7,6 +7,7 @@
 import { ArrowRight, Crop, Download, FileArchive, FolderPlus, Images, Plus, Rocket, Sparkles, TextCursorInput, Trash2, Upload } from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { BulkCaptions } from '../components/BulkCaptions';
+import { CaptionPromptField } from '../components/CaptionPromptField';
 import { DatasetPhotos, joinServerPath } from '../components/DatasetPhotos';
 import { Confirm, Dialog } from '../components/Dialog';
 import { fromDrop } from '../components/Dropzone';
@@ -685,7 +686,19 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           </span>
         </button>
       ) : d && view === 'photos' ? (
-        <DatasetPhotos key={rev} server={server} name={name} kindPicker onReview={setReview} show={show} onCrop={setCropOnly} />
+        <DatasetPhotos
+          key={rev}
+          server={server}
+          name={name}
+          kindPicker
+          onReview={setReview}
+          onChange={() => {
+            ds.reload();
+            setNote(null);
+          }}
+          show={show}
+          onCrop={setCropOnly}
+        />
       ) : d ? (
         <CaptionsView
           key={capStart.at}
@@ -1335,7 +1348,7 @@ function CaptionDialog({
           </label>
         )}
         {c?.additional_sections.includes('caption.caption_prompt') && (
-          <PromptField server={server} prompt={prompt} setPrompt={setPrompt} fallback={String(c.defaults[CAPTION + 'caption_prompt'] ?? '')} />
+          <CaptionPromptField server={server} prompt={prompt} setPrompt={setPrompt} fallback={String(c.defaults[CAPTION + 'caption_prompt'] ?? '')} />
         )}
         {pick && !files && (
           <label className="check field-wide">
@@ -1347,110 +1360,6 @@ function CaptionDialog({
       <ErrorNote error={cat.error} />
       <ErrorNote error={error} />
     </Dialog>
-  );
-}
-
-type CaptionPrompt = { id: string; name: string; text: string; built_in: boolean };
-
-/** A slug for a new caption prompt template's id. */
-const promptId = (name: string) =>
-  (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'prompt'
-  ).replace(/^-/, '');
-
-/**
- * The caption prompt, with templates kept on the studio's server: pick one
- * to fill the prompt, save the prompt as a new one, or delete one of yours.
- */
-function PromptField({ server, prompt, setPrompt, fallback }: { server: Server; prompt: string; setPrompt: (p: string) => void; fallback: string }) {
-  const list = useLoad(server, s => get<Items<CaptionPrompt>>(s, '/v1/caption-prompts'), []);
-  const items = list.data?.items ?? [];
-  const chosen = items.find(p => p.text === prompt.trim());
-  const [naming, setNaming] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const save = async (name: string) => {
-    setError(null);
-    try {
-      let id = promptId(name);
-      while (items.some(p => p.id === id && (p.built_in || p.name !== name))) id = `${id.slice(0, 44)}-${Math.floor(Math.random() * 1000)}`;
-      await call(server, 'PUT', `/v1/caption-prompts/${enc(id)}`, { name, text: prompt.trim() });
-      setNaming(null);
-      await list.reload();
-    } catch (e) {
-      setError(e);
-    }
-  };
-  const remove = async (p: CaptionPrompt) => {
-    setError(null);
-    try {
-      await call(server, 'DELETE', `/v1/caption-prompts/${enc(p.id)}`);
-      await list.reload();
-    } catch (e) {
-      setError(e);
-    }
-  };
-  return (
-    <div className="field field-wide">
-      <span>Prompt</span>
-      <div className="prompt-pick">
-        <Select
-          value={chosen?.id ?? (prompt.trim() === fallback.trim() ? '' : '*')}
-          onChange={e => {
-            const p = items.find(x => x.id === e.target.value);
-            setPrompt(p ? p.text : fallback);
-          }}
-          aria-label="Prompt template"
-        >
-          <option value="">The captioner's own prompt</option>
-          {!chosen && prompt.trim() !== fallback.trim() && <option value="*">Edited here</option>}
-          {items.map(p => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {p.built_in ? '' : ' (yours)'}
-            </option>
-          ))}
-        </Select>
-        {chosen && !chosen.built_in ? (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => remove(chosen)}>
-            Delete
-          </button>
-        ) : (
-          !chosen &&
-          prompt.trim() &&
-          prompt.trim() !== fallback.trim() &&
-          naming === null && (
-            <button type="button" className="btn btn-sm" onClick={() => setNaming('')}>
-              Save as template
-            </button>
-          )
-        )}
-      </div>
-      {naming !== null && (
-        <div className="prompt-pick">
-          <input
-            autoFocus
-            value={naming}
-            onChange={e => setNaming(e.target.value)}
-            placeholder="Template name"
-            maxLength={80}
-            onKeyDown={e => e.key === 'Enter' && naming.trim() && (e.preventDefault(), save(naming.trim()))}
-          />
-          <button type="button" className="btn btn-sm btn-primary" disabled={!naming.trim()} onClick={() => save(naming.trim())}>
-            Save
-          </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setNaming(null)}>
-            Cancel
-          </button>
-        </div>
-      )}
-      <textarea rows={5} value={prompt} onChange={e => setPrompt(e.target.value)} />
-      <small>Keep [trigger] as written: the trainer puts your trigger word there.</small>
-      <ErrorNote error={error} />
-    </div>
   );
 }
 
