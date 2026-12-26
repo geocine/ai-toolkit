@@ -7,6 +7,7 @@ package runpod
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"math"
@@ -41,17 +42,122 @@ func init() { provision.Register(New()) }
 
 // Adapter is the RunPod provision.Cloud. Its only state is the catalog's
 // display names, cached from Verify, Offers and Quote so Get can show
-// "RTX 4090" for the pod's "NVIDIA GeForce RTX 4090". Get and List read the
+// "RTX 4090" for the pod's "NVIDIA GeForce RTX 4090", plus a short-lived
+// catalog cache so client-side offer filters (such as gpupick's VRAM tiers)
+// do not refetch the same catalog repeatedly. Get and List read the
 // catalog themselves when a pod's type is not cached (after a restart).
 type Adapter struct {
-	mu     sync.RWMutex
-	types  map[string]gpuInfo
-	filled time.Time // last catalog read for a cache miss
+	mu      sync.RWMutex
+	types   map[string]gpuInfo
+	filled  time.Time // last catalog read for a cache miss
+	now     func() time.Time
+	catalog catalogCache
 }
 
 // refillEvery spaces the catalog reads a cache miss triggers, so a type the
 // catalog does not list does not cost a call on every watcher refresh.
-const refillEvery = 5 * time.Minute
+const (
+	refillEvery        = 5 * time.Minute
+	catalogCacheTTL    = 30 * time.Second
+	catalogCallTimeout = 30 * time.Second
+)
+
+type catalogKey struct {
+	base  string
+	keyFP [8]byte
+	cloud string
+	count int
+}
+
+type catalogEntry struct {
+	gpus []gpuType
+	at   time.Time
+}
+
+type catalogFlight struct {
+	done chan struct{}
+	gpus []gpuType
+	err  error
+}
+
+type catalogCache struct {
+	mu      sync.Mutex
+	entries map[catalogKey]catalogEntry
+	fly     map[catalogKey]*catalogFlight
+}
+
+func (a *Adapter) clockNow() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+func (a *Adapter) catalogGPUs(ctx context.Context, key, cloud string, count int) ([]gpuType, error) {
+	sum := sha256.Sum256([]byte(key))
+	var fp [8]byte
+	copy(fp[:], sum[:8])
+	ck := catalogKey{base: strings.TrimRight(API, "/"), keyFP: fp, cloud: cloud, count: count}
+
+	c := &a.catalog
+	c.mu.Lock()
+	if e, ok := c.entries[ck]; ok && a.clockNow().Sub(e.at) < catalogCacheTTL {
+		c.mu.Unlock()
+		return e.gpus, nil
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return nil, &provision.Error{Provider: provision.RunPod, Class: provision.ClassUnavailable, Message: err.Error()}
+	}
+	f, ok := c.fly[ck]
+	if !ok {
+		if c.fly == nil {
+			c.fly = map[catalogKey]*catalogFlight{}
+		}
+		f = &catalogFlight{done: make(chan struct{})}
+		c.fly[ck] = f
+		go func() {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), catalogCallTimeout)
+			res, err := a.do(fctx, key, req{method: http.MethodGet, path: "/v2/catalog/gpus", query: catalogQuery(cloud, count), scope: "catalog:read"})
+			cancel()
+			if err == nil {
+				var body struct {
+					GPUs []gpuType `json:"gpus"`
+				}
+				if derr := decode(res, &body, "GPU catalog"); derr != nil {
+					err = derr
+				} else {
+					a.remember(body.GPUs...)
+					f.gpus = body.GPUs
+				}
+			}
+			f.err = err
+			c.mu.Lock()
+			delete(c.fly, ck)
+			if f.err == nil {
+				if c.entries == nil {
+					c.entries = map[catalogKey]catalogEntry{}
+				}
+				t := a.clockNow()
+				for k, e := range c.entries {
+					if t.Sub(e.at) >= catalogCacheTTL {
+						delete(c.entries, k)
+					}
+				}
+				c.entries[ck] = catalogEntry{gpus: f.gpus, at: t}
+			}
+			c.mu.Unlock()
+			close(f.done)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.gpus, f.err
+	case <-ctx.Done():
+		return nil, &provision.Error{Provider: provision.RunPod, Class: provision.ClassUnavailable, Message: ctx.Err().Error()}
+	}
+}
 
 type gpuInfo struct {
 	name   string
@@ -364,20 +470,13 @@ func (a *Adapter) Offers(ctx context.Context, key string, q provision.OfferQuery
 		return nil, err
 	}
 	count := max(q.GPUCount, 1)
-	res, err := a.do(ctx, key, req{method: http.MethodGet, path: "/v2/catalog/gpus", query: catalogQuery(cloud, count), scope: "catalog:read"})
+	gpus, err := a.catalogGPUs(ctx, key, cloud, count)
 	if err != nil {
 		return nil, err
 	}
-	var body struct {
-		GPUs []gpuType `json:"gpus"`
-	}
-	if err := decode(res, &body, "GPU catalog"); err != nil {
-		return nil, err
-	}
-	a.remember(body.GPUs...)
 	needle := strings.ToLower(strings.TrimSpace(q.GPU))
 	out := []provision.Offer{}
-	for _, g := range body.GPUs {
+	for _, g := range gpus {
 		o, ok := offerFor(g, cloud, count, diskOf(q))
 		switch {
 		case !ok,

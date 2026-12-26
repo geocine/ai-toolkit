@@ -607,6 +607,31 @@ func TestCache(t *testing.T) {
 	if n := count(srv.Requests(), "HEAD", ""); n != 2 {
 		t.Fatalf("negative cache outlived 60 s: %d HEADs", n)
 	}
+
+	// unreachable is remembered briefly (20 s) so a tier walk or offer burst
+	// does not re-time-out on a down registry, and refresh bypasses it.
+	srvDown, cDown, clkDown := newMock(t, registrymock.Faults{Status: map[string]int{"/v2/geocine/aitoolkit-worker/manifests/latest": 502}})
+	for range 3 {
+		if _, err := cDown.Inspect(ctx, DefaultRepo+":latest", "", false); KindOf(err) != KindUnreachable {
+			t.Fatalf("502: %v", err)
+		}
+	}
+	if n := count(srvDown.Requests(), "HEAD", "/manifests/latest"); n != 1 {
+		t.Fatalf("unreachable cache: %d HEADs, want 1", n)
+	}
+	if _, err := cDown.Inspect(ctx, DefaultRepo+":latest", "", true); KindOf(err) != KindUnreachable {
+		t.Fatalf("refresh 502: %v", err)
+	}
+	if n := count(srvDown.Requests(), "HEAD", "/manifests/latest"); n != 2 {
+		t.Fatalf("refresh did not bypass unreachable cache: %d HEADs", n)
+	}
+	clkDown.add(21 * time.Second)
+	if _, err := cDown.Inspect(ctx, DefaultRepo+":latest", "", false); KindOf(err) != KindUnreachable {
+		t.Fatalf("expired 502: %v", err)
+	}
+	if n := count(srvDown.Requests(), "HEAD", "/manifests/latest"); n != 3 {
+		t.Fatalf("unreachable cache outlived 20 s: %d HEADs", n)
+	}
 }
 
 func TestLRUEvictsOldest(t *testing.T) {

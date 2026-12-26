@@ -12,10 +12,11 @@ import (
 // Cache sizes and lifetimes (IMAGE-PLAN §2.3). Everything is in memory: a
 // machine keeps its own snapshot of the Image it launched with.
 const (
-	lruSize     = 256              // images by digest|platform: content-addressed, so they never go stale
-	refTTL      = 10 * time.Minute // ref -> digest; refresh bypasses it
-	negativeTTL = 60 * time.Second // not_found and denied, so a debounced typo cannot hammer a registry
-	tokenTTL    = 60 * time.Second // a token without expires_in (GHCR)
+	lruSize        = 256              // images by digest|platform: content-addressed, so they never go stale
+	refTTL         = 10 * time.Minute // ref -> digest; refresh bypasses it
+	negativeTTL    = 60 * time.Second // not_found and denied, so a debounced typo cannot hammer a registry
+	unreachableTTL = 20 * time.Second // unreachable, so a tier walk or offer burst doesn't re-time-out on a down registry; refresh bypasses it
+	tokenTTL       = 60 * time.Second // a token without expires_in (GHCR)
 )
 
 // lru is a fixed-size map of images by imageKey, evicting the least recently used.
@@ -127,12 +128,18 @@ func (c *cache) fresh(key string, now time.Time) (*Image, *Error) {
 }
 
 func (c *cache) remember(key string, err *Error, now time.Time) {
-	if err.Kind != KindNotFound && err.Kind != KindDenied {
+	var ttl time.Duration
+	switch err.Kind {
+	case KindNotFound, KindDenied:
+		ttl = negativeTTL
+	case KindUnreachable:
+		ttl = unreachableTTL
+	default:
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.neg[key] = expiring[*Error]{err, now.Add(negativeTTL)}
+	c.neg[key] = expiring[*Error]{err, now.Add(ttl)}
 }
 
 func (c *cache) forget(key string) {

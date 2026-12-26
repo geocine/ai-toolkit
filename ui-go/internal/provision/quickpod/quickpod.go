@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/geocine/aitoolkit/internal/hostfit"
@@ -55,6 +56,10 @@ const (
 	errClipLen = 300
 	// minDiskGB: createpod raises a smaller disk_size to 30 GB, and bills it.
 	minDiskGB = 30
+	// rentableCacheTTL reuses /rentable across client-side filter queries
+	// (such as gpupick's 7-tier VRAM walk), matching provision's offers cache.
+	rentableCacheTTL    = 30 * time.Second
+	rentableCallTimeout = 30 * time.Second
 )
 
 type adapter struct{}
@@ -329,7 +334,80 @@ func (adapter) Verify(ctx context.Context, key string) (provision.Account, error
 
 // ---- offers ----
 
-func rentable(ctx context.Context) ([]rawOffer, error) {
+type rentableEntry struct {
+	rows []rawOffer
+	at   time.Time
+}
+
+type rentableFlight struct {
+	done chan struct{}
+	rows []rawOffer
+	err  error
+}
+
+type rentableCache struct {
+	mu      sync.Mutex
+	entries map[string]rentableEntry
+	fly     map[string]*rentableFlight
+}
+
+var rentCache rentableCache
+
+func (c *rentableCache) clear() {
+	c.mu.Lock()
+	c.entries = nil
+	c.mu.Unlock()
+}
+
+func (c *rentableCache) get(ctx context.Context, urlBase string, fetch func(context.Context) ([]rawOffer, error)) ([]rawOffer, error) {
+	c.mu.Lock()
+	if e, ok := c.entries[urlBase]; ok && now().Sub(e.at) < rentableCacheTTL {
+		c.mu.Unlock()
+		return e.rows, nil
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return nil, &provision.Error{Provider: provision.QuickPod, Class: provision.ClassUnavailable, Message: err.Error()}
+	}
+	f, ok := c.fly[urlBase]
+	if !ok {
+		if c.fly == nil {
+			c.fly = map[string]*rentableFlight{}
+		}
+		f = &rentableFlight{done: make(chan struct{})}
+		c.fly[urlBase] = f
+		go func() {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rentableCallTimeout)
+			f.rows, f.err = fetch(fctx)
+			cancel()
+			c.mu.Lock()
+			delete(c.fly, urlBase)
+			if f.err == nil {
+				if c.entries == nil {
+					c.entries = map[string]rentableEntry{}
+				}
+				t := now()
+				for k, e := range c.entries {
+					if t.Sub(e.at) >= rentableCacheTTL {
+						delete(c.entries, k)
+					}
+				}
+				c.entries[urlBase] = rentableEntry{rows: f.rows, at: t}
+			}
+			c.mu.Unlock()
+			close(f.done)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.rows, f.err
+	case <-ctx.Done():
+		return nil, &provision.Error{Provider: provision.QuickPod, Class: provision.ClassUnavailable, Message: ctx.Err().Error()}
+	}
+}
+
+func fetchRentable(ctx context.Context) ([]rawOffer, error) {
 	b, err := call(ctx, "offers", http.MethodGet, "/rentable", "", nil)
 	if err != nil {
 		return nil, err
@@ -348,6 +426,12 @@ func rentable(ctx context.Context) ([]rawOffer, error) {
 		}
 	}
 	return rows, nil
+}
+
+// rentable returns /rentable through the 30 s catalog cache so client-side
+// filters (like gpupick's VRAM tiers) do not refetch the same unfiltered list.
+func rentable(ctx context.Context) ([]rawOffer, error) {
+	return rentCache.get(ctx, base(), fetchRentable)
 }
 
 func vramGB(mib float64) int { return int(math.Round(mib / 1024)) }
@@ -482,10 +566,10 @@ func (adapter) Offers(ctx context.Context, key string, q provision.OfferQuery) (
 	return out, nil
 }
 
-// Quote re-reads the offer from /rentable and asks offer_is_busy; an offer
-// that is gone or busy is capacity.
+// Quote re-reads the offer fresh from /rentable and asks offer_is_busy; an
+// offer that is gone or busy is capacity.
 func (adapter) Quote(ctx context.Context, key, offerID string, q provision.OfferQuery) (provision.Offer, error) {
-	rows, err := rentable(ctx)
+	rows, err := fetchRentable(ctx)
 	if err != nil {
 		return provision.Offer{}, err
 	}

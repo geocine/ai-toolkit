@@ -35,7 +35,8 @@ func setup(t *testing.T, o mockkit.Options) (*quickpodmock.Mock, *mockkit.FakeCl
 	t.Cleanup(m.Close)
 	oldAPI, oldNow, oldProxy := API, now, UseProxy
 	API, now = u, clock.Now
-	t.Cleanup(func() { API, now, UseProxy = oldAPI, oldNow, oldProxy })
+	rentCache.clear()
+	t.Cleanup(func() { API, now, UseProxy = oldAPI, oldNow, oldProxy; rentCache.clear() })
 	return m, clock
 }
 
@@ -46,7 +47,8 @@ func stub(t *testing.T, h http.HandlerFunc) {
 	t.Cleanup(s.Close)
 	old := API
 	API = s.URL
-	t.Cleanup(func() { API = old })
+	rentCache.clear()
+	t.Cleanup(func() { API = old; rentCache.clear() })
 }
 
 func class(t *testing.T, err error, want provision.Class) {
@@ -216,6 +218,7 @@ func TestOffersMaxDiskIsFreeSpace(t *testing.T) {
 	}
 	// no free space reported: max_disk_size stands
 	delete(row["_machines"].(map[string]any), "avail_disk_space")
+	rentCache.clear()
 	if got, err := a.Offers(ctx, key, provision.OfferQuery{DiskGB: 300}); err != nil || len(got) != 1 || *got[0].MaxDiskGB != 444 {
 		t.Fatalf("without avail_disk_space: %+v %v", got, err)
 	}
@@ -789,5 +792,103 @@ func TestLogText(t *testing.T) {
 	}
 	if got := logText(rawPod{}); got != "" {
 		t.Fatalf("empty %q", got)
+	}
+}
+
+func TestOffersCachesRentable(t *testing.T) {
+	m, clock := setup(t, mockkit.Options{})
+	ctx := context.Background()
+	countRentable := func() int {
+		n := 0
+		for _, r := range m.Rec.Requests() {
+			if r.Path == "/rentable" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Walking all 7 VRAM tiers (like gpupick.Recommend) hits /rentable once.
+	for _, q := range []provision.OfferQuery{
+		{MinVRAMGB: 21, MaxVRAMGB: 29, Fast: true},
+		{MinVRAMGB: 28, MaxVRAMGB: 44, Fast: true},
+		{MinVRAMGB: 43, MaxVRAMGB: 72, Fast: true},
+		{MinVRAMGB: 72, MaxVRAMGB: 87, Fast: true},
+		{MinVRAMGB: 86, MaxVRAMGB: 127, Fast: true},
+		{MinVRAMGB: 126, MaxVRAMGB: 162, Fast: true},
+		{MinVRAMGB: 162, Fast: true},
+	} {
+		if _, err := a.Offers(ctx, key, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countRentable(); n != 1 {
+		t.Fatalf("7 tier queries made %d /rentable calls, want 1", n)
+	}
+
+	// Quote always reads /rentable fresh (sees newly occupied offers immediately).
+	m.Occupy(6302336)
+	if _, err := a.Quote(ctx, key, "6302336", provision.OfferQuery{}); provision.ClassOf(err) != provision.ClassCapacity {
+		t.Fatalf("quote after occupy: %v", err)
+	}
+	if n := countRentable(); n != 2 {
+		t.Fatalf("quote did not bypass rentable cache: %d calls", n)
+	}
+
+	// After 30 s the cache expires and Offers fetches again.
+	clock.Advance(30 * time.Second)
+	if _, err := a.Offers(ctx, key, provision.OfferQuery{MinVRAMGB: 21, MaxVRAMGB: 29}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRentable(); n != 3 {
+		t.Fatalf("after 30 s: %d /rentable calls, want 3", n)
+	}
+
+	// Concurrent callers share one flight and errors are never cached.
+	var mu sync.Mutex
+	calls := 0
+	fail := true
+	gate := make(chan struct{})
+	stub(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		f := fail
+		mu.Unlock()
+		if f {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		<-gate
+		_, _ = w.Write([]byte(`[{"id":7,"gpu_type":"NVIDIA GeForce RTX 3090","num_gpus":1,"gpu_vram":24576,"hourly_cost":0.2,"_machines":{"online":true}}]`))
+	})
+	if _, err := a.Offers(ctx, key, provision.OfferQuery{}); provision.ClassOf(err) != provision.ClassUnavailable {
+		t.Fatalf("expected 502 error, got %v", err)
+	}
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for i := range 5 {
+		wg.Add(1)
+		go func(minVRAM int) {
+			defer wg.Done()
+			_, err := a.Offers(ctx, key, provision.OfferQuery{MinVRAMGB: minVRAM})
+			errs <- err
+		}(i * 4)
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("1 error + 5 concurrent calls made %d requests, want 2", calls)
 	}
 }

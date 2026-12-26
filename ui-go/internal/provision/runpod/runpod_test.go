@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +33,9 @@ func setup(t *testing.T, o mockkit.Options) (*Adapter, *runpodmock.Mock, *mockki
 	base := m.Start()
 	t.Cleanup(m.Close)
 	pointAt(t, base)
-	return New(), m, clock
+	a := New()
+	a.now = clock.Now
+	return a, m, clock
 }
 
 func pointAt(t *testing.T, base string) {
@@ -591,10 +594,11 @@ func TestRateLimitRetryAfter(t *testing.T) {
 		t.Fatalf("RateLimit: %v", err)
 	}
 	// the mock's own fault: every 2nd call
-	a2, _, _ := setup(t, mockkit.Options{Faults: mockkit.Faults{RateLimitEvery: 2}})
+	a2, _, clk2 := setup(t, mockkit.Options{Faults: mockkit.Faults{RateLimitEvery: 2}})
 	if _, err := a2.Offers(ctx, key, provision.OfferQuery{}); err != nil {
 		t.Fatal(err)
 	}
+	clk2.Advance(30 * time.Second) // expire the 30 s catalog cache so the 2nd call hits the server
 	_, err = a2.Offers(ctx, key, provision.OfferQuery{})
 	if !asErr(err, &e) || e.Class != provision.ClassRateLimited || e.RetryAfter != 2*time.Second {
 		t.Fatalf("fault 429: %v", err)
@@ -696,5 +700,95 @@ func TestProxyURLAndSimulatedEndpoint(t *testing.T) {
 	}
 	if len(started) != 1 || started[0].Env["AI_TOOLKIT_AUTH"] != "aitk_token_value_123" || started[0].Kind != "runpod" || started[0].Image != "ghcr.io/geocine/aitoolkit-worker:abc1234" {
 		t.Fatalf("node spec %+v", started)
+	}
+}
+
+func TestOffersCachesCatalog(t *testing.T) {
+	a, m, clock := setup(t, mockkit.Options{Keys: []string{key}})
+	catalogCalls := func() int {
+		n := 0
+		for _, r := range m.Rec.Requests() {
+			if r.Method == "GET" && r.Path == "/v2/catalog/gpus" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Multiple client-side VRAM tiers share one catalog fetch.
+	for _, q := range []provision.OfferQuery{
+		{MinVRAMGB: 21, MaxVRAMGB: 29},
+		{MinVRAMGB: 28, MaxVRAMGB: 44},
+		{MinVRAMGB: 43, MaxVRAMGB: 72},
+		{MinVRAMGB: 72, MaxVRAMGB: 87},
+	} {
+		if _, err := a.Offers(ctx, key, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := catalogCalls(); n != 1 {
+		t.Fatalf("4 VRAM tier queries made %d catalog calls, want 1", n)
+	}
+
+	// Different cloud, count or key do not share the cached catalog.
+	if _, err := a.Offers(ctx, key, provision.OfferQuery{Cloud: "community"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Offers(ctx, key, provision.OfferQuery{GPUCount: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Offers(ctx, "rpa_wrong_key", provision.OfferQuery{}); provision.ClassOf(err) != provision.ClassAuth {
+		t.Fatalf("wrong key reused cache: %v", err)
+	}
+	if n := catalogCalls(); n != 4 {
+		t.Fatalf("distinct cloud/count/key made %d catalog calls, want 4", n)
+	}
+
+	// After 30 s the cache expires.
+	clock.Advance(30 * time.Second)
+	if _, err := a.Offers(ctx, key, provision.OfferQuery{MinVRAMGB: 21, MaxVRAMGB: 29}); err != nil {
+		t.Fatal(err)
+	}
+	if n := catalogCalls(); n != 5 {
+		t.Fatalf("after 30 s: %d catalog calls, want 5", n)
+	}
+
+	// Concurrent callers share one flight.
+	var mu sync.Mutex
+	calls := 0
+	gate := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		<-gate
+		_, _ = w.Write([]byte(`{"gpus":[{"id":"NVIDIA GeForce RTX 4090","name":"RTX 4090","manufacturer":"NVIDIA","memory":24,"secure":true,"availability":"HIGH","price":{"secure":0.44},"maxCount":{"secure":1}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	pointAt(t, srv.URL)
+	a2 := New()
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for i := range 5 {
+		wg.Add(1)
+		go func(minVRAM int) {
+			defer wg.Done()
+			_, err := a2.Offers(ctx, key, provision.OfferQuery{MinVRAMGB: minVRAM})
+			errs <- err
+		}(i * 4)
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("5 concurrent calls made %d requests, want 1", calls)
 	}
 }
