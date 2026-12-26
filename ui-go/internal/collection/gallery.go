@@ -9,12 +9,15 @@ package collection
 //	collection/gallery/<id>.json    the Item
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"os"
 	"path"
@@ -25,10 +28,15 @@ import (
 
 	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/remote"
+	"github.com/geocine/aitoolkit/internal/thumbs"
 	"github.com/geocine/aitoolkit/internal/v1api"
 )
 
-const galleryPrefix = "collection/gallery/"
+const (
+	galleryPrefix       = "collection/gallery/"
+	galleryThumbsPrefix = "collection/gallery/thumbs/"
+	galleryThumbMaxSide = 512
+)
 
 // UsedLora is a LoRA an image was made with.
 type UsedLora struct {
@@ -42,6 +50,7 @@ type UsedLora struct {
 type Item struct {
 	ID       string   `json:"id"`
 	Key      string   `json:"key"`
+	ThumbKey string   `json:"thumb_key,omitempty"`
 	Size     int64    `json:"size"`
 	SHA256   string   `json:"sha256,omitempty"`
 	Kind     string   `json:"kind"` // image or video
@@ -50,6 +59,8 @@ type Item struct {
 	Seed     *int64   `json:"seed,omitempty"`
 	Width    int      `json:"width,omitempty"`
 	Height   int      `json:"height,omitempty"`
+	FocalX   *int     `json:"focal_x,omitempty"`
+	FocalY   *int     `json:"focal_y,omitempty"`
 	Steps    int      `json:"steps,omitempty"`
 	Guidance *float64 `json:"guidance,omitempty"`
 	// Model: the base model (architecture and name or path).
@@ -66,6 +77,7 @@ type Item struct {
 	LoRAIDs   []string  `json:"lora_ids"`
 	CreatedAt time.Time `json:"created_at"`
 	URL       string    `json:"url,omitempty"`
+	ThumbURL  string    `json:"thumb_url,omitempty"`
 	// Duplicate is set transiently on AddItem(..., Dedupe: true) when an
 	// identical image was already in the gallery.
 	Duplicate bool `json:"duplicate,omitempty"`
@@ -106,6 +118,85 @@ func signItem(ctx context.Context, c remote.Client, it *Item) {
 		if u, err := l.DownloadURL(ctx, it.Key, path.Base(it.Key), LinkTTL); err == nil {
 			it.URL = u
 		}
+		if it.ThumbKey != "" {
+			if u, err := l.DownloadURL(ctx, it.ThumbKey, path.Base(it.ThumbKey), LinkTTL); err == nil {
+				it.ThumbURL = u
+			}
+		}
+	}
+}
+
+// thumbSlots caps concurrent thumbnail + focal-point work so bursts never
+// stall a low-CPU studio server.
+var thumbSlots = make(chan struct{}, 2)
+
+// makeThumbFile encodes a small aspect-preserving JPEG thumbnail (max 512px)
+// from srcPath into a temp file inside outDir ("" for os.TempDir), returning
+// its upright original dimensions and an optional face focal point (0..100).
+// Callers must remove the returned path.
+func makeThumbFile(srcPath, outDir string) (thumbPath string, origW, origH int, fx, fy int, hasFocal bool, err error) {
+	thumbSlots <- struct{}{}
+	defer func() { <-thumbSlots }()
+
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", 0, 0, 0, 0, false, err
+	}
+	img, err := thumbs.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "", 0, 0, 0, 0, false, err
+	}
+	orient := thumbs.Orientation(data)
+	b := img.Bounds()
+	origW, origH = b.Dx(), b.Dy()
+	if orient >= 5 && orient <= 8 {
+		origW, origH = origH, origW
+	}
+	oriented := thumbs.Orient(thumbs.Fit(img, galleryThumbMaxSide), orient)
+	if rgba, ok := oriented.(*image.RGBA); ok {
+		fx, fy, hasFocal = detectFaceFocal(rgba)
+	}
+	tmp, err := os.CreateTemp(outDir, "gal-thumb-*.jpg")
+	if err != nil {
+		return "", 0, 0, 0, 0, false, err
+	}
+	err = jpeg.Encode(tmp, oriented, &jpeg.Options{Quality: 84})
+	cerr := tmp.Close()
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", 0, 0, 0, 0, false, err
+	}
+	if cerr != nil {
+		os.Remove(tmp.Name())
+		return "", 0, 0, 0, 0, false, cerr
+	}
+	return tmp.Name(), origW, origH, fx, fy, hasFocal, nil
+}
+
+// putThumb uploads a JPEG thumbnail for an image gallery item when possible,
+// and fills upright dimensions and face focal point if detected.
+func putThumb(ctx context.Context, c remote.Client, local string, it *Item) {
+	if it.Kind != "image" {
+		return
+	}
+	tmp, w, h, fx, fy, hasFocal, err := makeThumbFile(local, "")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp)
+	if it.Width == 0 && w > 0 {
+		it.Width = w
+	}
+	if it.Height == 0 && h > 0 {
+		it.Height = h
+	}
+	if hasFocal && it.FocalX == nil && it.FocalY == nil {
+		x, y := fx, fy
+		it.FocalX, it.FocalY = &x, &y
+	}
+	key := galleryThumbsPrefix + it.ID + ".jpg"
+	if _, err := c.Put(ctx, key, tmp, nil); err == nil {
+		it.ThumbKey = key
 	}
 }
 
@@ -270,6 +361,7 @@ func AddItem(ctx context.Context, remoteName string, n NewItem, lora string) (*I
 	if _, err := c.Put(ctx, it.Key, n.Local, nil); err != nil {
 		return nil, remoteFail(err)
 	}
+	putThumb(ctx, c, n.Local, &it)
 	if err := writeJSON(ctx, c, itemKey(it.ID), it); err != nil {
 		return nil, remoteFail(err)
 	}
@@ -338,6 +430,9 @@ func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSam
 			Width: s.Width, Height: s.Height, Settings: s.Settings, From: "run", Run: run, Step: steps[s.Key], LoRAIDs: []string{}, CreatedAt: time.Now().UTC()}
 		it.Key = galleryPrefix + it.ID + ext
 		_, err = c.Put(ctx, it.Key, local, nil)
+		if err == nil {
+			putThumb(ctx, c, local, &it)
+		}
 		os.Remove(local)
 		if err != nil {
 			return nil, remoteFail(err)
@@ -468,6 +563,9 @@ func DeleteItem(ctx context.Context, remoteName, id string) error {
 		unlock()
 		return remoteFail(err)
 	}
+	if it.ThumbKey != "" {
+		_ = c.Delete(ctx, it.ThumbKey)
+	}
 	err = remoteFail(c.Delete(ctx, itemKey(id)))
 	unlock()
 	if err != nil {
@@ -545,6 +643,7 @@ func linkSamples(ctx context.Context, c remote.Client, remoteName, lora string, 
 		for _, it := range items {
 			if sampleIndex(card, it.ID) < 0 {
 				it.URL = ""
+				it.ThumbURL = ""
 				card.Samples = append(card.Samples, it)
 			}
 		}

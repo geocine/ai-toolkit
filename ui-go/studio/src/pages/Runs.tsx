@@ -120,6 +120,12 @@ export function Runs() {
   // GPU servers that answered now: where a run left on storage can continue
   const ready = (fleet.data ?? []).filter(f => f.jobs).map(f => f.server);
   const known = new Set(items.map(x => x.j.name));
+  // runs currently training or queued on a connected GPU server (by name)
+  const activeRuns = new Map<string, { server: Server; job: Job }>();
+  for (const { j, server } of items) {
+    if (j.state !== 'running' && j.state !== 'starting' && j.state !== 'stopping' && j.state !== 'queued') continue;
+    if (!activeRuns.has(j.name) || j.state !== 'queued') activeRuns.set(j.name, { server, job: j });
+  }
   return (
     <>
       <PageHeader
@@ -248,7 +254,7 @@ export function Runs() {
           })}
         </div>
       )}
-      {fleet.data && <SavedRuns ready={ready} known={known} />}
+      {fleet.data && <SavedRuns ready={ready} known={known} activeRuns={activeRuns} />}
     </>
   );
 }
@@ -258,7 +264,7 @@ export function Runs() {
  * the studio's own server (on the studio API, only what's on storage) or a
  * GPU server picked here, to load a zip onto it.
  */
-function SavedRuns({ ready, known }: { ready: Server[]; known: Set<string> }) {
+function SavedRuns({ ready, known, activeRuns }: { ready: Server[]; known: Set<string>; activeRuns?: Map<string, { server: Server; job: Job }> }) {
   const { home, gpuServers, health } = useStudio();
   const among = [...(home ? [home] : []), ...gpuServers.filter(s => s.id !== home?.id)];
   const { server, setPick } = usePick('runs.saved', among, home);
@@ -272,7 +278,7 @@ function SavedRuns({ ready, known }: { ready: Server[]; known: Set<string> }) {
         <h2>Saved runs</h2>
         {among.length > 1 && <ServerPicker label="On" servers={among} value={server} onChange={setPick} hint="Your storage as the studio sees it, or a GPU server to load a run zip onto" />}
       </div>
-      <DataPresets key={server.id} server={server} runsOnly={runsOnly} known={known} onContinue={(job, remote) => setCont({ job, remote })} />
+      <DataPresets key={server.id} server={server} runsOnly={runsOnly} known={known} activeRuns={activeRuns} onContinue={(job, remote) => setCont({ job, remote })} />
       {cont && <ContinueDialog left={cont} ready={ready} onClose={() => setCont(null)} />}
     </section>
   );

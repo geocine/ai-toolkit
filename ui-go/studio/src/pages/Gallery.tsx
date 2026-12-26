@@ -9,7 +9,7 @@ import { ImageGrid } from '../components/ImageGrid';
 import { Select } from '../components/Select';
 import { Callout, Empty, ErrorNote, NeedServer, PageHeader, useLoad } from '../components/ui';
 import type { Remote, Server } from '../lib/api';
-import { addSamples, deleteImage, imgSrc, listGallery, listLoras, updateImage, useCollectionRemote, type GalleryItem, type GalleryItemPatch, type UsedLora } from '../lib/collection';
+import { addSamples, deleteImage, imgSrc, listGallery, listLoras, thumbSrc, updateImage, useCollectionRemote, type GalleryItem, type GalleryItemPatch, type UsedLora } from '../lib/collection';
 import { useStudio } from '../lib/context';
 import { href } from '../lib/route';
 
@@ -54,6 +54,7 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   const file = useRef<HTMLInputElement>(null);
   const list = items.data ?? [];
   const src = (it: GalleryItem) => imgSrc(server, rid, it);
+  const thumb = (it: GalleryItem) => thumbSrc(server, rid, it);
   // exact duplicates already in the gallery (same sha256; keeps the copy with most LoRA links / oldest)
   const dupIds = useMemo(() => {
     const groups = new Map<string, GalleryItem[]>();
@@ -235,7 +236,7 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
       ) : (
         <ImageGrid
           items={list}
-          src={src}
+          src={thumb}
           picking={picking}
           picked={picked}
           onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))}
@@ -250,6 +251,7 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           onPick={setView}
           onClose={() => setView(null)}
           src={src}
+          thumb={thumb}
           loraNames={names}
           actions={it => (
             <PromptEdit

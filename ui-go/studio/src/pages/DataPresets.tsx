@@ -12,6 +12,7 @@ import {
   type BundleTask,
   type BundleUpload,
   type Items,
+  type Job,
   type LibraryBundle,
   type PortableDeleted,
   type PortableJob,
@@ -52,12 +53,15 @@ export function DataPresets({
   server,
   runsOnly = false,
   known,
+  activeRuns,
   onContinue,
 }: {
   server: Server;
   runsOnly?: boolean;
   /** the runs a GPU server has now (by name): the others are only on storage */
   known?: Set<string>;
+  /** runs currently active (running/queued/starting/stopping) on connected GPU servers, by name */
+  activeRuns?: Map<string, { server: Server; job: Job }>;
   /** continue a run kept on storage on a GPU server */
   onContinue?: (job: PortableJob, remote: string) => void;
 }) {
@@ -67,7 +71,13 @@ export function DataPresets({
   const remote = list.find(r => r.name === picked)?.name ?? list[0]?.name ?? '';
   const library = useLoad(server, s => (remote && !runsOnly ? get<Items<LibraryBundle>>(s, `/v1/bundles?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
   const sessions = useLoad(server, s => (runsOnly ? Promise.resolve({ items: [] }) : get<Items<BundleUpload>>(s, '/v1/bundles/uploads')), []);
-  const runs = useLoad(server, s => (remote ? get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })), [remote]);
+  // poll every 60s so synced step, timestamps and 5-min leases stay fresh when the tab stays open
+  const runs = useLoad(
+    server,
+    s => (remote ? get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(remote)}`) : Promise.resolve({ items: [] })),
+    [remote],
+    remote ? 60_000 : 0,
+  );
   const [dropRun, setDropRun] = useState<PortableJob | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [dropped, setDropped] = useState<PortableDeleted | null>(null);
@@ -135,13 +145,16 @@ export function DataPresets({
     });
   };
 
-  const live = (j: PortableJob) => !!j.lease && new Date(j.lease.expires_at).getTime() > Date.now();
+  const activeOn = (j: PortableJob) => activeRuns?.get(j.name);
+  const leaseLive = (j: PortableJob) => !!j.lease && new Date(j.lease.expires_at).getTime() > Date.now();
+  const live = (j: PortableJob) => !!activeOn(j) || leaseLive(j);
+  const liveWhere = (j: PortableJob) => activeOn(j)?.server.name ?? j.lease?.node_label;
   const doDropRun = () => {
     if (!dropRun) return;
     const j = dropRun;
     setDropRun(null);
     rows.run(`run:${j.name}`, async () => {
-      const force = live(j) ? '&force=1' : '';
+      const force = leaseLive(j) ? '&force=1' : '';
       setDropped(await del<PortableDeleted>(server, `/v1/portable/jobs/${encodeURIComponent(j.name)}?remote=${encodeURIComponent(remote)}${force}`));
       runs.reload();
     });
@@ -328,63 +341,75 @@ export function DataPresets({
           {runs.data && !(runs.data.items ?? []).length && <Empty icon={<Archive />}>No runs on {remote} yet. A GPU server launched with this remote syncs each run here.</Empty>}
           {(runs.data?.items ?? []).length > 0 && (
             <ul className="task-list">
-              {(runs.data?.items ?? []).map(j => (
-                <li key={j.name} className={openRun === j.name ? 'card task task-open' : 'card task'}>
-                  <div className="task-main">
-                    <p className="task-title">
-                      <a className="ellipsis" href={href({ page: 'saved', remote, name: j.name })}>
-                        {j.name}
-                      </a>
-                      <RatingBadge outcome={j.outcome} />
-                    </p>
-                    <p className="task-meta num">
-                      Step {j.step.toLocaleString()} · {j.state} · synced {ago(j.updated_at)}
-                      {j.chosen?.file && <> · chosen {j.chosen.file}</>}
-                      {(j.dataset_files ?? 0) > 0 && <> · trained on {j.dataset_files} files</>}
-                      {live(j) && <> · training on {j.lease?.node_label}</>}
-                      {!live(j) && known && !known.has(j.name) && j.state !== 'completed' && <> · on no GPU server now</>}
-                      {j.datasets.length > 0 && <> · dataset {j.datasets.join(', ')}</>}
-                    </p>
-                  </div>
-                  <div className="task-actions">
-                    {onContinue && !live(j) && j.state !== 'completed' && (
-                      <button className="btn btn-sm" onClick={() => onContinue(j, remote)}>
-                        <Play />
-                        Continue on…
-                      </button>
-                    )}
-                    <a className="btn btn-sm" href={href({ page: 'saved', remote, name: j.name })}>
-                      <Eye />
-                      View
-                    </a>
-                    <button className="btn btn-sm btn-ghost" aria-expanded={openRun === j.name} onClick={() => setOpenRun(o => (o === j.name ? null : j.name))}>
-                      {openRun === j.name ? <ChevronDown /> : <ChevronRight />}
-                      Files
-                    </button>
-                    <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDropRun(j)} disabled={rows.busy(`run:${j.name}`)}>
-                      {rows.busy(`run:${j.name}`) ? <Spinner /> : <Trash2 />}
-                      {rows.busy(`run:${j.name}`) ? 'Deleting…' : 'Delete'}
-                    </button>
-                  </div>
-                  <ErrorNote error={rows.error(`run:${j.name}`)} />
-                  {openRun === j.name && (
-                    <>
-                      {!live(j) && (
-                        <Rating
-                          outcome={j.outcome}
-                          onRate={async o => {
-                            const path = `/v1/portable/jobs/${encodeURIComponent(j.name)}/outcome?remote=${encodeURIComponent(remote)}`;
-                            if (o) await call(server, 'PUT', path, o);
-                            else await del(server, path);
-                            runs.reload();
-                          }}
-                        />
+              {(runs.data?.items ?? []).map(j => {
+                const act = activeOn(j);
+                const isLive = live(j);
+                const where = liveWhere(j);
+                const displayStep = act ? Math.max(j.step, act.job.step) : j.step;
+                const displayState = act ? act.job.state : j.state;
+                return (
+                  <li key={j.name} className={openRun === j.name ? 'card task task-open' : 'card task'}>
+                    <div className="task-main">
+                      <p className="task-title">
+                        <a className="ellipsis" href={act ? href({ page: 'run', id: act.job.id, on: serverKey(act.server) }) : href({ page: 'saved', remote, name: j.name })}>
+                          {j.name}
+                        </a>
+                        <RatingBadge outcome={j.outcome} />
+                      </p>
+                      <p className="task-meta num">
+                        Step {displayStep.toLocaleString()} · {displayState} · synced {ago(j.updated_at)}
+                        {j.chosen?.file && <> · chosen {j.chosen.file}</>}
+                        {(j.dataset_files ?? 0) > 0 && <> · trained on {j.dataset_files} files</>}
+                        {isLive && where && (
+                          <>
+                            {' '}
+                            · {act?.job.state === 'queued' ? 'queued' : 'training'} on {where}
+                          </>
+                        )}
+                        {!isLive && known && !known.has(j.name) && j.state !== 'completed' && <> · on no GPU server now</>}
+                        {j.datasets.length > 0 && <> · dataset {j.datasets.join(', ')}</>}
+                      </p>
+                    </div>
+                    <div className="task-actions">
+                      {onContinue && !isLive && j.state !== 'completed' && (
+                        <button className="btn btn-sm" onClick={() => onContinue(j, remote)}>
+                          <Play />
+                          Continue on…
+                        </button>
                       )}
-                      <RunFileExplorer server={server} remote={remote} name={j.name} training={live(j)} onChanged={runs.reload} />
-                    </>
-                  )}
-                </li>
-              ))}
+                      <a className="btn btn-sm" href={href({ page: 'saved', remote, name: j.name })}>
+                        <Eye />
+                        View
+                      </a>
+                      <button className="btn btn-sm btn-ghost" aria-expanded={openRun === j.name} onClick={() => setOpenRun(o => (o === j.name ? null : j.name))}>
+                        {openRun === j.name ? <ChevronDown /> : <ChevronRight />}
+                        Files
+                      </button>
+                      <button className="btn btn-sm btn-ghost btn-danger" onClick={() => setDropRun(j)} disabled={rows.busy(`run:${j.name}`)}>
+                        {rows.busy(`run:${j.name}`) ? <Spinner /> : <Trash2 />}
+                        {rows.busy(`run:${j.name}`) ? 'Deleting…' : 'Delete'}
+                      </button>
+                    </div>
+                    <ErrorNote error={rows.error(`run:${j.name}`)} />
+                    {openRun === j.name && (
+                      <>
+                        {!isLive && (
+                          <Rating
+                            outcome={j.outcome}
+                            onRate={async o => {
+                              const path = `/v1/portable/jobs/${encodeURIComponent(j.name)}/outcome?remote=${encodeURIComponent(remote)}`;
+                              if (o) await call(server, 'PUT', path, o);
+                              else await del(server, path);
+                              runs.reload();
+                            }}
+                          />
+                        )}
+                        <RunFileExplorer server={server} remote={remote} name={j.name} training={isLive} onChanged={runs.reload} />
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Section>
@@ -404,7 +429,7 @@ export function DataPresets({
       {dropRun && (
         <Confirm title="Delete this run from the remote" confirm="Delete" onConfirm={doDropRun} onClose={() => setDropRun(null)}>
           Delete <strong>{dropRun.name}</strong> from {remote}? Its checkpoints, optimizer state and logs go, and its dataset too if no other run there uses it. It can't be undone.
-          {live(dropRun) && <> It is training on {dropRun.lease?.node_label} right now: that server loses its backup.</>} Runs on a server keep their own files.
+          {live(dropRun) && liveWhere(dropRun) && <> It is training on {liveWhere(dropRun)} right now: that server loses its backup.</>} Runs on a server keep their own files.
         </Confirm>
       )}
       {remove && (

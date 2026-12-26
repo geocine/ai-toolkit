@@ -1,5 +1,5 @@
 import { Check, Play } from 'lucide-react';
-import type { GalleryItem } from '../lib/collection';
+import { focalPosition, type GalleryItem } from '../lib/collection';
 
 /** A grid of gallery images: click opens one, or ticks it while picking. */
 export function ImageGrid(p: {
@@ -17,6 +17,7 @@ export function ImageGrid(p: {
       {p.items.map(it => {
         const on = !!p.picked?.includes(it.id);
         const badge = p.badge?.(it);
+        const pos = focalPosition(it);
         return (
           <li key={it.id}>
             <button
@@ -32,7 +33,7 @@ export function ImageGrid(p: {
                   <Play className="img-cell-play" size={16} />
                 </>
               ) : (
-                <img src={p.src(it)} alt={it.prompt} loading="lazy" draggable={false} />
+                <img src={p.src(it)} alt={it.prompt} style={pos ? { objectPosition: pos } : undefined} loading="lazy" draggable={false} />
               )}
               {p.picking && <span className="img-cell-tick">{on && <Check size={12} />}</span>}
               {badge && <span className="img-cell-badge">{badge}</span>}

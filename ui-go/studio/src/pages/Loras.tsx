@@ -12,11 +12,13 @@ import { get, post, url, type Items, type PortableFiles, type PortableJob, type 
 import {
   addFromRun,
   deleteStack,
+  focalPosition,
   imgSrc,
   listLoras,
   loraFileName,
   listStacks,
   saveStack,
+  thumbSrc,
   uploadLora,
   useCollectionRemote,
   type CollectionLora,
@@ -95,7 +97,12 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
                     l.samples[0].kind === 'video' ? (
                       <video src={imgSrc(server, rid, l.samples[0])} muted />
                     ) : (
-                      <img src={imgSrc(server, rid, l.samples[0])} alt="" loading="lazy" />
+                      <img
+                        src={thumbSrc(server, rid, l.samples[0])}
+                        style={focalPosition(l.samples[0]) ? { objectPosition: focalPosition(l.samples[0]) } : undefined}
+                        alt=""
+                        loading="lazy"
+                      />
                     )
                   ) : (
                     <Library />

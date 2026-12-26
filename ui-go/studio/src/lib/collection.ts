@@ -14,6 +14,7 @@ export interface UsedLora {
 export interface GalleryItem {
   id: string;
   key: string;
+  thumb_key?: string;
   size: number;
   sha256?: string;
   kind: 'image' | 'video';
@@ -22,6 +23,8 @@ export interface GalleryItem {
   seed?: number;
   width?: number;
   height?: number;
+  focal_x?: number;
+  focal_y?: number;
   steps?: number;
   guidance?: number;
   model?: string;
@@ -34,6 +37,7 @@ export interface GalleryItem {
   lora_ids: string[];
   created_at: string;
   url?: string;
+  thumb_url?: string;
   duplicate?: boolean;
 }
 
@@ -151,6 +155,20 @@ export const deleteStack = (s: Server, remote: string, id: string) => del<void>(
 /** Where an <img> loads a collection file: its signed link, else through the studio. */
 export function imgSrc(s: Server, remote: string, it: { key: string; url?: string }): string {
   return it.url || url(s, `/v1/collection/raw?${q(remote)}&key=${encodeURIComponent(it.key)}`);
+}
+
+/** Fast small JPEG thumbnail for grids/covers/filmstrips (direct signed thumb when stored, else lazily generated & cached by the studio). */
+export function thumbSrc(s: Server, remote: string, it: { key: string; kind?: string; url?: string; thumb_key?: string; thumb_url?: string }): string {
+  if (it.kind === 'video') return imgSrc(s, remote, it);
+  if (it.thumb_url) return it.thumb_url;
+  if (it.thumb_key) return url(s, `/v1/collection/raw?${q(remote)}&key=${encodeURIComponent(it.thumb_key)}`);
+  return url(s, `/v1/collection/raw?${q(remote)}&key=${encodeURIComponent(it.key)}&thumb=1`);
+}
+
+/** CSS object-position for a gallery thumbnail: detected face focal point when known, else upper-frame portrait bias (no-op vertically on landscapes). */
+export function focalPosition(it: { focal_x?: number; focal_y?: number }): string | undefined {
+  if (it.focal_x != null && it.focal_y != null) return `${it.focal_x}% ${it.focal_y}%`;
+  return undefined;
 }
 
 /** The name a collection LoRA is saved under on a GPU server (as the studio names it). */

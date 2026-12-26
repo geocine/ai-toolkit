@@ -142,12 +142,14 @@ export function CaptionViewer(p: {
             </>
           )}
         </p>
-        <span className="muted num">
-          {done} of {items.length} captioned
-        </span>
-        <button type="button" className="lb-btn" onClick={() => save().then(ok => ok && onClose())} aria-label="Close (Esc)" title="Close (Esc)">
-          <X />
-        </button>
+        <div className="lb-tools">
+          <span className="muted num" style={{ alignSelf: 'center', marginRight: 8 }}>
+            {done} of {items.length} captioned
+          </span>
+          <button type="button" className="lb-btn" onClick={() => save().then(ok => ok && onClose())} aria-label="Close (Esc)" title="Close (Esc)">
+            <X />
+          </button>
+        </div>
       </header>
 
       <div className="lb-main has-info cv-main">

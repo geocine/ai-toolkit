@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -204,5 +207,52 @@ func TestCollection(t *testing.T) {
 		if _, err := LinkOf(ctx, "shared", bad, "x", LinkTTL); err == nil {
 			t.Fatalf("LinkOf accepted bad key %q", bad)
 		}
+	}
+
+	// real image upload generates a small JPEG thumbnail (stored on remote & deleted with item),
+	// and ThumbPath lazily generates a small JPEG for any collection image key
+	realImg := filepath.Join(t.TempDir(), "portrait.png")
+	rgba := image.NewRGBA(image.Rect(0, 0, 800, 1200))
+	for y := 0; y < 1200; y++ {
+		for x := 0; x < 800; x++ {
+			rgba.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 128, 255})
+		}
+	}
+	f, err := os.Create(realImg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, rgba); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	ti, err := AddItem(ctx, "shared", NewItem{Local: realImg, Ext: ".png", Item: Item{Prompt: "portrait"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ti.ThumbKey == "" {
+		t.Fatal("real image upload did not generate ThumbKey")
+	}
+	if _, err := os.Stat(filepath.Join(shared, filepath.FromSlash(ti.ThumbKey))); err != nil {
+		t.Fatalf("thumb missing on remote: %v", err)
+	}
+	cachedThumb, err := ThumbPath(ctx, "shared", ti.Key)
+	if err != nil {
+		t.Fatalf("ThumbPath: %v", err)
+	}
+	tf, err := os.Open(cachedThumb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, format, err := image.DecodeConfig(tf)
+	tf.Close()
+	if err != nil || format != "jpeg" || cfg.Height != galleryThumbMaxSide || cfg.Width >= cfg.Height {
+		t.Fatalf("ThumbPath decoded %dx%d %s err=%v", cfg.Width, cfg.Height, format, err)
+	}
+	if err := DeleteItem(ctx, "shared", ti.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shared, filepath.FromSlash(ti.ThumbKey))); !os.IsNotExist(err) {
+		t.Fatalf("thumb should be deleted with item: %v", err)
 	}
 }

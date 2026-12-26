@@ -144,6 +144,20 @@ func Register(mux *http.ServeMux) {
 	}))
 	httpx.Handle(mux, "GET /v1/collection/raw", withRemote(func(w http.ResponseWriter, r *http.Request, rem string) {
 		key := r.URL.Query().Get("key")
+		wantThumb := r.URL.Query().Get("thumb") == "1" || r.URL.Query().Get("thumb") == "true"
+		if wantThumb {
+			local, err := collection.ThumbPath(r.Context(), rem, key)
+			if err != nil {
+				v1api.Respond(w, r, err)
+				return
+			}
+			if t := mime.TypeByExtension(path.Ext(local)); t != "" {
+				w.Header().Set("Content-Type", t)
+			}
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			http.ServeFile(w, r, local)
+			return
+		}
 		if u, err := collection.LinkOf(r.Context(), rem, key, path.Base(key), collection.LinkTTL); err == nil && strings.HasPrefix(key, "collection/") {
 			http.Redirect(w, r, u, http.StatusFound)
 			return

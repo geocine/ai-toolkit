@@ -118,14 +118,16 @@ export function SampleViewer(p: {
             </span>
           )}
         </p>
-        {s && (
-          <a className="lb-btn" href={img(s)} download={s.name} aria-label="Download" title="Download">
-            <Download />
-          </a>
-        )}
-        <button type="button" className="lb-btn" onClick={onClose} aria-label="Close (Esc)" title="Close (Esc)">
-          <X />
-        </button>
+        <div className="lb-tools">
+          {s && (
+            <a className="lb-btn" href={img(s)} download={s.name} aria-label="Download" title="Download">
+              <Download />
+            </a>
+          )}
+          <button type="button" className="lb-btn" onClick={onClose} aria-label="Close (Esc)" title="Close (Esc)">
+            <X />
+          </button>
+        </div>
       </header>
 
       <div className="lb-main has-info">

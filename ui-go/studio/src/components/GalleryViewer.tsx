@@ -18,12 +18,15 @@ export function GalleryViewer(p: {
   onPick(it: GalleryItem): void;
   onClose(): void;
   src(it: GalleryItem): string;
+  /** optional fast thumbnail URL for filmstrip & loading placeholder */
+  thumb?(it: GalleryItem): string;
   /** names of collection LoRAs, by id */
   loraNames?: Record<string, string>;
   /** extra actions for the shown image */
   actions?(it: GalleryItem): ReactNode;
 }) {
-  const { items, current, onPick, onClose, src } = p;
+  const { items, current, onPick, onClose, src, thumb } = p;
+  const thumbOf = (x: GalleryItem) => (thumb ? thumb(x) : src(x));
   const at = Math.max(
     0,
     items.findIndex(x => x.id === current.id),
@@ -63,8 +66,8 @@ export function GalleryViewer(p: {
   });
 
   const photo: GridPhoto | null = useMemo(
-    () => (it ? { key: it.id, file: it.id, src: src(it), full: src(it), leftOut: false, stored: true } : null),
-    [it?.id, it?.url, it?.key], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (it ? { key: it.id, file: it.id, src: thumbOf(it), full: src(it), leftOut: false, stored: true } : null),
+    [it?.id, it?.url, it?.thumb_url, it?.key], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const facts: [string, unknown][] = it
     ? [
@@ -92,14 +95,16 @@ export function GalleryViewer(p: {
             {at + 1} / {items.length}
           </span>
         </p>
-        {it && (
-          <a className="lb-btn" href={src(it)} download aria-label="Download" title="Download">
-            <Download />
-          </a>
-        )}
-        <button type="button" className="lb-btn" onClick={onClose} aria-label="Close (Esc)" title="Close (Esc)">
-          <X />
-        </button>
+        <div className="lb-tools">
+          {it && (
+            <a className="lb-btn" href={src(it)} download aria-label="Download" title="Download">
+              <Download />
+            </a>
+          )}
+          <button type="button" className="lb-btn" onClick={onClose} aria-label="Close (Esc)" title="Close (Esc)">
+            <X />
+          </button>
+        </div>
       </header>
 
       <div className="lb-main has-info">
@@ -184,7 +189,7 @@ export function GalleryViewer(p: {
             aria-current={i === at}
             title={x.prompt}
           >
-            {x.kind === 'video' ? <video src={src(x)} muted /> : <img src={src(x)} alt="" loading="lazy" draggable={false} />}
+            {x.kind === 'video' ? <video src={src(x)} muted /> : <img src={thumbOf(x)} alt="" loading="lazy" draggable={false} />}
           </button>
         ))}
       </div>

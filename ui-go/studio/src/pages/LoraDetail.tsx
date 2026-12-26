@@ -18,6 +18,7 @@ import {
   imgSrc,
   listGallery,
   removeSample,
+  thumbSrc,
   updateImage,
   updateLora,
   useCollectionRemote,
@@ -73,6 +74,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
   if (lora.error) return <ErrorNote error={lora.error} />;
   if (!card) return <p className="muted">Loading…</p>;
   const src = (it: GalleryItem) => imgSrc(server, rid, it);
+  const thumb = (it: GalleryItem) => thumbSrc(server, rid, it);
   const dirty =
     form.name !== card.name ||
     form.description !== card.description ||
@@ -265,7 +267,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
           {!card.samples.length ? (
             <p className="quiet-note">No samples yet. Drop ComfyUI / A1111 images here, back up results in Generate with this LoRA picked, or pick from the gallery.</p>
           ) : (
-            <ImageGrid items={card.samples} src={src} onOpen={setView} badge={it => (it.id === card.samples[0].id ? 'cover' : null)} />
+            <ImageGrid items={card.samples} src={thumb} onOpen={setView} badge={it => (it.id === card.samples[0].id ? 'cover' : null)} />
           )}
         </Section>
       </div>
@@ -278,6 +280,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
           onPick={setView}
           onClose={() => setView(null)}
           src={src}
+          thumb={thumb}
           actions={it => (
             <>
               <PromptEdit
@@ -412,7 +415,7 @@ function GalleryPick({ server, remote, exclude, onPick, onClose }: { server: Ser
           The gallery has no other images. Back up results from <a href={href({ page: 'generate' })}>Generate</a>, or upload some on the <a href={href({ page: 'gallery' })}>Gallery</a>.
         </Callout>
       ) : (
-        <ImageGrid items={list} src={it => imgSrc(server, remote.id, it)} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
+        <ImageGrid items={list} src={it => thumbSrc(server, remote.id, it)} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
       )}
     </Dialog>
   );

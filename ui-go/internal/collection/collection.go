@@ -218,6 +218,11 @@ func sign(ctx context.Context, c remote.Client, card *Card) {
 		if u, err := l.DownloadURL(ctx, s.Key, path.Base(s.Key), LinkTTL); err == nil {
 			s.URL = u
 		}
+		if s.ThumbKey != "" {
+			if u, err := l.DownloadURL(ctx, s.ThumbKey, path.Base(s.ThumbKey), LinkTTL); err == nil {
+				s.ThumbURL = u
+			}
+		}
 	}
 }
 
@@ -671,6 +676,39 @@ func RawPath(ctx context.Context, remoteName, key string) (string, error) {
 	}
 	if err := os.Rename(tmpPath, local); err != nil {
 		return "", err
+	}
+	return local, nil
+}
+
+// ThumbPath returns a cached small JPEG thumbnail (max 512px) for a collection
+// image key, generating it lazily from RawPath on first request (and falling
+// back to RawPath for videos or non-image files).
+func ThumbPath(ctx context.Context, remoteName, key string) (string, error) {
+	if !validCollectionKey(key) {
+		return "", v1api.Errorf(v1api.CodeInvalidRequest, "not a collection file")
+	}
+	dir, err := tempDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(remoteName + "|" + key))
+	local := filepath.Join(dir, "thumb-"+hex.EncodeToString(sum[:12])+".jpg")
+	unlock := lock("thumb|" + remoteName + "|" + key)
+	defer unlock()
+	if _, err := os.Stat(local); err == nil {
+		return local, nil
+	}
+	raw, err := RawPath(ctx, remoteName, key)
+	if err != nil {
+		return "", err
+	}
+	tmp, _, _, _, _, _, err := makeThumbFile(raw, dir)
+	if err != nil {
+		return raw, nil
+	}
+	if err := os.Rename(tmp, local); err != nil {
+		os.Remove(tmp)
+		return raw, nil
 	}
 	return local, nil
 }
