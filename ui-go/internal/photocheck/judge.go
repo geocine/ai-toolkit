@@ -198,7 +198,7 @@ func (j *judge) sameStems() {
 	byStem := map[string][]*photo{}
 	for _, p := range j.all {
 		f := p.Metrics.File
-		stem := strings.TrimSuffix(f, path.Ext(f))
+		stem := strings.ToLower(strings.TrimSuffix(f, path.Ext(f)))
 		byStem[stem] = append(byStem[stem], p)
 	}
 	for _, ps := range byStem {

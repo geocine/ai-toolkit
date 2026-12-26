@@ -1,18 +1,30 @@
-import { Copy, Plus, Upload, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Copy, Plus, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Server } from '../lib/api';
 import { addImage, type CollectionLora, type GalleryItem, type UsedLora } from '../lib/collection';
 import { readGenMeta, type GenMetaSource } from '../lib/genMeta';
 import { Dialog } from './Dialog';
 import { Select } from './Select';
-import { ErrorNote, Progress } from './ui';
+import { Callout, ErrorNote, Progress } from './ui';
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm';
 export const isGalleryMedia = (f: File) => /\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(f.name) || /^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm))$/.test(f.type);
 
+async function sha256Hex(file: File): Promise<string> {
+  try {
+    if (!globalThis.crypto?.subtle) return '';
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}
+
 interface Entry {
   id: string;
   file: File;
+  sha256: string;
   preview: string;
   isVideo: boolean;
   source: GenMetaSource;
@@ -65,6 +77,7 @@ export function GalleryUploadDialog({
   remoteId,
   initialFiles,
   loras = [],
+  existing = [],
   fixedLora,
   defaultLoraId = '',
   onDone,
@@ -74,6 +87,8 @@ export function GalleryUploadDialog({
   remoteId: string;
   initialFiles: File[];
   loras?: CollectionLora[];
+  /** Existing gallery items to flag duplicate uploads before sending. */
+  existing?: GalleryItem[];
   /** When opened from a LoRA page, every upload becomes a sample of this LoRA. */
   fixedLora?: CollectionLora;
   /** Default LoRA to attach to (e.g. current Gallery filter). */
@@ -88,17 +103,16 @@ export function GalleryUploadDialog({
   const [error, setError] = useState<unknown>(null);
   const moreRef = useRef<HTMLInputElement>(null);
   const previews = useRef<string[]>([]);
+  const mounted = useRef(true);
 
-  const parseAndAdd = async (files: File[]) => {
+  const parseAndAdd = async (files: File[], isCancelled?: () => boolean) => {
     const valid = files.filter(isGalleryMedia);
     if (!valid.length) return;
     setParsing(true);
     try {
       const built = await Promise.all(
         valid.map(async file => {
-          const m = await readGenMeta(file);
-          const preview = URL.createObjectURL(file);
-          previews.current.push(preview);
+          const [m, sha256] = await Promise.all([readGenMeta(file), sha256Hex(file)]);
           const matched = fixedLora ? undefined : matchCollectionLora(m.loras, loras);
           const attachLoraId = fixedLora ? fixedLora.id : defaultLoraId || matched?.id || '';
           const usedLoras: UsedLora[] = m.loras.length
@@ -112,7 +126,8 @@ export function GalleryUploadDialog({
           return {
             id: `u${++entrySeq}`,
             file,
-            preview,
+            sha256,
+            preview: '',
             isVideo: file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name),
             source: m.source,
             prompt: m.prompt,
@@ -129,15 +144,24 @@ export function GalleryUploadDialog({
           } satisfies Entry;
         }),
       );
+      if (isCancelled?.() || !mounted.current) return;
+      for (const e of built) {
+        e.preview = URL.createObjectURL(e.file);
+        previews.current.push(e.preview);
+      }
       setEntries(prev => [...prev, ...built]);
     } finally {
-      setParsing(false);
+      if (!isCancelled?.() && mounted.current) setParsing(false);
     }
   };
 
   useEffect(() => {
-    parseAndAdd(initialFiles);
+    mounted.current = true;
+    let cancelled = false;
+    parseAndAdd(initialFiles, () => cancelled);
     return () => {
+      cancelled = true;
+      mounted.current = false;
       for (const u of previews.current) URL.revokeObjectURL(u);
       previews.current = [];
     };
@@ -156,18 +180,55 @@ export function GalleryUploadDialog({
     return () => window.removeEventListener('paste', onPaste);
   });
 
+  const dupReason = useMemo(() => {
+    const existingShas = new Set(existing.map(x => x.sha256).filter((s): s is string => !!s));
+    const seenBatch = new Map<string, string>();
+    const map = new Map<string, 'gallery' | 'batch'>();
+    for (const e of entries) {
+      const w = Number(e.width) || 0;
+      const h = Number(e.height) || 0;
+      const inGallery =
+        (e.sha256 && existingShas.has(e.sha256)) ||
+        existing.some(x => !x.sha256 && x.size === e.file.size && w > 0 && h > 0 && x.width === w && x.height === h);
+      if (inGallery) {
+        map.set(e.id, 'gallery');
+        continue;
+      }
+      const key = e.sha256 || `${e.file.name}:${e.file.size}:${e.file.lastModified}`;
+      if (seenBatch.has(key)) {
+        map.set(e.id, 'batch');
+      } else {
+        seenBatch.set(key, e.id);
+      }
+    }
+    return map;
+  }, [entries, existing]);
+
+  const dupCount = dupReason.size;
+  const removeDuplicates = () => {
+    const next = entries.filter(e => !dupReason.has(e.id));
+    if (!next.length) {
+      onClose();
+      return;
+    }
+    setEntries(next);
+    setIdx(0);
+  };
+
   const safeIdx = Math.min(idx, Math.max(0, entries.length - 1));
   const cur = entries[safeIdx];
+  const curDup = cur ? dupReason.get(cur.id) : undefined;
 
   const patchCur = (fn: (e: Entry) => Entry) => setEntries(prev => prev.map((e, i) => (i === safeIdx ? fn(e) : e)));
 
   const removeAt = (i: number) => {
-    setEntries(prev => {
-      const next = prev.filter((_, j) => j !== i);
-      if (!next.length) onClose();
-      return next;
-    });
-    setIdx(prev => Math.max(0, Math.min(prev, entries.length - 2)));
+    const next = entries.filter((_, j) => j !== i);
+    if (!next.length) {
+      onClose();
+      return;
+    }
+    setEntries(next);
+    setIdx(prev => Math.max(0, Math.min(prev, next.length - 1)));
   };
 
   const applyToAll = () => {
@@ -193,10 +254,12 @@ export function GalleryUploadDialog({
   const submit = async () => {
     if (!entries.length || uploading) return;
     setError(null);
-    setUploading({ done: 0, total: entries.length });
+    const snapshot = [...entries];
+    setUploading({ done: 0, total: snapshot.length });
+    const uploadedIds = new Set<string>();
     try {
-      for (let i = 0; i < entries.length; i++) {
-        const e = entries[i];
+      for (let i = 0; i < snapshot.length; i++) {
+        const e = snapshot[i];
         const num = (s: string) => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : undefined);
         const seedVal = num(e.seed);
         const stepsVal = num(e.steps);
@@ -219,12 +282,18 @@ export function GalleryUploadDialog({
           loras: cleanLoras.length ? cleanLoras : undefined,
           settings: e.settings ?? undefined,
         };
-        await addImage(server, remoteId, e.file, e.file.name, meta, fixedLora?.id ?? (e.attachLoraId || undefined));
-        setUploading({ done: i + 1, total: entries.length });
+        await addImage(server, remoteId, e.file, e.file.name, meta, fixedLora?.id ?? (e.attachLoraId || undefined), { dedupe: true });
+        uploadedIds.add(e.id);
+        setUploading({ done: i + 1, total: snapshot.length });
       }
       onDone();
       onClose();
     } catch (e) {
+      if (uploadedIds.size > 0) {
+        setEntries(prev => prev.filter(x => !uploadedIds.has(x.id)));
+        setIdx(0);
+        onDone();
+      }
       setError(e);
       setUploading(null);
     }
@@ -268,21 +337,40 @@ export function GalleryUploadDialog({
       ) : (
         cur && (
           <div className="gu-body">
+            {dupCount > 0 && (
+              <Callout kind="warn">
+                <div className="gu-dup-bar">
+                  <span>
+                    <AlertTriangle size={14} aria-hidden style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                    {dupCount} duplicate image{dupCount === 1 ? '' : 's'} detected (already in the gallery or repeated in this batch).
+                    {fixedLora ? ' Uploading will reuse existing gallery copies and attach them to this LoRA.' : ' Duplicates are skipped automatically on upload.'}
+                  </span>
+                  {!uploading && (
+                    <button type="button" className="btn btn-sm" onClick={removeDuplicates}>
+                      Remove {dupCount} duplicate{dupCount === 1 ? '' : 's'}
+                    </button>
+                  )}
+                </div>
+              </Callout>
+            )}
             {entries.length > 1 && (
               <div className="gu-strip" role="tablist" aria-label="Images to upload">
-                {entries.map((e, i) => (
-                  <div key={e.id} className={`gu-thumb${i === safeIdx ? ' is-on' : ''}`}>
-                    <button type="button" className="gu-thumb-hit" onClick={() => setIdx(i)} aria-selected={i === safeIdx} title={e.file.name}>
-                      {e.isVideo ? <video src={e.preview} muted /> : <img src={e.preview} alt="" />}
-                      {e.source && <span className="gu-thumb-tag">{sourceLabel[e.source]}</span>}
-                    </button>
-                    {!uploading && (
-                      <button type="button" className="gu-thumb-x" aria-label={`Remove ${e.file.name}`} onClick={() => removeAt(i)}>
-                        <X size={12} />
+                {entries.map((e, i) => {
+                  const dup = dupReason.get(e.id);
+                  return (
+                    <div key={e.id} className={`gu-thumb${i === safeIdx ? ' is-on' : ''}${dup ? ' is-dup' : ''}`}>
+                      <button type="button" className="gu-thumb-hit" onClick={() => setIdx(i)} aria-selected={i === safeIdx} title={dup ? `${e.file.name} (duplicate)` : e.file.name}>
+                        {e.isVideo ? <video src={e.preview} muted /> : <img src={e.preview} alt="" />}
+                        {dup ? <span className="gu-thumb-tag gu-thumb-dup">Dup</span> : e.source && <span className="gu-thumb-tag">{sourceLabel[e.source]}</span>}
                       </button>
-                    )}
-                  </div>
-                ))}
+                      {!uploading && (
+                        <button type="button" className="gu-thumb-x" aria-label={`Remove ${e.file.name}`} onClick={() => removeAt(i)}>
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -294,6 +382,8 @@ export function GalleryUploadDialog({
                     {cur.file.name}
                   </span>
                   <div className="gu-badges">
+                    {curDup === 'gallery' && <span className="badge tone-warn">Already in gallery</span>}
+                    {curDup === 'batch' && <span className="badge tone-warn">Duplicate in batch</span>}
                     {cur.source ? <span className="badge tone-ok">{sourceLabel[cur.source]} metadata</span> : <span className="badge tone-quiet">No embedded metadata</span>}
                     {cur.width && cur.height && (
                       <span className="badge tone-quiet num">

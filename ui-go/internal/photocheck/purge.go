@@ -50,16 +50,19 @@ func purgeCaches(abs string) {
 }
 
 // moveThumbs moves a photo's .thumbs copies along with it (from and to are
-// the photo's own paths). A thumb carries its source's mtime, which a
-// rename keeps, so the moved thumb stays fresh.
+// the photo's own paths). Any stale thumb already at to is removed even when
+// from has no thumb of that suffix, so a renamed or restored photo never
+// inherits an earlier photo's thumbnail.
 func moveThumbs(from, to string) {
 	src, dst := thumbs.Base(from), thumbs.Base(to)
 	for _, ext := range []string{".png", ".jpg"} {
 		if _, err := os.Stat(src + ext); err != nil {
+			os.Remove(dst + ext)
 			continue
 		}
 		if os.MkdirAll(filepath.Dir(dst), 0o755) != nil || os.Rename(src+ext, dst+ext) != nil {
 			os.Remove(src + ext)
+			os.Remove(dst + ext)
 		}
 	}
 }

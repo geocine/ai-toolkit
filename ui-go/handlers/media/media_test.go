@@ -207,7 +207,7 @@ func TestHeadersETagRange(t *testing.T) {
 	resp.Body.Close()
 	etag := resp.Header.Get("ETag")
 	if !strings.HasPrefix(etag, `W/"`) || resp.Header.Get("Content-Type") != "image/png" ||
-		resp.Header.Get("Cache-Control") != "public, max-age=86400, immutable" {
+		resp.Header.Get("Cache-Control") != "public, no-cache" {
 		t.Fatalf("img headers: %v", resp.Header)
 	}
 	resp = f.do(t, "GET", imgURL, map[string]string{"If-None-Match": etag})

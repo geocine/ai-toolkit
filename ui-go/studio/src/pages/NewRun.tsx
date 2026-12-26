@@ -884,6 +884,13 @@ function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) =
   const [sending, setSending] = useState<{ name: string; done: number; total: number } | null>(null);
   const [clash, setClash] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, [server.id]);
   if (!home || !server.machine || !list.data?.length) return null;
   const machineId = server.machine.id;
 
@@ -893,14 +900,24 @@ function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) =
     setSending({ name, done: 0, total: 0 });
     try {
       await post(home, `/v1/datasets/${encodeURIComponent(name)}/send`, { machine_id: machineId, replace });
+      let missing = 0;
       for (;;) {
         await new Promise(r => setTimeout(r, 1500));
+        if (!alive.current) return;
         const d = await get<DatasetDetail & { remote_task?: { kind: string; state: string; done: number; total: number; error: string } | null }>(
           home,
           `/v1/datasets/${encodeURIComponent(name)}?limit=1`,
         );
+        if (!alive.current) return;
         const t = d.remote_task;
-        if (!t || t.kind !== 'send') continue;
+        if (!t || t.kind !== 'send') {
+          if (++missing >= 3) {
+            setError(new Error('The copy task ended or was replaced on the server; check Datasets and try again.'));
+            return;
+          }
+          continue;
+        }
+        missing = 0;
         if (t.state === 'copying') {
           setSending({ name, done: t.done, total: t.total });
           continue;
@@ -914,9 +931,9 @@ function FromStudio({ server, onUse }: { server: Server; onUse: (name: string) =
         return;
       }
     } catch (e) {
-      setError(e);
+      if (alive.current) setError(e);
     } finally {
-      setSending(null);
+      if (alive.current) setSending(null);
     }
   };
 
@@ -1574,13 +1591,14 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
   const info = useLoad(
     server,
     async s => {
-      const [ds, settings, remotes, system] = await Promise.all([
+      const [ds, settings, remotes, system, jobs] = await Promise.all([
         get<DatasetDetail>(s, `/v1/datasets/${encodeURIComponent(dataset)}?limit=1`),
         get<Settings>(s, '/v1/settings'),
         get<Items<Remote>>(s, '/v1/remotes').catch(() => ({ items: [] as Remote[] })),
         get<SystemInfo>(s, '/v1/system').catch(() => null),
+        get<Items<Job>>(s, '/v1/jobs').catch(() => ({ items: [] as Job[] })),
       ]);
-      return { ds, settings, remotes: remotes.items, system };
+      return { ds, settings, remotes: remotes.items, system, jobs: jobs.items };
     },
     [dataset],
   );
@@ -1611,6 +1629,10 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
   );
   const pf = preflight.data?.checks ?? [];
   const blocked = pf.some(c => c.level === 'block');
+  const onGpu = (info.data?.jobs ?? []).filter(j => j.gpu_ids === gpu);
+  const runningOnGpu = onGpu.find(j => j.state === 'running' || j.state === 'starting' || j.state === 'stopping');
+  const queuedOnGpu = onGpu.filter(j => j.state === 'queued');
+  const willQueue = !!runningOnGpu || queuedOnGpu.length > 0;
 
   const launch = async () => {
     if (!config) return;
@@ -1724,6 +1746,21 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
               <span>Resume automatically after an interruption</span>
             </label>
           </div>
+          {willQueue && (
+            <Callout>
+              {runningOnGpu ? (
+                <>
+                  GPU {gpu} is busy with <strong>{runningOnGpu.name}</strong>
+                  {queuedOnGpu.length > 0 ? ` (+ ${queuedOnGpu.length} queued)` : ''}. This run will join the queue at <strong>#{queuedOnGpu.length + 1}</strong> and start automatically when it&apos;s
+                  next.
+                </>
+              ) : (
+                <>
+                  {queuedOnGpu.length} job{queuedOnGpu.length === 1 ? '' : 's'} already queued on GPU {gpu}. This run will join the queue at <strong>#{queuedOnGpu.length + 1}</strong>.
+                </>
+              )}
+            </Callout>
+          )}
           {problems.length > 0 && (
             <Callout kind="warn">
               <ul className="problems">
@@ -1779,7 +1816,7 @@ function StepLaunch({ k, config: runCfg, dataset, back }: { k: Knobs; config: Jo
         </button>
         <button className="btn btn-primary" disabled={!config || problems.length > 0 || blocked || busy} onClick={launch} title={blocked ? 'Fix what blocks the run first' : undefined}>
           <Rocket />
-          {busy ? 'Starting…' : 'Create and start training'}
+          {busy ? (willQueue ? 'Queueing…' : 'Starting…') : willQueue ? 'Create and queue training' : 'Create and start training'}
         </button>
       </div>
     </WizardStep>

@@ -630,10 +630,18 @@ func sampleIndex(card *Card, sid string) int {
 	return -1
 }
 
+func validCollectionKey(key string) bool {
+	if !strings.HasPrefix(key, "collection/") || strings.ContainsAny(key, "\\\x00") {
+		return false
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+key), "/")
+	return cleaned == key && strings.HasPrefix(cleaned, "collection/")
+}
+
 // RawPath is a collection file in the local cache, for a remote that hands
 // out no links (fs, hf): the browser's <img> loads it through the studio.
 func RawPath(ctx context.Context, remoteName, key string) (string, error) {
-	if !strings.HasPrefix(key, "collection/") || strings.Contains(key, "..") {
+	if !validCollectionKey(key) {
 		return "", v1api.Errorf(v1api.CodeInvalidRequest, "not a collection file")
 	}
 	_, c, err := open(ctx, remoteName)
@@ -646,17 +654,32 @@ func RawPath(ctx context.Context, remoteName, key string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(remoteName + "|" + key))
 	local := filepath.Join(dir, "raw-"+hex.EncodeToString(sum[:12])+path.Ext(key))
+	unlock := lock("raw|" + remoteName + "|" + key)
+	defer unlock()
 	if _, err := os.Stat(local); err == nil {
 		return local, nil
 	}
-	if err := c.Get(ctx, key, local, nil); err != nil {
+	tmp, err := os.CreateTemp(dir, ".raw-*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	tmp.Close()
+	defer os.Remove(tmpPath)
+	if err := c.Get(ctx, key, tmpPath, nil); err != nil {
 		return "", remoteFail(err)
+	}
+	if err := os.Rename(tmpPath, local); err != nil {
+		return "", err
 	}
 	return local, nil
 }
 
 // LinkOf signs a download link for a collection file.
 func LinkOf(ctx context.Context, remoteName, key, filename string, ttl time.Duration) (string, error) {
+	if !validCollectionKey(key) {
+		return "", v1api.Errorf(v1api.CodeInvalidRequest, "not a collection file")
+	}
 	_, c, err := open(ctx, remoteName)
 	if err != nil {
 		return "", err

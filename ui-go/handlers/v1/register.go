@@ -50,6 +50,7 @@ func Register(mux *http.ServeMux) {
 	httpx.Handle(mux, "GET /v1/queues", listQueues)
 	httpx.Handle(mux, "POST /v1/queues/{gpu_ids}/start", queueAction(true))
 	httpx.Handle(mux, "POST /v1/queues/{gpu_ids}/stop", queueAction(false))
+	httpx.Handle(mux, "POST /v1/queues/{gpu_ids}/reorder", reorderQueue)
 
 	httpx.Handle(mux, "GET /v1/datasets", listDatasets)
 	httpx.Handle(mux, "POST /v1/datasets", createDataset)

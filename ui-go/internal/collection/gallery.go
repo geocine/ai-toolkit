@@ -10,9 +10,12 @@ package collection
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"sort"
@@ -40,6 +43,7 @@ type Item struct {
 	ID       string   `json:"id"`
 	Key      string   `json:"key"`
 	Size     int64    `json:"size"`
+	SHA256   string   `json:"sha256,omitempty"`
 	Kind     string   `json:"kind"` // image or video
 	Prompt   string   `json:"prompt"`
 	Negative string   `json:"negative,omitempty"`
@@ -62,6 +66,9 @@ type Item struct {
 	LoRAIDs   []string  `json:"lora_ids"`
 	CreatedAt time.Time `json:"created_at"`
 	URL       string    `json:"url,omitempty"`
+	// Duplicate is set transiently on AddItem(..., Dedupe: true) when an
+	// identical image was already in the gallery.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // Sample is a gallery item as a LoRA card shows it.
@@ -158,13 +165,66 @@ func contains(list []string, s string) bool {
 // NewItem is an image added to the gallery from a file (an upload or a
 // Generate result the browser hands over).
 type NewItem struct {
-	Local string
-	Ext   string
-	Item  Item // the description; ID, Key, Size, Kind and CreatedAt are set here
+	Local  string
+	Ext    string
+	Item   Item // the description; ID, Key, Size, SHA256, Kind and CreatedAt are set here
+	Dedupe bool // when true, return an existing item with the same sha256 instead of adding a duplicate
+}
+
+func fileSHA256(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func findBySHA256(ctx context.Context, c remote.Client, sum string) (*Item, error) {
+	if sum == "" {
+		return nil, nil
+	}
+	objs, err := c.List(ctx, galleryPrefix)
+	if err != nil {
+		return nil, remoteFail(err)
+	}
+	var ids []string
+	for _, o := range objs {
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(o.Key, galleryPrefix), ".json"); ok && checkID(id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	got := make([]*Item, len(ids))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if it, err := getItem(ctx, c, id); err == nil {
+				got[i] = it
+			}
+		}()
+	}
+	wg.Wait()
+	for _, it := range got {
+		if it != nil && it.SHA256 == sum {
+			return it, nil
+		}
+	}
+	return nil, nil
 }
 
 // AddItem stores one image in the gallery; with lora, it also becomes a
-// sample of that LoRA.
+// sample of that LoRA. When n.Dedupe is true and an image with the same
+// SHA-256 already exists, it reuses that item (linking lora if requested) and
+// marks Duplicate=true on the returned copy.
 func AddItem(ctx context.Context, remoteName string, n NewItem, lora string) (*Item, error) {
 	_, c, err := open(ctx, remoteName)
 	if err != nil {
@@ -181,9 +241,29 @@ func AddItem(ctx context.Context, remoteName string, n NewItem, lora string) (*I
 	if err != nil {
 		return nil, err
 	}
+	sum, err := fileSHA256(n.Local)
+	if err != nil {
+		return nil, err
+	}
+	if n.Dedupe {
+		if existing, err := findBySHA256(ctx, c, sum); err != nil {
+			return nil, err
+		} else if existing != nil {
+			if lora != "" && !contains(existing.LoRAIDs, lora) {
+				if _, err := linkSamples(ctx, c, remoteName, lora, []string{existing.ID}); err != nil {
+					return nil, err
+				}
+				existing.LoRAIDs = append(existing.LoRAIDs, lora)
+			}
+			signItem(ctx, c, existing)
+			existing.Duplicate = true
+			return existing, nil
+		}
+	}
 	it := n.Item
 	it.ID = newID("sm_")
-	it.Key, it.Size, it.Kind, it.CreatedAt, it.LoRAIDs = galleryPrefix+it.ID+ext, st.Size(), mediaKind(ext), time.Now().UTC(), []string{}
+	it.Key, it.Size, it.SHA256, it.Kind, it.CreatedAt, it.LoRAIDs = galleryPrefix+it.ID+ext, st.Size(), sum, mediaKind(ext), time.Now().UTC(), []string{}
+	it.Duplicate = false
 	if it.From == "" {
 		it.From = "upload"
 	}
@@ -253,7 +333,8 @@ func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSam
 		if err != nil {
 			return nil, remoteFail(err)
 		}
-		it := Item{ID: newID("sm_"), Size: size, Kind: mediaKind(ext), Prompt: s.Prompt, Negative: s.Negative, Seed: s.Seed,
+		sum, _ := fileSHA256(local)
+		it := Item{ID: newID("sm_"), Size: size, SHA256: sum, Kind: mediaKind(ext), Prompt: s.Prompt, Negative: s.Negative, Seed: s.Seed,
 			Width: s.Width, Height: s.Height, Settings: s.Settings, From: "run", Run: run, Step: steps[s.Key], LoRAIDs: []string{}, CreatedAt: time.Now().UTC()}
 		it.Key = galleryPrefix + it.ID + ext
 		_, err = c.Put(ctx, it.Key, local, nil)
@@ -377,17 +458,25 @@ func DeleteItem(ctx context.Context, remoteName, id string) error {
 	if err != nil {
 		return err
 	}
+	unlock := lock(remoteName + "|" + id)
 	it, err := getItem(ctx, c, id)
+	if err != nil {
+		unlock()
+		return err
+	}
+	if err := c.Delete(ctx, it.Key); err != nil && !errors.Is(err, remote.ErrNotFound) {
+		unlock()
+		return remoteFail(err)
+	}
+	err = remoteFail(c.Delete(ctx, itemKey(id)))
+	unlock()
 	if err != nil {
 		return err
 	}
 	for _, lid := range it.LoRAIDs {
 		_ = editCard(ctx, c, remoteName, lid, func(card *Card) bool { return dropSample(card, id) })
 	}
-	if err := c.Delete(ctx, it.Key); err != nil && !errors.Is(err, remote.ErrNotFound) {
-		return remoteFail(err)
-	}
-	return remoteFail(c.Delete(ctx, itemKey(id)))
+	return nil
 }
 
 func dropSample(card *Card, id string) bool {
@@ -432,6 +521,12 @@ func editItem(ctx context.Context, c remote.Client, remoteName, id string, chang
 func linkSamples(ctx context.Context, c remote.Client, remoteName, lora string, ids []string) (*Card, error) {
 	if _, err := getCard(ctx, c, lora); err != nil {
 		return nil, err
+	}
+	// validate every item exists before mutating any of them
+	for _, id := range ids {
+		if _, err := getItem(ctx, c, id); err != nil {
+			return nil, err
+		}
 	}
 	var items []Item
 	for _, id := range ids {

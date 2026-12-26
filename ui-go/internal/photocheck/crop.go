@@ -85,14 +85,16 @@ func (f *fixer) crop(crops []Crop) error {
 	return nil
 }
 
-// windowRect is c's window in pixels of a w x h photo, at least 1 px.
+// windowRect is c's window in pixels of a w x h photo, clamped to at least 1 px.
 func windowRect(w, h int, c Crop) image.Rectangle {
-	x0 := int(math.Round(c.X * float64(w)))
-	y0 := int(math.Round(c.Y * float64(h)))
-	x1 := int(math.Round((c.X + c.W) * float64(w)))
-	y1 := int(math.Round((c.Y + c.H) * float64(h)))
-	r := image.Rect(x0, y0, max(x1, x0+1), max(y1, y0+1))
-	return r.Intersect(image.Rect(0, 0, w, h))
+	if w <= 0 || h <= 0 {
+		return image.Rectangle{}
+	}
+	x0 := min(max(0, int(math.Round(c.X*float64(w)))), w-1)
+	y0 := min(max(0, int(math.Round(c.Y*float64(h)))), h-1)
+	x1 := min(max(x0+1, int(math.Round((c.X+c.W)*float64(w)))), w)
+	y1 := min(max(y0+1, int(math.Round((c.Y+c.H)*float64(h)))), h)
+	return image.Rect(x0, y0, x1, y1)
 }
 
 // cropSize is the output size of c on a w x h photo.

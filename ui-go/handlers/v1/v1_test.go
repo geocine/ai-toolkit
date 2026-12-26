@@ -216,6 +216,20 @@ func TestJobLifecycle(t *testing.T) {
 		t.Fatalf("queues: %s", r.body)
 	}
 
+	// reorder queued jobs on GPU 0
+	r2 = e.call(t, "POST", "/v1/jobs", map[string]any{"name": "second", "gpu_ids": "0", "config": config("second")})
+	want(t, r2, 201, "")
+	id2 := r2.json(t)["id"].(string)
+	want(t, e.call(t, "POST", "/v1/jobs/"+id2+"/start", nil), 200, "")
+	r = e.call(t, "POST", "/v1/queues/0/reorder", map[string]any{"job_ids": []string{id2, id}})
+	want(t, r, 200, "")
+	qids := r.json(t)["queued_job_ids"].([]any)
+	if len(qids) != 2 || qids[0] != id2 || qids[1] != id {
+		t.Fatalf("reorder queued_job_ids: %v", qids)
+	}
+	want(t, e.call(t, "POST", "/v1/jobs/"+id2+"/stop", nil), 200, "")
+	want(t, e.call(t, "DELETE", "/v1/jobs/"+id2, nil), 204, "")
+
 	// stopping a queued job just takes it out of the queue
 	r = e.call(t, "POST", "/v1/jobs/"+id+"/stop", nil)
 	if r.json(t)["state"] != "stopped" {

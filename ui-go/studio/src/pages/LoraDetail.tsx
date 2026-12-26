@@ -51,6 +51,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
   const [card, setCard] = useState<CollectionLora | null>(null);
   useEffect(() => setCard(lora.data), [lora.data]);
   const [form, setForm] = useState({ name: '', description: '', usage: '', triggers: '', strength: '1', base_model: '' });
+  const formInit = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -63,6 +64,9 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
   useEffect(() => {
     if (!lora.data) return;
     const l = lora.data;
+    // only reset the About form when opening a different LoRA (not on sample reloads)
+    if (formInit.current === l.id) return;
+    formInit.current = l.id;
     setForm({ name: l.name, description: l.description, usage: l.usage, triggers: l.trigger_words.join(', '), strength: String(l.strength), base_model: l.base_model });
   }, [lora.data]);
 
@@ -81,6 +85,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
     setSaving(true);
     setError(null);
     try {
+      const parsedStrength = form.strength.trim() !== '' && Number.isFinite(Number(form.strength)) ? Number(form.strength) : 1;
       const n = await updateLora(server, rid, id, {
         name: form.name,
         description: form.description,
@@ -89,7 +94,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
           .split(',')
           .map(x => x.trim())
           .filter(Boolean),
-        strength: Number(form.strength) || 1,
+        strength: parsedStrength,
         base_model: form.base_model,
       });
       setCard(n);
@@ -107,12 +112,14 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
     if (valid.length) setUploadFiles(valid);
   };
 
-  const act = async (fn: () => Promise<CollectionLora>) => {
+  const act = async (fn: () => Promise<CollectionLora>): Promise<boolean> => {
     setError(null);
     try {
       setCard(await fn());
+      return true;
     } catch (e) {
       setError(e);
+      return false;
     }
   };
 
@@ -292,8 +299,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
                 className="btn btn-sm"
                 title="Take it off this LoRA; it stays in the gallery"
                 onClick={async () => {
-                  await act(() => removeSample(server, rid, id, it.id));
-                  setView(null);
+                  if (await act(() => removeSample(server, rid, id, it.id))) setView(null);
                 }}
               >
                 <X /> Remove
@@ -307,6 +313,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
           server={server}
           remoteId={rid}
           initialFiles={uploadFiles}
+          existing={card.samples}
           fixedLora={card}
           onDone={lora.reload}
           onClose={() => setUploadFiles(null)}
@@ -319,8 +326,7 @@ function LoraOn({ server, remote, id, gpuServers }: { server: Server; remote: Re
           exclude={card.samples.map(s => s.id)}
           onClose={() => setAdding(null)}
           onPick={async ids => {
-            await act(() => addSamples(server, rid, id, ids));
-            setAdding(null);
+            if (await act(() => addSamples(server, rid, id, ids))) setAdding(null);
           }}
         />
       )}

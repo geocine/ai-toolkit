@@ -41,7 +41,7 @@ import (
 
 var (
 	imageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".bmp": true,
-		".gif": true, ".tif": true, ".tiff": true}
+		".gif": true, ".tif": true, ".tiff": true, ".heic": true, ".heif": true, ".avif": true, ".jxl": true}
 	mediaExts = map[string]bool{".mp4": true, ".mov": true, ".webm": true, ".mkv": true, ".avi": true,
 		".m4v": true, ".mp3": true, ".wav": true, ".flac": true, ".ogg": true}
 )
@@ -465,12 +465,35 @@ func deleteDatasetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isMedia(file) {
-		os.Remove(captionPath(file))
+		if !hasSiblingStem(file) {
+			os.Remove(captionPath(file))
+		}
 		rel, _ := filepath.Rel(dir, file)
 		photocheck.PurgeDerived(dir, filepath.ToSlash(rel))
 	}
 	changed(r.Context(), name)
 	v1api.NoContent(w)
+}
+
+// hasSiblingStem reports whether another media file in the same folder shares
+// file's stem (so deleting file must leave their shared .txt caption alone).
+func hasSiblingStem(file string) bool {
+	folder := filepath.Dir(file)
+	base := filepath.Base(file)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.EqualFold(e.Name(), base) || !isMedia(e.Name()) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())), stem) {
+			return true
+		}
+	}
+	return false
 }
 
 // retryLocked runs op, and on Windows runs it again for a few seconds while
@@ -1047,18 +1070,38 @@ func putDatasetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	existed := exists(file)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".upload-*")
+	if err != nil {
+		v1api.Internal(w, r, err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
 	lr := &io.LimitedReader{R: r.Body, N: maxArchiveBytes + 1}
-	if err := writeAtomic(file, lr); err != nil {
+	_, copyErr := io.Copy(tmp, lr)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		v1api.Internal(w, r, copyErr)
+		return
+	}
+	if closeErr != nil {
+		v1api.Internal(w, r, closeErr)
+		return
+	}
+	if lr.N <= 0 {
+		v1api.Fail(w, v1api.CodeTooLarge, "file is larger than 20 GiB")
+		return
+	}
+	if err := retryLocked(func() error { return os.Rename(tmpName, file) }); err != nil {
 		v1api.Internal(w, r, err)
 		return
 	}
 	rel = filepath.ToSlash(rel)
 	purgeReplaced(dir, rel, existed)
-	if lr.N <= 0 {
-		os.Remove(file)
-		v1api.Fail(w, v1api.CodeTooLarge, "file is larger than 20 GiB")
-		return
-	}
 	info, err := os.Stat(file)
 	if err != nil {
 		v1api.Internal(w, r, err)

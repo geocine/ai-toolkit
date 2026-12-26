@@ -130,6 +130,8 @@ var Ops = []Op{
 		Params: []Param{p("gpu_ids", "string", "path", `e.g. "0"`)}},
 	{Group: "queues", Name: "stop", Method: "POST", Path: "/v1/queues/{gpu_ids}/stop", Result: "Queue", Doc: "Stop a GPU queue (stops its running job).",
 		Params: []Param{p("gpu_ids", "string", "path", `e.g. "0"`)}},
+	{Group: "queues", Name: "reorder", Method: "POST", Path: "/v1/queues/{gpu_ids}/reorder", Result: "Queue", Doc: "Reorder queued jobs on a GPU queue.",
+		Params: []Param{p("gpu_ids", "string", "path", `e.g. "0"`), p("job_ids", "string[]", "body", "queued job ids in the desired order")}},
 
 	// datasets
 	{Group: "datasets", Name: "list", Method: "GET", Path: "/v1/datasets", Result: "Items<Dataset>", Doc: "Datasets in the datasets folder."},

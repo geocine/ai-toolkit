@@ -70,6 +70,17 @@ func TestCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if it.SHA256 == "" {
+		t.Fatal("gallery item missing sha256")
+	}
+	// dedupe returns the existing item instead of creating a duplicate
+	dup, err := AddItem(ctx, "shared", NewItem{Local: img, Ext: ".png", Item: Item{Prompt: "dup"}, Dedupe: true}, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dup.Duplicate || dup.ID != it.ID {
+		t.Fatalf("expected duplicate of %s, got %+v", it.ID, dup)
+	}
 	other, err := AddItem(ctx, "shared", NewItem{Local: img, Ext: ".png", Item: Item{Prompt: "a dog"}}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -184,5 +195,14 @@ func TestCollection(t *testing.T) {
 	}
 	if err := DeleteStack(ctx, "shared", st.ID); err != nil {
 		t.Fatal(err)
+	}
+	// path traversal keys are rejected by both RawPath and LinkOf
+	for _, bad := range []string{"collection/../runs/secret.yaml", "runs/foo", "collection/a\\..\\b"} {
+		if _, err := RawPath(ctx, "shared", bad); err == nil {
+			t.Fatalf("RawPath accepted bad key %q", bad)
+		}
+		if _, err := LinkOf(ctx, "shared", bad, "x", LinkTTL); err == nil {
+			t.Fatalf("LinkOf accepted bad key %q", bad)
+		}
 	}
 }

@@ -203,11 +203,14 @@ export function putBytes<T>(
 }
 
 /** Public media URL (the server serves /v1/media/img without a token, for <img>). */
-export function mediaUrl(s: Server, absPath: string, thumb = false): string {
+export function mediaUrl(s: Server, absPath: string, thumb = false, ver?: string | number): string {
   const idx = Math.max(absPath.lastIndexOf('/'), absPath.lastIndexOf('\\'));
   const folder = idx === 0 ? absPath[0] : absPath.slice(0, idx);
   const name = absPath.slice(idx + 1);
-  return url(s, `/v1/media/img/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`) + (thumb ? '?thumb=1' : '');
+  const qs: string[] = [];
+  if (thumb) qs.push('thumb=1');
+  if (ver !== undefined && ver !== '') qs.push(`v=${encodeURIComponent(String(ver))}`);
+  return url(s, `/v1/media/img/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`) + (qs.length ? `?${qs.join('&')}` : '');
 }
 
 export interface AitkEvent {
@@ -290,7 +293,7 @@ export interface Sample { name: string; path: string; step: number | null; index
 export interface Attempt { n: number; started_at: string; ended_at: string | null; end_state: string | null; start_step: number; end_step: number | null; auto: boolean }
 export interface Job {
   id: string; name: string; type: string; gpu_ids: string; state: JobState; status: string; info: string;
-  step: number; total_steps: number | null; speed: string; created_at: string; updated_at: string;
+  step: number; total_steps: number | null; speed: string; queue_position?: number; created_at: string; updated_at: string;
   config: JobConfig; policy: { auto_resume: boolean; sync_remote: string | null; auto_upload_remote: string | null; keep_checkpoints?: number | null };
   attempts: number; last_attempt: Attempt | null; latest_checkpoint: Checkpoint | null;
   chosen?: { step: number | null; file: string; strength?: number; note?: string; at: number } | null;

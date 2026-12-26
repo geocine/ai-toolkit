@@ -54,6 +54,23 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   const file = useRef<HTMLInputElement>(null);
   const list = items.data ?? [];
   const src = (it: GalleryItem) => imgSrc(server, rid, it);
+  // exact duplicates already in the gallery (same sha256; keeps the copy with most LoRA links / oldest)
+  const dupIds = useMemo(() => {
+    const groups = new Map<string, GalleryItem[]>();
+    for (const it of list) {
+      if (!it.sha256) continue;
+      const g = groups.get(it.sha256) ?? [];
+      g.push(it);
+      groups.set(it.sha256, g);
+    }
+    const extra: string[] = [];
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const sorted = [...g].sort((a, b) => b.lora_ids.length - a.lora_ids.length || a.created_at.localeCompare(b.created_at));
+      for (const x of sorted.slice(1)) extra.push(x.id);
+    }
+    return extra;
+  }, [list]);
 
   const openUpload = (files: File[]) => {
     const valid = files.filter(isGalleryMedia);
@@ -62,11 +79,12 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
 
   const addToLora = async () => {
     const lora = target || loras.data?.[0]?.id;
-    if (!lora || !picked.length) return;
+    const ids = picked.filter(id => list.some(x => x.id === id));
+    if (!lora || !ids.length) return;
     setBusy('add');
     setError(null);
     try {
-      await addSamples(server, rid, lora, picked);
+      await addSamples(server, rid, lora, ids);
       setPicking(false);
       setPicked([]);
       items.reload();
@@ -78,11 +96,12 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   };
 
   const remove = async () => {
-    if (!picked.length || !confirm(`Delete ${picked.length} image${picked.length === 1 ? '' : 's'} from the gallery and from the LoRAs showing them? This cannot be undone.`)) return;
+    const ids = picked.filter(id => list.some(x => x.id === id));
+    if (!ids.length || !confirm(`Delete ${ids.length} image${ids.length === 1 ? '' : 's'} from the gallery and from the LoRAs showing them? This cannot be undone.`)) return;
     setBusy('delete');
     setError(null);
     try {
-      for (const id of picked) await deleteImage(server, rid, id);
+      for (const id of ids) await deleteImage(server, rid, id);
       setPicking(false);
       setPicked([]);
     } catch (e) {
@@ -148,7 +167,14 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
       <div className="gal-toolbar">
         <label className="field-inline">
           <span>Show</span>
-          <Select value={filter} onChange={e => setFilter(e.target.value)} aria-label="Show">
+          <Select
+            value={filter}
+            onChange={e => {
+              setFilter(e.target.value);
+              setPicked([]);
+            }}
+            aria-label="Show"
+          >
             <option value="">All images</option>
             {(loras.data ?? []).map(l => (
               <option key={l.id} value={l.id}>
@@ -158,6 +184,20 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           </Select>
         </label>
         <span className="muted num">{items.data ? `${list.length} image${list.length === 1 ? '' : 's'}` : ''}</span>
+        {dupIds.length > 0 && (
+          <button
+            type="button"
+            className="badge tone-warn"
+            style={{ cursor: 'pointer', border: 0 }}
+            onClick={() => {
+              setPicking(true);
+              setPicked(dupIds);
+            }}
+            title="Select extra duplicate copies so you can delete them"
+          >
+            {dupIds.length} duplicate{dupIds.length === 1 ? '' : 's'} · Select extras
+          </button>
+        )}
       </div>
       <ErrorNote error={error || items.error} />
       {picking && (
@@ -230,6 +270,7 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           remoteId={rid}
           initialFiles={uploadFiles}
           loras={loras.data ?? []}
+          existing={list}
           defaultLoraId={filter}
           onDone={items.reload}
           onClose={() => setUploadFiles(null)}

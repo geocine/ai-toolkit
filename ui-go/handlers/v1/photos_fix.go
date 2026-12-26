@@ -57,6 +57,9 @@ func fixPhotos(w http.ResponseWriter, r *http.Request) {
 		v1api.Internal(w, r, err)
 		return
 	}
+	if fix.Review != nil {
+		withRemoteFaces(ctx, name, &fix.Review.Faces)
+	}
 	v1api.OK(w, fix)
 }
 

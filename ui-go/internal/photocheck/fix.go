@@ -309,6 +309,9 @@ func move(from, to string, caption int) error {
 	if withCaption && exists(dst) {
 		return fmt.Errorf("%s already has a caption", filepath.Base(dst))
 	}
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("%s already exists", filepath.Base(to))
+	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
@@ -508,6 +511,7 @@ func (f *fixer) restore(files []string, all bool) error {
 		if len(files) == 0 {
 			return badRequest("restore needs files or all: true")
 		}
+		seen := map[*entry]bool{}
 		for _, file := range files {
 			_, rel, ok := photoPath(f.s.dir, file)
 			if !ok {
@@ -521,6 +525,10 @@ func (f *fixer) restore(files []string, all bool) error {
 				}
 				return badRequest("no photo named %s in %s/", rel, SetAsideDir)
 			}
+			if seen[e] {
+				continue
+			}
+			seen[e] = true
 			picked = append(picked, e)
 		}
 	}
@@ -625,6 +633,30 @@ func (f *fixer) restoreOriginal(e *entry) error {
 					os.Remove(vCaption)
 				}
 			}
+		} else if !replace {
+			// the made photo was changed or moved into .set_aside/: copy its
+			// caption to the restored original if the original has none
+			if oc := captionFor(abs); !exists(oc) {
+				srcCap := ""
+				if v != nil && exists(captionFor(v.abs)) {
+					srcCap = captionFor(v.abs)
+				} else {
+					for _, a := range f.s.aside {
+						if a == e {
+							continue
+						}
+						if (o.sha != "" && f.shaOf(a) == o.sha) || f.s.originOf(a) == o.of {
+							if c := captionFor(a.abs); exists(c) {
+								srcCap = c
+								break
+							}
+						}
+					}
+				}
+				if srcCap != "" {
+					_ = copyFile(srcCap, oc)
+				}
+			}
 		}
 		if replace {
 			f.carry(vSha, f.shaOf(e))
@@ -632,6 +664,10 @@ func (f *fixer) restoreOriginal(e *entry) error {
 	}
 	f.setFrom(from, "")
 	f.setOf(from, nil)
+	if replace {
+		// any older backup originals of v now back the restored photo at to
+		f.retarget(vRel, vSha, to, f.shaOf(e))
+	}
 	f.dropAside(e)
 	e.rel, e.abs = to, abs
 	f.s.items = append(f.s.items, e)
@@ -757,7 +793,7 @@ func (f *fixer) rewrite(e *entry, ext, op, reason string, write func(src, dst st
 		})
 	}
 	abs := filepath.Join(f.s.dir, filepath.FromSlash(to))
-	oldSha := e.sha
+	oldSha := f.shaOf(e)
 	var m *Metrics
 	sha := ""
 	kept := "" // the original's name in .set_aside/
@@ -962,7 +998,7 @@ func (f *fixer) renameSameStem() error {
 		if it.Pending || !slices.Contains(it.Flags, FlagSameStem) {
 			continue
 		}
-		st := stemOf(it.File)
+		st := strings.ToLower(stemOf(it.File))
 		if groups[st] == nil {
 			stems = append(stems, st)
 		}

@@ -5,6 +5,7 @@ package v1collection
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -258,6 +259,11 @@ func addGalleryItem(w http.ResponseWriter, r *http.Request, rem string) {
 		f, hdr, err := r.FormFile("file")
 		if err != nil {
 			tmp.Close()
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				v1api.Fail(w, v1api.CodeTooLarge, "the file is larger than 512 MB")
+				return
+			}
 			v1api.Fail(w, v1api.CodeInvalidRequest, "file is required")
 			return
 		}
@@ -302,9 +308,14 @@ func addGalleryItem(w http.ResponseWriter, r *http.Request, rem string) {
 			ext = "." + ext
 		}
 	}
-	it, err := collection.AddItem(r.Context(), rem, collection.NewItem{Local: local, Ext: ext, Item: meta}, r.URL.Query().Get("lora"))
+	dedupe := r.URL.Query().Get("dedupe") == "1" || r.URL.Query().Get("dedupe") == "true"
+	it, err := collection.AddItem(r.Context(), rem, collection.NewItem{Local: local, Ext: ext, Item: meta, Dedupe: dedupe}, r.URL.Query().Get("lora"))
 	if err != nil {
 		v1api.Respond(w, r, err)
+		return
+	}
+	if it.Duplicate {
+		v1api.OK(w, it)
 		return
 	}
 	v1api.Created(w, it)

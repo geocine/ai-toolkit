@@ -7,7 +7,7 @@ import { FaceCheck } from './FaceCheck';
 import { DecidePairs, PhotoGrid, PhotoSummary, PhotoThumb, partnerOf, suggested, type GridPhoto, type PhotoAction, type PhotoFilter } from './PhotoGrid';
 import { FaceCropOffer, Readiness } from './Readiness';
 import { Select } from './Select';
-import { ErrorNote, useLoad } from './ui';
+import { Callout, ErrorNote, useLoad } from './ui';
 
 export const joinServerPath = (folder: string, rel: string) => {
   const sep = folder.includes('\\') && !folder.includes('/') ? '\\' : '/';
@@ -59,6 +59,8 @@ export function DatasetPhotos({
   const [filter, setFilter] = useState<PhotoFilter>(null);
   const [pick, setPick] = useState<PhotoPick | null>(null);
   const [undo, setUndo] = useState<string[] | null>(null); // .set_aside/ paths the last bulk action made
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+  const [fixRev, setFixRev] = useState(0);
   const [compare, setCompare] = useState<[string, string] | null>(null);
   const seq = useRef(0);
   useEffect(() => {
@@ -113,6 +115,7 @@ export function DatasetPhotos({
     ++seq.current;
     setReview(r.review);
     setPick(null);
+    setFixRev(n => n + 1);
     onChange?.();
     return r;
   };
@@ -134,20 +137,23 @@ export function DatasetPhotos({
   }
 
   const path = detail.data?.path ?? '';
-  const src = (rel: string, thumb: boolean) => (path ? mediaUrl(server, joinServerPath(path, rel), thumb) : '');
+  const src = (rel: string, thumb: boolean, ver?: string | number) => (path ? mediaUrl(server, joinServerPath(path, rel), thumb, ver) : '');
   const rank = new Map(pick?.kept.map((f, i) => [f, i + 1]) ?? []);
   const why = new Map(pick?.left_out.map(l => [l.file, l.reason]) ?? []);
-  const photos: GridPhoto[] = review.items.map(it => ({
-    key: it.file,
-    file: it.file,
-    src: src(it.file, true),
-    full: src(it.file, false),
-    item: it,
-    leftOut: false,
-    rank: rank.get(it.file),
-    reason: why.get(it.file),
-    stored: true,
-  }));
+  const photos: GridPhoto[] = review.items.map(it => {
+    const ver = it.sha256 ? it.sha256.slice(0, 12) : it.bytes || undefined;
+    return {
+      key: it.file,
+      file: it.file,
+      src: src(it.file, true, ver),
+      full: src(it.file, false, ver),
+      item: it,
+      leftOut: false,
+      rank: rank.get(it.file),
+      reason: why.get(it.file),
+      stored: true,
+    };
+  });
   // a photo left out from the compare dialog is in .set_aside/ now
   const photoFor = (file: string): GridPhoto | undefined => {
     const p = photos.find(x => x.file === file);
@@ -158,13 +164,23 @@ export function DatasetPhotos({
   const restore = (file: string) => {
     const s = review.set_aside.find(x => x.from === file || x.file === file);
     return run(async () => {
-      await fix([{ op: 'restore', files: [s?.file ?? file] }]);
+      const r = await fix([{ op: 'restore', files: [s?.file ?? file] }]);
+      const restored = r.changes.filter(c => c.op === 'restore');
+      if (restored.length === 1) {
+        const c = restored[0];
+        const orig = s?.from ?? c.file.replace(/^\.set_aside\//, '');
+        setRestoreNote(c.to && c.to !== orig ? `Restored ${orig} as ${c.to} (${orig} was already taken).` : `Restored ${c.to ?? orig}.`);
+      } else if (restored.length > 1) {
+        setRestoreNote(`Restored ${restored.length} photos.`);
+      }
+      if (filter) setFilter(null);
     });
   };
   const leaveOut = (files: string[]) =>
     run(async () => {
       await fix([{ op: 'set_aside', files }]);
       setUndo(null);
+      setRestoreNote(null);
     });
   const onAction = (a: PhotoAction, file: string) => {
     if (a === 'leave_out') leaveOut([file]);
@@ -268,6 +284,7 @@ export function DatasetPhotos({
         />
       )}
       <ErrorNote error={error} />
+      {restoreNote && <Callout kind="ok">{restoreNote}</Callout>}
       {photos.length > 0 && (
         <PhotoGrid photos={photos} filter={filter} onToggle={f => leaveOut([f])} onAction={onAction} person={person} busy={busy} error={error} groups={review.groups} picking={!!pick} canCrop={!!onCrop} />
       )}
@@ -279,7 +296,7 @@ export function DatasetPhotos({
           <ul className="photo-aside-list">
             {review.set_aside.map(s => (
               <li key={s.file}>
-                <PhotoThumb photo={{ key: s.file, file: s.from, src: src(s.file, true), leftOut: true, stored: true }} />
+                <PhotoThumb photo={{ key: `${s.file}:${fixRev}`, file: s.from, src: src(s.file, true, fixRev), leftOut: true, stored: true }} />
                 <span className="mono photo-aside-name" title={s.file}>
                   {s.from}
                 </span>
@@ -290,7 +307,20 @@ export function DatasetPhotos({
             ))}
           </ul>
           {review.set_aside.length > 1 && (
-            <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => run(async () => void (await fix([{ op: 'restore', all: true }])))}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const r = await fix([{ op: 'restore', all: true }]);
+                  const n = r.changes.filter(c => c.op === 'restore').length;
+                  const renamed = r.changes.filter(c => c.op === 'restore' && c.to && c.to !== c.file.replace(/^\.set_aside\//, '')).length;
+                  setRestoreNote(`Restored ${n} photo${n === 1 ? '' : 's'}${renamed ? ` (${renamed} renamed to avoid overwriting existing files)` : ''}.`);
+                  if (filter) setFilter(null);
+                })
+              }
+            >
               Restore all
             </button>
           )}
@@ -306,7 +336,7 @@ export function DatasetPhotos({
           <ul className="photo-aside-list">
             {originals.map(o => (
               <li key={o.file}>
-                <PhotoThumb photo={{ key: o.file, file: o.from, src: src(o.file, true), leftOut: true, stored: true }} />
+                <PhotoThumb photo={{ key: `${o.file}:${fixRev}`, file: o.from, src: src(o.file, true, fixRev), leftOut: true, stored: true }} />
                 <span className="photo-aside-name" title={o.file}>
                   <span className="mono">{o.from}</span>
                   <span className="muted"> · original of {o.of}</span>

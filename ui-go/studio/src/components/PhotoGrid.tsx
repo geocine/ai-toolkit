@@ -367,6 +367,9 @@ export function PhotoGrid(p: {
   // flag, so the lightbox stays on it instead of jumping to photo #1 or closing.
   const lbShown = open ? p.photos.filter(x => matches(x, p.filter) || x.file === open) : shown;
   const openInList = !!open && lbShown.some(x => x.file === open);
+  useEffect(() => {
+    if (open && !openInList) setOpen(null);
+  }, [open, openInList]);
   return (
     <>
       {openInList && <PhotoLightbox {...p} shown={lbShown} file={open} onFile={setOpen} />}

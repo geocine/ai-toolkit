@@ -62,7 +62,10 @@ export function GalleryViewer(p: {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const photo: GridPhoto | null = useMemo(() => (it ? { key: it.id, file: it.id, src: src(it), full: src(it), leftOut: false, stored: true } : null), [it?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const photo: GridPhoto | null = useMemo(
+    () => (it ? { key: it.id, file: it.id, src: src(it), full: src(it), leftOut: false, stored: true } : null),
+    [it?.id, it?.url, it?.key], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const facts: [string, unknown][] = it
     ? [
         ['Model', it.model],

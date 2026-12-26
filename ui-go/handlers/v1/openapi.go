@@ -49,6 +49,7 @@ var ops = []op{
 	{"GET", "/v1/queues", "queues", "GPU queues", nil, "", 200, "items:Queue"},
 	{"POST", "/v1/queues/{gpu_ids}/start", "queues", "Run a queue (created if missing)", nil, "", 200, "Queue"},
 	{"POST", "/v1/queues/{gpu_ids}/stop", "queues", "Stop a queue", nil, "", 200, "Queue"},
+	{"POST", "/v1/queues/{gpu_ids}/reorder", "queues", "Reorder queued jobs on a GPU queue ({job_ids: [...]})", nil, "object", 200, "Queue"},
 
 	{"GET", "/v1/datasets", "datasets", "List datasets", nil, "", 200, "items:Dataset"},
 	{"POST", "/v1/datasets", "datasets", "Create a dataset", nil, "NameBody", 201, "Dataset"},
@@ -125,6 +126,7 @@ var ops = []op{
 	{"GET", "/v1/inference/models", "inference", "Model archs the engine runs", []string{"job:string"}, "", 200, "object"},
 	{"GET", "/v1/inference/queue", "inference", "Queued and recent requests", []string{"job:string"}, "", 200, "object"},
 	{"POST", "/v1/inference/generate", "inference", "Generate (wait: true for JSON; otherwise a binary frame stream)", []string{"job:string"}, "object", 200, "object"},
+	{"GET", "/v1/inference/stream/{request_id}", "inference", "Reattach to a running generation's binary frame stream", []string{"job:string"}, "", 200, "binary"},
 	{"POST", "/v1/inference/cancel/{request_id}", "inference", "Cancel a generation", []string{"job:string"}, "", 200, "object"},
 	{"POST", "/v1/inference/unload", "inference", "Free the loaded model", []string{"job:string"}, "", 200, "object"},
 	{"POST", "/v1/inference/outputs/delete", "inference", "Delete generated files", nil, "object", 200, "object"},

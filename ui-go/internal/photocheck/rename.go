@@ -143,13 +143,21 @@ func (f *fixer) rename(name, order string) error {
 			return err
 		}
 	}
+	retargets := map[string]string{}
 	for _, p := range plans {
 		if p.from == p.to {
 			continue
 		}
 		p.e.rel, p.e.abs = p.to, filepath.Join(f.s.dir, filepath.FromSlash(p.to))
-		f.retarget(p.from, "", p.to, "")
+		retargets[p.from] = p.to
 		f.change(Change{File: p.from, Op: "rename", To: p.to})
+	}
+	// update backup-original targets in one simultaneous pass so overlapping
+	// renames (e.g. p_001 -> p_002, p_002 -> p_003) never cascade onto each other
+	for rel, o := range f.s.of {
+		if to, ok := retargets[o.of]; ok {
+			f.setOf(rel, &original{of: to, sha: o.sha})
+		}
 	}
 	sortEntries(f.s.items)
 	return nil

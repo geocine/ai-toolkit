@@ -15,6 +15,7 @@ export interface GalleryItem {
   id: string;
   key: string;
   size: number;
+  sha256?: string;
   kind: 'image' | 'video';
   prompt: string;
   negative?: string;
@@ -33,6 +34,7 @@ export interface GalleryItem {
   lora_ids: string[];
   created_at: string;
   url?: string;
+  duplicate?: boolean;
 }
 
 export interface CollectionLora {
@@ -121,12 +123,21 @@ export const addRunSamples = (s: Server, remote: string, run: string, samples: R
   post<Items<GalleryItem>>(s, `/v1/collection/gallery/from-run?${q(remote)}`, { run, samples, lora }).then(r => r.items);
 
 /** Keeps one image in the gallery with how it was made; with lora, as its sample. */
-export async function addImage(s: Server, remote: string, file: Blob, filename: string, meta: Partial<GalleryItem>, lora?: string): Promise<GalleryItem> {
+export async function addImage(
+  s: Server,
+  remote: string,
+  file: Blob,
+  filename: string,
+  meta: Partial<GalleryItem>,
+  lora?: string,
+  opts?: { dedupe?: boolean },
+): Promise<GalleryItem> {
   const fd = new FormData();
   fd.append('file', file, filename);
   fd.append('meta', JSON.stringify(meta));
   const headers: Record<string, string> = s.token ? { Authorization: `Bearer ${s.token}` } : {};
-  const res = await fetch(url(s, `/v1/collection/gallery?${q(remote, lora ? `&lora=${encodeURIComponent(lora)}` : '')}`), { method: 'POST', body: fd, headers, credentials: 'include' });
+  const extra = `${lora ? `&lora=${encodeURIComponent(lora)}` : ''}${opts?.dedupe ? '&dedupe=1' : ''}`;
+  const res = await fetch(url(s, `/v1/collection/gallery?${q(remote, extra)}`), { method: 'POST', body: fd, headers, credentials: 'include' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? 'error', data?.error?.message ?? data?.error ?? `HTTP ${res.status}`);
   return data as GalleryItem;

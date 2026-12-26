@@ -1,10 +1,10 @@
-import { Activity, Plus } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ContinueDialog, type Left } from '../components/LeftOnStorage';
 import { ReportRuns } from '../components/OfflineReport';
 import { DataPresets } from './DataPresets';
-import { Callout, Empty, NeedGpu, PageHeader, Progress, ServerPicker, StatePill, useLoad } from '../components/ui';
-import { get, type Items, type Job, type Server } from '../lib/api';
+import { Callout, Empty, ErrorNote, NeedGpu, PageHeader, Progress, ServerPicker, StatePill, useLoad } from '../components/ui';
+import { ApiError, get, post, type Items, type Job, type Server } from '../lib/api';
 import { serverKey, usePick, useStudio } from '../lib/context';
 import { ago } from '../lib/format';
 import type { Machine } from '../lib/provisionTypes';
@@ -13,11 +13,16 @@ import { href } from '../lib/route';
 export const totalSteps = (j: Job): number | null => j.total_steps ?? j.config?.config?.process?.[0]?.train?.steps ?? null;
 
 /** One GPU server's runs, or why they could not be read. */
-type Fleet = { server: Server; jobs: Job[] | null; error: unknown }[];
+type Fleet = { server: Server; jobs: Job[] | null; allJobs: Job[] | null; error: unknown }[];
+
+const stateRank = (s: Job['state']) => (s === 'running' || s === 'starting' || s === 'stopping' ? 0 : s === 'queued' ? 1 : 2);
+const queueOrder = (a: Job, b: Job) => (a.queue_position ?? 0) - (b.queue_position ?? 0) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id);
 
 export function Runs() {
   const { gpuServers, fleetReady, home } = useStudio();
   const keys = gpuServers.map(s => `${s.id} ${s.base} ${s.token}`).join('|');
+  const [reordering, setReordering] = useState(false);
+  const [reorderErr, setReorderErr] = useState<unknown>(null);
   // every GPU server at once; one that does not answer only loses its own rows
   const fleet = useLoad(
     gpuServers.length ? gpuServers[0] : null,
@@ -25,8 +30,8 @@ export function Runs() {
       Promise.all(
         gpuServers.map(server =>
           get<Items<Job>>(server, '/v1/jobs', AbortSignal.timeout(15000)).then(
-            r => ({ server, jobs: r.items.filter(j => j.type === 'train' || !j.type), error: null as unknown }),
-            error => ({ server, jobs: null, error }),
+            r => ({ server, jobs: r.items.filter(j => j.type === 'train' || !j.type), allJobs: r.items, error: null as unknown }),
+            error => ({ server, jobs: null, allJobs: null, error }),
           ),
         ),
       ) as Promise<Fleet>,
@@ -40,8 +45,8 @@ export function Runs() {
     return m && m.status !== 'ready' && m.last_report?.runs.length ? m : null;
   };
   // a server that failed this time keeps the runs it showed before
-  const last = useRef(new Map<string, Job[]>());
-  for (const f of fleet.data ?? []) if (f.jobs) last.current.set(f.server.id, f.jobs);
+  const last = useRef(new Map<string, { jobs: Job[]; allJobs: Job[] }>());
+  for (const f of fleet.data ?? []) if (f.jobs && f.allJobs) last.current.set(f.server.id, { jobs: f.jobs, allJobs: f.allJobs });
   if (!gpuServers.length) {
     if (!fleetReady) return <PageHeader title="Runs" />;
     // runs kept on storage outlive every GPU server: still listed (and deletable) with none
@@ -53,9 +58,64 @@ export function Runs() {
     );
   }
   const many = gpuServers.length > 1;
-  const items = (fleet.data ?? [])
-    .flatMap(f => (f.jobs ?? last.current.get(f.server.id) ?? []).map(j => ({ j, server: f.server })))
-    .sort((a, b) => (b.j.updated_at ?? '').localeCompare(a.j.updated_at ?? ''));
+  const rawItems = (fleet.data ?? []).flatMap(f => (f.jobs ?? last.current.get(f.server.id)?.jobs ?? []).map(j => ({ j, server: f.server })));
+  // full queued order per (server, gpu_ids) across ALL job types (so caption/other jobs keep their relative slots)
+  const fullQueues = new Map<string, Job[]>();
+  for (const f of fleet.data ?? []) {
+    const all = f.allJobs ?? last.current.get(f.server.id)?.allJobs ?? [];
+    for (const j of all) {
+      if (j.state !== 'queued') continue;
+      const k = `${f.server.id}\0${j.gpu_ids}`;
+      const list = fullQueues.get(k) ?? [];
+      list.push(j);
+      fullQueues.set(k, list);
+    }
+  }
+  const queuePos = new Map<string, { pos: number; trainIndex: number; trainTotal: number; trainList: Job[]; fullList: Job[] }>();
+  for (const [k, fullList] of fullQueues) {
+    fullList.sort(queueOrder);
+    const trainList = fullList.filter(j => j.type === 'train' || !j.type);
+    const fullIdx = new Map(fullList.map((j, i) => [j.id, i]));
+    trainList.forEach((j, ti) => queuePos.set(`${k}\0${j.id}`, { pos: fullIdx.get(j.id) ?? ti, trainIndex: ti, trainTotal: trainList.length, trainList, fullList }));
+  }
+  // strictly transitive ordering: active first, then queued grouped by server+gpu in queue order, then finished newest first
+  const items = [...rawItems].sort((a, b) => {
+    const ra = stateRank(a.j.state);
+    const rb = stateRank(b.j.state);
+    if (ra !== rb) return ra - rb;
+    if (ra === 1) {
+      const sCmp = a.server.name.localeCompare(b.server.name) || a.server.id.localeCompare(b.server.id);
+      if (sCmp !== 0) return sCmp;
+      const gCmp = a.j.gpu_ids.localeCompare(b.j.gpu_ids);
+      if (gCmp !== 0) return gCmp;
+      return queueOrder(a.j, b.j);
+    }
+    return (b.j.updated_at ?? '').localeCompare(a.j.updated_at ?? '') || a.j.id.localeCompare(b.j.id);
+  });
+  const moveQueued = async (server: Server, gpuIds: string, fullList: Job[], trainList: Job[], fromTrain: number, toTrain: number) => {
+    if (reordering || toTrain < 0 || toTrain >= trainList.length) return;
+    const idA = trainList[fromTrain].id;
+    const idB = trainList[toTrain].id;
+    const next = fullList.map(x => x.id);
+    const idxA = next.indexOf(idA);
+    const idxB = next.indexOf(idB);
+    if (idxA < 0 || idxB < 0) return;
+    [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
+    setReordering(true);
+    setReorderErr(null);
+    try {
+      await post(server, `/v1/queues/${encodeURIComponent(gpuIds)}/reorder`, { job_ids: next });
+      await fleet.reload();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        setReorderErr(new Error(`Reordering queued runs is not supported on ${server.name} yet (update the GPU worker image).`));
+      } else {
+        setReorderErr(e);
+      }
+    } finally {
+      setReordering(false);
+    }
+  };
   const down = (fleet.data ?? []).filter(f => f.error);
   // GPU servers that answered now: where a run left on storage can continue
   const ready = (fleet.data ?? []).filter(f => f.jobs).map(f => f.server);
@@ -72,6 +132,7 @@ export function Runs() {
           </a>
         }
       />
+      <ErrorNote error={reorderErr} />
       {down.map(f => {
         const m = reportOf(f.server);
         if (m)
@@ -118,6 +179,7 @@ export function Runs() {
           {items.map(({ j, server }) => {
             const total = totalSteps(j);
             const p = j.config?.config?.process?.[0] ?? {};
+            const q = j.state === 'queued' ? queuePos.get(`${server.id}\0${j.gpu_ids}\0${j.id}`) : undefined;
             return (
               <a key={`${server.id}/${j.id}`} className="runs-row" role="row" href={href({ page: 'run', id: j.id, on: serverKey(server) })}>
                 <span role="cell" className="runs-name">
@@ -137,7 +199,39 @@ export function Runs() {
                   {p.model?.arch ?? '–'} · {p.network?.type ?? 'lora'}
                 </span>
                 <span role="cell" className="runs-state">
-                  <StatePill state={j.state} />
+                  <StatePill state={j.state} label={q ? `Queued #${q.pos + 1}` : undefined} />
+                  {q && q.trainTotal > 1 && (
+                    <span className="runs-queue-btns">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-icon"
+                        disabled={reordering || q.trainIndex === 0}
+                        aria-label={`Move ${j.name} earlier in queue`}
+                        title="Move up in queue"
+                        onClick={e => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          moveQueued(server, j.gpu_ids, q.fullList, q.trainList, q.trainIndex, q.trainIndex - 1);
+                        }}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-icon"
+                        disabled={reordering || q.trainIndex === q.trainTotal - 1}
+                        aria-label={`Move ${j.name} later in queue`}
+                        title="Move down in queue"
+                        onClick={e => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          moveQueued(server, j.gpu_ids, q.fullList, q.trainList, q.trainIndex, q.trainIndex + 1);
+                        }}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                    </span>
+                  )}
                 </span>
                 <span role="cell" className="runs-progress">
                   <Progress value={j.step} max={total} />

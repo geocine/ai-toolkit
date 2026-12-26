@@ -34,6 +34,7 @@ export function CaptionViewer(p: {
   const item = items[at];
   // the captions as saved, and the one being edited
   const [saved, setSaved] = useState<Record<string, string>>(() => Object.fromEntries(items.map(it => [it.file, it.caption ?? ''])));
+  const editedHere = useRef(new Set<string>());
   const [text, setText] = useState(saved[item?.file] ?? '');
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState<unknown>(null);
@@ -45,7 +46,10 @@ export function CaptionViewer(p: {
   useEffect(() => {
     setSaved(s => {
       const next = { ...s };
-      for (const it of items) if (!(it.file in next) || (it.file !== item?.file && next[it.file] !== (it.caption ?? ''))) next[it.file] = it.caption ?? '';
+      for (const it of items) {
+        if (editedHere.current.has(it.file)) continue;
+        if (!(it.file in next) || (it.file !== item?.file && next[it.file] !== (it.caption ?? ''))) next[it.file] = it.caption ?? '';
+      }
       return next;
     });
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,6 +60,7 @@ export function CaptionViewer(p: {
     setState('saving');
     try {
       await call(server, 'PUT', `/v1/datasets/${encodeURIComponent(p.dataset)}/captions/${f.split('/').map(encodeURIComponent).join('/')}`, { caption: t });
+      editedHere.current.add(f);
       setSaved(s => ({ ...s, [f]: t }));
       setState('saved');
       p.onSaved(f, t);
@@ -66,9 +71,13 @@ export function CaptionViewer(p: {
       return false;
     }
   };
-  const go = async (d: number) => {
+  const go = async (d: number, saveEvenAtEnd = false) => {
     const next = items[at + d];
-    if (!next || !(await save())) return;
+    if (!next) {
+      if (saveEvenAtEnd) await save();
+      return;
+    }
+    if (!(await save())) return;
     onFile(next.file);
   };
   // a new photo: its caption in the field
@@ -90,7 +99,7 @@ export function CaptionViewer(p: {
     strip.current?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }, [at]);
   useEffect(() => {
-    for (const n of [items[at + 1], items[at - 1]]) if (n) new Image().src = mediaUrl(server, p.pathOf(n));
+    for (const n of [items[at + 1], items[at - 1]]) if (n) new Image().src = mediaUrl(server, p.pathOf(n), false, n.size);
   }, [at, items]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -98,7 +107,7 @@ export function CaptionViewer(p: {
       if (e.key === 'Escape') {
         if (typing) (e.target as HTMLElement).blur();
         else save().then(ok => ok && onClose());
-      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(1);
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(1, true);
       else if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
       else if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
@@ -111,8 +120,8 @@ export function CaptionViewer(p: {
   });
 
   const photo: GridPhoto | null = useMemo(
-    () => (item ? { key: item.file, file: item.file, src: mediaUrl(server, p.pathOf(item), true), full: mediaUrl(server, p.pathOf(item)), leftOut: false, stored: true } : null),
-    [item?.file], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (item ? { key: item.file, file: item.file, src: mediaUrl(server, p.pathOf(item), true, item.size), full: mediaUrl(server, p.pathOf(item), false, item.size), leftOut: false, stored: true } : null),
+    [item?.file, item?.size], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const done = items.filter(it => (saved[it.file] ?? '').trim()).length;
 
@@ -186,7 +195,7 @@ export function CaptionViewer(p: {
               aria-current={i === at}
               title={none ? `${it.file}: no caption yet` : it.file}
             >
-              <img className="photo-img" src={mediaUrl(server, p.pathOf(it), true)} alt="" loading="lazy" draggable={false} />
+              <img className="photo-img" src={mediaUrl(server, p.pathOf(it), true, it.size)} alt="" loading="lazy" draggable={false} />
             </button>
           );
         })}

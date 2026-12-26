@@ -160,7 +160,7 @@ export function PhotoLightbox(p: LightboxProps) {
 
       <div className={info ? 'lb-main has-info' : 'lb-main'}>
         <div className="lb-stage">
-          <ZoomStage ref={stage} photo={photo} onZoom={(z, fitted) => setZoom({ z, fitted })} onSwipe={go} />
+          <ZoomStage key={photo.key} ref={stage} photo={photo} onZoom={(z, fitted) => setZoom({ z, fitted })} onSwipe={go} />
         </div>
         <button type="button" className="lb-nav is-prev" onClick={() => go(-1)} disabled={at === 0} aria-label="Previous photo (←)">
           <ChevronLeft />

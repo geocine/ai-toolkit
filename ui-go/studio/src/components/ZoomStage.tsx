@@ -35,6 +35,7 @@ export const ZoomStage = forwardRef<
   }
 >(function ZoomStage({ photo, onZoom, onSwipe }, ref) {
   const box = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [nat, setNat] = useState<{ w: number; h: number } | null>(() => (photo.item?.width && photo.item?.height ? { w: photo.item.width, h: photo.item.height } : null));
   const [view, setView] = useState<View | null>(null);
@@ -51,16 +52,30 @@ export const ZoomStage = forwardRef<
     return () => ro.disconnect();
   }, []);
 
-  // a new photo: its own size (from the check, then from the file), fitted
+  // local blob URL lifecycle
   useEffect(() => {
-    setLoaded(false);
-    setView(null);
-    setNat(photo.item?.width && photo.item?.height ? { w: photo.item.width, h: photo.item.height } : null);
     if (!photo.blob) return setBlobUrl('');
     const u = URL.createObjectURL(photo.blob);
     setBlobUrl(u);
     return () => URL.revokeObjectURL(u);
-  }, [photo.key, photo.blob]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photo.key, photo.blob]);
+
+  const full = blobUrl || photo.full || photo.src;
+  const thumb = photo.blob ? '' : photo.src;
+
+  // a new photo: fit it and mark already-cached images loaded immediately so
+  // cached gallery/lightbox photos never get stuck invisible (opacity: 0)
+  useLayoutEffect(() => {
+    setView(null);
+    const im = imgRef.current;
+    if (im && full && im.complete && im.naturalWidth > 0) {
+      setNat({ w: im.naturalWidth, h: im.naturalHeight });
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+      setNat(photo.item?.width && photo.item?.height ? { w: photo.item.width, h: photo.item.height } : null);
+    }
+  }, [photo.key, full]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fitZ = nat && size.w && size.h ? Math.min(size.w / nat.w, size.h / nat.h, 1) : 1;
   const v: View = view ?? { z: fitZ, x: 0, y: 0 };
@@ -150,7 +165,8 @@ export const ZoomStage = forwardRef<
       const nz = Math.min(Math.max(s.view.z * k, fitZ), MAX);
       const kk = nz / s.view.z;
       s.moved = true;
-      setView(clamp({ z: nz, x: cx - (cx - s.view.x) * kk, y: cy - (cy - s.view.y) * kk }));
+      const next = clamp({ z: nz, x: cx - (cx - s.view.x) * kk, y: cy - (cy - s.view.y) * kk });
+      setView(next.z <= fitZ * 1.001 ? null : next);
       return;
     }
     const dx = e.clientX - s.x;
@@ -173,14 +189,13 @@ export const ZoomStage = forwardRef<
     else setView(null);
   };
 
-  const full = blobUrl || photo.full || photo.src;
-  const thumb = photo.blob ? '' : photo.src;
   const style = nat ? { width: nat.w * v.z, height: nat.h * v.z, left: `calc(50% + ${v.x - (nat.w * v.z) / 2}px)`, top: `calc(50% + ${v.y - (nat.h * v.z) / 2}px)` } : undefined;
   return (
     <div ref={box} className={fitted ? 'zs' : 'zs is-zoomed'} onWheel={onWheel} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={dbl}>
       {thumb && !loaded && thumb !== full && <img className={style ? 'zs-img zs-low' : 'zs-img zs-low is-auto'} style={style} src={thumb} alt="" aria-hidden draggable={false} />}
       {full && (
         <img
+          ref={imgRef}
           key={full}
           className={`zs-img${loaded ? ' is-in' : ''}${style ? '' : ' is-auto'}`}
           style={style}

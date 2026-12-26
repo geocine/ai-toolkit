@@ -130,19 +130,49 @@ function uploadZip(s: Server, name: string, file: File, onProgress: (done: numbe
   });
 }
 
-/** Up to 40 files or 64 MB per request. */
+/**
+ * Up to 40 files or 64 MB per request, pairing each photo with its matching
+ * same-stem .txt caption(s) so on_conflict=rename never splits a pair across
+ * two requests.
+ */
 function batches(files: File[]): File[][] {
+  const stem = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase();
+  const caps = new Map<string, File[]>();
+  const photos: File[] = [];
+  for (const f of files) {
+    if (isCaption(f)) {
+      const s = stem(f.name);
+      caps.set(s, [...(caps.get(s) ?? []), f]);
+    } else {
+      photos.push(f);
+    }
+  }
+  const units: File[][] = [];
+  for (const p of photos) {
+    const s = stem(p.name);
+    const matching = caps.get(s);
+    if (matching) {
+      units.push([p, ...matching]);
+      caps.delete(s);
+    } else {
+      units.push([p]);
+    }
+  }
+  for (const rest of caps.values()) {
+    for (const c of rest) units.push([c]);
+  }
   const out: File[][] = [];
   let cur: File[] = [];
   let size = 0;
-  for (const f of files) {
-    if (cur.length && (cur.length >= 40 || size + f.size > 64 << 20)) {
+  for (const u of units) {
+    const uSize = u.reduce((n, f) => n + f.size, 0);
+    if (cur.length && (cur.length + u.length > 40 || size + uSize > 64 << 20)) {
       out.push(cur);
       cur = [];
       size = 0;
     }
-    cur.push(f);
-    size += f.size;
+    cur.push(...u);
+    size += uSize;
   }
   if (cur.length) out.push(cur);
   return out;
@@ -360,7 +390,7 @@ function DatasetCard({ server, d, runs }: { server: Server; d: Dataset; runs: Re
     <li className="card ds-card">
       <a className="ds-card-link" href={href({ page: 'datasets', name: d.name })}>
         <span className={`ds-cover n${thumbs.length}`}>
-          {thumbs.length ? thumbs.map(it => <img key={it.file} src={mediaUrl(server, joinServerPath(peek.data!.path, it.file), true)} alt="" loading="lazy" />) : <Images aria-hidden />}
+          {thumbs.length ? thumbs.map(it => <img key={it.file} src={mediaUrl(server, joinServerPath(peek.data!.path, it.file), true, `${it.size}-${d.modified}`)} alt="" loading="lazy" />) : <Images aria-hidden />}
         </span>
         <span className="ds-card-body">
           <span className="ds-card-name ellipsis" title={d.name}>
@@ -393,18 +423,26 @@ function NewDataset({ server, files: first, taken, onClose }: { server: Server; 
   const [named, setNamed] = useState(false);
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const createdHere = useRef<string | null>(null);
   const drop = useDrop(fs => {
     const all = [...files, ...fs];
     setFiles(all);
     if (!named) setName(suggest(all));
   });
   const clean = safeName(name);
-  const clash = taken.includes(clean);
+  const clash = taken.includes(clean) && createdHere.current !== clean;
   const create = async () => {
     setError(null);
     setProgress([0, 1]);
     try {
-      await post(server, '/v1/datasets', { name: clean });
+      if (createdHere.current !== clean) {
+        try {
+          await post(server, '/v1/datasets', { name: clean });
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 409 && createdHere.current === clean)) throw e;
+        }
+        createdHere.current = clean;
+      }
       if (files.length) await addFiles(server, clean, files, (a, b) => setProgress([a, b]));
       go({ page: 'datasets', name: clean });
     } catch (e) {
@@ -675,7 +713,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
       </div>
       {adding && <Progress value={adding[0]} max={adding[1]} />}
 
-      {d && !images ? (
+      {d && !images && (
         <button type="button" className="ds-drop is-big" onClick={drop.choose}>
           <span className="ds-drop-icon">
             <Upload aria-hidden />
@@ -685,7 +723,8 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
             <span className="muted">or click to choose. A .txt beside a photo, with the same name, is its caption.</span>
           </span>
         </button>
-      ) : d && view === 'photos' ? (
+      )}
+      {d && view === 'photos' ? (
         <DatasetPhotos
           key={rev}
           server={server}
@@ -699,7 +738,7 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           show={show}
           onCrop={setCropOnly}
         />
-      ) : d ? (
+      ) : d && images > 0 ? (
         <CaptionsView
           key={capStart.at}
           server={server}
@@ -707,6 +746,14 @@ function DatasetView({ server, name }: { server: Server; name: string }) {
           busy={busy}
           start={capStart.only}
           onChange={changed}
+          onCaptionSaved={(file, caption) =>
+            ds.setData(prev => {
+              if (!prev) return prev;
+              const items = prev.items.map(it => (it.file === file ? { ...it, caption } : it));
+              const captions = items.filter(it => !!(it.caption ?? '').trim()).length;
+              return { ...prev, items, captions };
+            })
+          }
           onRecaption={files => {
             setCapFiles(files);
             setTool('caption');
@@ -982,6 +1029,7 @@ function CaptionsView({
   busy,
   start,
   onChange,
+  onCaptionSaved,
   onRecaption,
 }: {
   server: Server;
@@ -989,6 +1037,7 @@ function CaptionsView({
   busy: boolean;
   start: 'all' | 'missing';
   onChange: () => void;
+  onCaptionSaved: (file: string, caption: string) => void;
   onRecaption: (files: string[]) => void;
 }) {
   const [only, setOnly] = useState<'all' | 'missing'>(start);
@@ -1078,6 +1127,7 @@ function CaptionsView({
               item={it}
               picked={picked.has(it.file)}
               onPick={on => pick(it.file, on)}
+              onSaved={caption => onCaptionSaved(it.file, caption)}
               onOpen={() => setViewing({ files: shown.map(x => x.file), file: it.file })}
             />
           ))}
@@ -1093,7 +1143,7 @@ function CaptionsView({
           pathOf={it => photoPath(d, it)}
           file={viewing.file}
           onFile={file => setViewing(v => v && { ...v, file })}
-          onSaved={() => {}}
+          onSaved={onCaptionSaved}
           onClose={() => {
             setViewing(null);
             onChange();
@@ -1108,7 +1158,23 @@ function photoPath(d: Detail, it: DatasetItem) {
   return joinServerPath(d.path, it.file);
 }
 
-function CaptionRow({ server, d, item, picked, onPick, onOpen }: { server: Server; d: Detail; item: DatasetItem; picked: boolean; onPick(on: boolean): void; onOpen(): void }) {
+function CaptionRow({
+  server,
+  d,
+  item,
+  picked,
+  onPick,
+  onSaved,
+  onOpen,
+}: {
+  server: Server;
+  d: Detail;
+  item: DatasetItem;
+  picked: boolean;
+  onPick(on: boolean): void;
+  onSaved(caption: string): void;
+  onOpen(): void;
+}) {
   const [text, setText] = useState(item.caption ?? '');
   const [saved, setSaved] = useState(item.caption ?? '');
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -1128,6 +1194,7 @@ function CaptionRow({ server, d, item, picked, onPick, onOpen }: { server: Serve
       await call(server, 'PUT', `/v1/datasets/${enc(d.name)}/captions/${item.file.split('/').map(enc).join('/')}`, { caption: text });
       setSaved(text);
       setState('saved');
+      onSaved(text);
     } catch (e) {
       setError(e);
       setState('idle');
@@ -1139,7 +1206,7 @@ function CaptionRow({ server, d, item, picked, onPick, onOpen }: { server: Serve
         <input type="checkbox" checked={picked} onChange={e => onPick(e.target.checked)} aria-label={`Tick ${item.file} to recaption`} />
       </label>
       <button type="button" className="caption-row-img" onClick={onOpen} aria-label={`Open ${item.file} full screen`} title="Open full screen">
-        <img src={mediaUrl(server, photoPath(d, item), true)} alt="" loading="lazy" />
+        <img src={mediaUrl(server, photoPath(d, item), true, `${item.size}-${d.modified}`)} alt="" loading="lazy" />
       </button>
       <div className="caption-row-body">
         <span className="caption-row-head">
@@ -1396,18 +1463,25 @@ function TrainDialog({
   const pick = gpus.find(m => m.id === gpu) ?? gpus[0] ?? null;
   const [as, setAs] = useState(d.name);
   const [replace, setReplace] = useState(false);
-  // a dataset of that name already on the GPU server (null: none; undefined: not known)
+  const thereKey = pick && as.trim() ? `${pick.id}:${as.trim()}` : '';
+  // a dataset of that name already on the GPU server; wrapped with key so we know when the lookup finished
   const there = useLoad(
     server,
-    s =>
-      pick && as.trim()
-        ? get<DatasetDetail>(relayed(s, pick), `/v1/datasets/${enc(as.trim())}?limit=1`).catch(e => {
-            if (e instanceof ApiError && e.status === 404) return null;
-            throw e;
-          })
-        : Promise.resolve(null),
-    [pick?.id, as.trim()],
+    async s => {
+      if (!pick || !as.trim()) return { key: '', found: null as DatasetDetail | null };
+      const key = `${pick.id}:${as.trim()}`;
+      try {
+        const found = await get<DatasetDetail>(relayed(s, pick), `/v1/datasets/${enc(as.trim())}?limit=1`);
+        return { key, found };
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return { key, found: null as DatasetDetail | null };
+        throw e;
+      }
+    },
+    [thereKey],
   );
+  const thereResolved = !!thereKey && there.data?.key === thereKey;
+  const thereDataset = thereResolved ? there.data!.found : null;
   const [sending, setSending] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const alive = useRef(true);
@@ -1445,11 +1519,17 @@ function TrainDialog({
     try {
       await post(server, `/v1/datasets/${enc(d.name)}/send`, { machine_id: pick.id, as: target, replace });
       onChange();
+      let missing = 0;
       for (;;) {
         await new Promise(r => setTimeout(r, 1500));
         if (!alive.current) return; // closed: the server finishes the copy, the page shows it
         const t = (await get<Detail>(server, `/v1/datasets/${enc(d.name)}?limit=1`)).remote_task;
-        if (!t || t.kind !== 'send') continue;
+        if (!alive.current) return;
+        if (!t || t.kind !== 'send') {
+          if (++missing >= 3) throw new Error('The copy task ended or was replaced on the server; check Datasets and try again.');
+          continue;
+        }
+        missing = 0;
         if (t.state === 'copying') {
           setSending({ done: t.done, total: t.total });
           continue;
@@ -1467,13 +1547,13 @@ function TrainDialog({
     }
   };
 
-  // rented for this run: carry on as soon as the server is picked
+  // rented for this run: carry on as soon as the server is picked and the clash check finished
   useEffect(() => {
-    if (!auto || !pick || sending || where !== 'gpu' || there.data === undefined) return;
+    if (!auto || !pick || sending || where !== 'gpu' || !thereResolved) return;
     onAutoDone?.();
-    if (there.data) setError(new Error(`${pick.name} already has a dataset named ${there.data.name}: tick Replace, or pick another name, then Copy and start a run.`));
+    if (thereDataset) setError(new Error(`${pick.name} already has a dataset named ${thereDataset.name}: tick Replace, or pick another name, then Copy and start a run.`));
     else send(true);
-  }, [auto, pick?.id, there.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [auto, pick?.id, thereResolved, thereDataset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog
@@ -1528,10 +1608,10 @@ function TrainDialog({
                 <span>Name there</span>
                 <input value={as} onChange={e => setAs(e.target.value)} maxLength={128} />
               </label>
-              {there.data ? (
+              {thereDataset ? (
                 <label className="check field-wide">
                   <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
-                  {pick.name} already has a dataset named {there.data.name} ({plural(there.data.images, 'photo')}, {there.data.captions} captioned). Replace it with this one
+                  {pick.name} already has a dataset named {thereDataset.name} ({plural(thereDataset.images, 'photo')}, {thereDataset.captions} captioned). Replace it with this one
                 </label>
               ) : (
                 there.error != null && (

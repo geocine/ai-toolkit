@@ -198,19 +198,39 @@ export async function prepareImages(
   return { ok, skipped, serverConvert, notes, metrics: metrics.filter((m): m is PhotoMetrics => m !== null) };
 }
 
-/** Batches of at most maxFiles files and maxBytes bytes (a proxy in front of a pod caps request bodies). */
-export function batches(files: File[], maxFiles = 25, maxBytes = 64 << 20): File[][] {
+/**
+ * Batches of at most maxFiles files and maxBytes bytes, keeping each photo
+ * paired with its immediately following same-stem .txt caption(s) so
+ * on_conflict=rename never splits a photo from its caption across requests.
+ */
+export function batches(files: File[], maxFiles = 26, maxBytes = 64 << 20): File[][] {
+  const stem = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase();
+  const units: File[][] = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (!/\.txt$/i.test(f.name)) {
+      const group = [f];
+      const s = stem(f.name);
+      while (i + 1 < files.length && /\.txt$/i.test(files[i + 1].name) && stem(files[i + 1].name) === s) {
+        group.push(files[++i]);
+      }
+      units.push(group);
+    } else {
+      units.push([f]);
+    }
+  }
   const out: File[][] = [];
   let cur: File[] = [];
   let size = 0;
-  for (const f of files) {
-    if (cur.length && (cur.length >= maxFiles || size + f.size > maxBytes)) {
+  for (const u of units) {
+    const uSize = u.reduce((n, f) => n + f.size, 0);
+    if (cur.length && (cur.length + u.length > maxFiles || size + uSize > maxBytes)) {
       out.push(cur);
       cur = [];
       size = 0;
     }
-    cur.push(f);
-    size += f.size;
+    cur.push(...u);
+    size += uSize;
   }
   if (cur.length) out.push(cur);
   return out;

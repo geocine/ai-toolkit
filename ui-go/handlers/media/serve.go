@@ -163,11 +163,12 @@ func serveFile(w http.ResponseWriter, r *http.Request, prefix, kind string) {
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if isImg {
-		// weak ETag from inode/size/mtime: cheap and stable enough for
-		// revalidating thumbnails/videos the UI requests over and over
+		// weak ETag from inode/size/mtime: browsers revalidate with If-None-Match
+		// (304 when unchanged) so replaced, cropped or renamed photos never show
+		// stale cached thumbnails or mismatched full images
 		etag := fmt.Sprintf(`W/"%s-%s-%s"`, strconv.FormatUint(fileID(resolved, st), 36),
 			strconv.FormatInt(st.Size(), 36), strconv.FormatInt(st.ModTime().UnixNano(), 36))
-		h.Set("Cache-Control", "public, max-age=86400, immutable")
+		h.Set("Cache-Control", "public, no-cache")
 		h.Set("ETag", etag)
 		if r.Header.Get("If-None-Match") == etag {
 			h.Del("Content-Type")

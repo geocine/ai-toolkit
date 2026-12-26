@@ -137,3 +137,84 @@ func TestFixRenameFaceCrop(t *testing.T) {
 		t.Fatalf("crop after rename %+v", it)
 	}
 }
+
+func TestFixRenameRestoreConflictAndStaleThumb(t *testing.T) {
+	s := setupService(t)
+	s.write(t, map[string][]byte{
+		"ella_001.jpg": scene(431),
+		"ella_002.jpg": scene(432),
+		"ella_003.jpg": scene(433),
+	})
+	s.settled(t, Options{})
+	sha1 := s.sha(t, "ella_001.jpg")
+	sha2 := s.sha(t, "ella_002.jpg")
+
+	// Leave out ella_001.jpg, then rename remaining photos so ella_001.jpg is taken by sha2.
+	s.fix(t, true, FixOp{Op: "set_aside", Files: []string{"ella_001.jpg"}})
+	// Plant a stale .png thumb at ella_001.jpg to ensure rename purges stale destination thumbs.
+	s.write(t, map[string][]byte{".thumbs/ella_001.jpg.png": []byte("stale-thumb")})
+	s.fix(t, true, FixOp{Op: "rename", Name: "ella", Order: "name"})
+	if s.exists(".thumbs/ella_001.jpg.png") {
+		t.Fatal("stale destination thumb survived rename")
+	}
+	if s.sha(t, "ella_001.jpg") != sha2 {
+		t.Fatalf("ella_001.jpg after rename should be sha2")
+	}
+
+	// Restoring .set_aside/ella_001.jpg must not overwrite ella_001.jpg; it lands on ella_001_2.jpg.
+	fx := s.fix(t, true, FixOp{Op: "restore", Files: []string{".set_aside/ella_001.jpg", "ella_001.jpg"}})
+	if fx.Review.Total != 3 || s.sha(t, "ella_001.jpg") != sha2 || s.sha(t, "ella_001_2.jpg") != sha1 {
+		t.Fatalf("restore after rename lost or overwrote photo: total=%d changes=%s", fx.Review.Total, changesOf(fx))
+	}
+}
+
+func TestFixEdgeCasesAudit(t *testing.T) {
+	t.Run("case-only same stem splits and renames", func(t *testing.T) {
+		s := setupService(t)
+		s.write(t, map[string][]byte{
+			"Photo.jpg": scene(441),
+			"photo.png": testutil.PNG(testutil.Scene(442, 600, 600)),
+			"photo.txt": []byte("shared"),
+		})
+		s.settled(t, Options{})
+		fx := s.fix(t, true, FixOp{Op: "rename_same_stem"}, FixOp{Op: "rename", Name: "x", Order: "name"})
+		if fx.Review.Total != 2 {
+			t.Fatalf("expected 2 items after split+rename, got %d", fx.Review.Total)
+		}
+	})
+
+	t.Run("overlapping rename preserves distinct original backup targets", func(t *testing.T) {
+		s := setupService(t)
+		s.write(t, map[string][]byte{
+			"p_001.jpg": scene(451),
+			"p_002.jpg": scene(452),
+		})
+		s.settled(t, Options{})
+		s.fix(t, true, FixOp{Op: "crop", Crops: []Crop{
+			{File: "p_001.jpg", X: 0.05, Y: 0.05, W: 0.85, H: 0.85},
+			{File: "p_002.jpg", X: 0.05, Y: 0.05, W: 0.85, H: 0.85},
+		}})
+		// Add a photo sorting before p_001 so p_001 -> p_002 and p_002 -> p_003 (overlapping!)
+		s.write(t, map[string][]byte{"a_first.jpg": scene(450)})
+		s.settled(t, Options{})
+		fx := s.fix(t, true, FixOp{Op: "rename", Name: "p", Order: "name"})
+		targets := map[string]bool{}
+		for _, o := range fx.Review.Originals {
+			targets[o.Of] = true
+		}
+		if !targets["p_002.jpg"] || !targets["p_003.jpg"] || len(targets) != 2 {
+			t.Fatalf("overlapping rename corrupted original targets: %+v", fx.Review.Originals)
+		}
+	})
+
+	t.Run("boundary fractional crop clamps to >= 1px", func(t *testing.T) {
+		r := windowRect(1000, 1000, Crop{X: 0.9999, Y: 0.9999, W: 0.0001, H: 0.0001})
+		if r.Dx() < 1 || r.Dy() < 1 {
+			t.Fatalf("empty windowRect: %v", r)
+		}
+		w, h := cropSize(1000, 1000, Crop{X: 0.9999, Y: 0.9999, W: 0.0001, H: 0.0001, Width: 256})
+		if w != 256 || h < 1 {
+			t.Fatalf("bad cropSize: %dx%d", w, h)
+		}
+	})
+}
