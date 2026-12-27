@@ -48,6 +48,7 @@ import { batches, prepareImages, trainable, type PrepNote } from '../lib/images'
 import { assess, assessFailure, checkPhotos, fixPhotos, photoSettings } from '../lib/photos';
 import type { PhotoAssess, PhotoDecision, PhotoFlag, PhotoGroup, PhotoItem, PhotoMetrics, PhotoPick, PhotoReview, UploadResult } from '../lib/photoTypes';
 import { PresetNotes } from './Presets';
+import { NumberInput } from '../components/NumberInput';
 import { Select } from '../components/Select';
 
 const steps = ['Subject', 'Images', 'Captions', 'Settings', 'Launch'] as const;
@@ -1450,7 +1451,7 @@ function Num({ label, value, onChange, hint, step = 1 }: { label: string; value:
   return (
     <label className="field">
       <span>{label}</span>
-      <input type="number" step={step} value={value} onChange={e => onChange(Number(e.target.value))} />
+      <NumberInput step={step} value={value} onValue={onChange} />
       {hint && <small>{hint}</small>}
     </label>
   );

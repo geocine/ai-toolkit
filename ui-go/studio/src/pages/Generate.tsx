@@ -19,6 +19,7 @@ import {
   type PreviewInfo,
 } from 'virtual:aitk-upstream';
 import { Select } from '../components/Select';
+import { NumberInput } from '../components/NumberInput';
 import { ErrorNote, PageHeader, useLoad } from '../components/ui';
 import { call, get, mediaUrl, post, url, type Items, type Job, type Server, type SystemInfo } from '../lib/api';
 import { addImage, getLora, imgSrc, listLoras, listStacks, loraFileName, useCollectionRemote, type CollectionLora } from '../lib/collection';
@@ -46,6 +47,8 @@ interface Health {
   vram?: { used: number; total: number } | null;
   /** this GPU has a kreata build (Krea 2 in Rust); worker images before it omit this */
   kreata?: boolean;
+  /** worker kreata backend supports Krea 2 Raw (--checkpoint raw) as well as Turbo */
+  kreata_raw?: boolean;
 }
 interface ResultItem {
   request_id: string;
@@ -85,6 +88,7 @@ interface Persisted {
   sample?: Record<string, any>;
   gpuId?: string;
   results?: ResultItem[];
+  deleted?: string[];
   cards?: Record<string, boolean>;
 }
 const storeKey = (s: Server) => `aitk.studio.generate.${s.id}`;
@@ -145,11 +149,15 @@ export async function keepResult(home: Server, remoteId: string, gpu: Server, r:
       height: r.height,
       steps: r.steps ?? set?.sample?.num_inference_steps ?? set?.sample?.sample_steps,
       guidance: set?.sample?.guidance_scale,
-      model: [r.arch, set?.model?.backend === 'kreata' ? 'kreata' : set?.model?.name_or_path].filter(Boolean).join(' · '),
+      model:
+        set?.model?.backend === 'kreata'
+          ? `${set?.model?.checkpoint === 'raw' || (set?.model?.checkpoint !== 'turbo' && r.arch === 'krea2') ? 'Krea 2 (raw)' : 'Krea 2 Turbo'} · kreata (Comfy-Org/Krea-2)`
+          : [r.arch, set?.model?.name_or_path].filter(Boolean).join(' · '),
       loras: used.filter(l => !l.disabled).map(l => ({ id: l.cid, name: l.name, strength: l.strength })),
       settings: set ?? null,
     },
     lora,
+    { dedupe: true },
   );
 }
 
@@ -208,7 +216,7 @@ function Num({
   return (
     <label className="field" title={hint}>
       <span>{label}</span>
-      <input type="number" value={value ?? ''} min={min} max={max} step={step} onChange={e => onChange(Number(e.target.value))} />
+      <NumberInput value={value} min={min} max={max} step={step} clamp onValue={onChange} />
     </label>
   );
 }
@@ -264,6 +272,55 @@ function SizePicker({ width, height, onPick }: { width: number; height: number; 
       </div>
     </div>
   );
+}
+
+interface EngineLimits {
+  steps: { min: number; max: number; def: number; hint?: string };
+  guidance: { min: number; max: number; step: number; def: number; hint?: string };
+  size: { min: number; max: number; step: number };
+  showMergeMode: boolean;
+}
+
+function limitsFor(arch: string, entry: GenerateDefaults | null, useKreata: boolean): EngineLimits {
+  if (arch === 'krea2:turbo') {
+    return useKreata
+      ? {
+          steps: { min: 1, max: 20, def: 8, hint: 'Krea 2 Turbo (kreata): 4–12 steps, default 8' },
+          guidance: { min: 0, max: 10, step: 0.5, def: 0, hint: '0 or 1 = CFG off (fast single-pass Turbo); >1 runs 2-pass CFG' },
+          size: { min: 256, max: 2048, step: 32 },
+          showMergeMode: false,
+        }
+      : {
+          steps: { min: 1, max: 20, def: entry?.sample?.num_inference_steps ?? 9, hint: 'Krea 2 Turbo: 4–12 steps, default 9' },
+          guidance: { min: 0, max: 10, step: 0.5, def: entry?.sample?.guidance_scale ?? 1, hint: '1 = CFG off (Turbo default)' },
+          size: { min: 256, max: 2048, step: 32 },
+          showMergeMode: true,
+        };
+  }
+  if (arch === 'krea2') {
+    return useKreata
+      ? {
+          steps: { min: 1, max: 60, def: 28, hint: 'Krea 2 Raw (kreata): 20–52 steps, default 28' },
+          guidance: { min: 0, max: 15, step: 0.5, def: 3.5, hint: 'Recommended 3.5 for Krea 2 Raw (0 or 1 disables CFG)' },
+          size: { min: 256, max: 2048, step: 32 },
+          showMergeMode: false,
+        }
+      : {
+          steps: { min: 1, max: 60, def: entry?.sample?.num_inference_steps ?? 25, hint: 'Krea 2 Raw: 20–52 steps' },
+          guidance: { min: 1, max: 15, step: 0.5, def: entry?.sample?.guidance_scale ?? 4 },
+          size: { min: 256, max: 2048, step: 32 },
+          showMergeMode: true,
+        };
+  }
+  const defSteps = Number(entry?.sample?.num_inference_steps ?? 25);
+  const defCfg = Number(entry?.sample?.guidance_scale ?? 4);
+  const distilled = defSteps <= 12 || defCfg <= 1;
+  return {
+    steps: { min: 1, max: distilled ? 30 : 150, def: defSteps },
+    guidance: { min: 0, max: distilled ? 15 : 20, step: 0.5, def: defCfg },
+    size: { min: 256, max: distilled ? 2048 : 4096, step: 32 },
+    showMergeMode: true,
+  };
 }
 
 function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server; gpuServers: Server[]; onServer: (id: string) => void; collect?: Load }) {
@@ -393,15 +450,86 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
   // ---- model: the archs the training editor uses, with upstream's generate defaults ----
   const archs: GenerateDefaults[] = useMemo(() => modelArchs.filter(a => a.group !== 'llm').map(getGenerateDefaults), []);
   const [arch, setArch] = useState<string>(persisted.arch ?? 'zimage');
-  const [model, setModel] = useState<Record<string, any>>(persisted.model ?? {});
+  const [model, setModel] = useState<Record<string, any>>(() => {
+    const m = persisted.model ?? {};
+    if (m.backend === 'kreata' && (!m.name_or_path || m.name_or_path === 'krea/Krea-2-Raw' || m.name_or_path === 'krea/Krea-2-Turbo')) {
+      return { ...m, name_or_path: 'Comfy-Org/Krea-2' };
+    }
+    return m;
+  });
   const [sample, setSample] = useState<Record<string, any>>(persisted.sample ?? { prompt: '', negative_prompt: '', seed: -1 });
   const entry = archs.find(a => a.arch === arch) ?? null;
+  const isKrea2 = arch === 'krea2:turbo' || arch === 'krea2';
+  const kreataSupportsArch = arch === 'krea2:turbo' || (arch === 'krea2' && !!health?.kreata_raw);
+  const useKreata = isKrea2 && model.backend === 'kreata' && (health == null ? true : !!health.kreata && kreataSupportsArch);
+  const kreataCheckpoint: 'raw' | 'turbo' = arch === 'krea2' ? 'raw' : 'turbo';
+  const limits = useMemo(() => limitsFor(arch, entry, useKreata), [arch, entry, useKreata]);
+  const enginesFor = (a: string) => {
+    if (a === 'krea2:turbo' && health?.kreata) return ['kreata', 'Python'];
+    if (a === 'krea2' && health?.kreata_raw) return ['kreata', 'Python'];
+    return ['Python'];
+  };
+  // older worker images only run Turbo in kreata; migrate persisted krea2 + kreata to krea2:turbo once health confirms it
+  useEffect(() => {
+    if (health?.kreata && !health.kreata_raw && arch === 'krea2' && model.backend === 'kreata') {
+      const turbo = archs.find(a => a.arch === 'krea2:turbo');
+      if (turbo) {
+        setArch('krea2:turbo');
+        setModel(m => ({ ...m, name_or_path: 'Comfy-Org/Krea-2', checkpoint: 'turbo' }));
+        setSample(s => (s.num_inference_steps === 25 && s.guidance_scale === 4 ? { ...s, num_inference_steps: 8, guidance_scale: 0 } : s));
+      }
+    }
+  }, [health?.kreata, health?.kreata_raw, arch, model.backend]); // eslint-disable-line react-hooks/exhaustive-deps
   const applyArch = (name: string) => {
     setArch(name);
-    const e = archs.find(a => a.arch === name);
+    const e = archs.find(a => a.arch === name) ?? null;
     if (!e) return;
-    setModel(m => ({ ...e.model, loras: m.loras, lora_mode: m.lora_mode }));
-    setSample(s => ({ ...s, ...e.sample, prompt: s.prompt, negative_prompt: s.negative_prompt, seed: s.seed ?? -1, ctrl_img: undefined }));
+    const keepKreata = model.backend === 'kreata' && (name === 'krea2:turbo' || (name === 'krea2' && !!health?.kreata_raw));
+    const lim = limitsFor(name, e, keepKreata);
+    setModel(m => ({
+      ...e.model,
+      loras: m.loras,
+      lora_mode: m.lora_mode,
+      ...(keepKreata ? { backend: 'kreata', name_or_path: 'Comfy-Org/Krea-2', checkpoint: name === 'krea2' ? 'raw' : 'turbo' } : {}),
+    }));
+    setSample(s => ({
+      ...s,
+      ...e.sample,
+      num_inference_steps: lim.steps.def,
+      guidance_scale: lim.guidance.def,
+      prompt: s.prompt,
+      negative_prompt: s.negative_prompt,
+      seed: s.seed ?? -1,
+      ctrl_img: undefined,
+    }));
+  };
+  const setKreata = (on: boolean) => {
+    if (on) {
+      const targetArch = arch === 'krea2' && !health?.kreata_raw ? 'krea2:turbo' : arch;
+      const targetEntry = archs.find(a => a.arch === targetArch) ?? entry;
+      const lim = limitsFor(targetArch, targetEntry, true);
+      if (targetArch !== arch && targetEntry) {
+        setArch(targetArch);
+        setModel(m => ({ ...targetEntry.model, loras: m.loras, lora_mode: m.lora_mode, backend: 'kreata', name_or_path: 'Comfy-Org/Krea-2', checkpoint: 'turbo' }));
+      } else {
+        setModel(m => ({ ...m, backend: 'kreata', name_or_path: 'Comfy-Org/Krea-2', checkpoint: targetArch === 'krea2' ? 'raw' : 'turbo' }));
+      }
+      setSample(s => ({ ...s, num_inference_steps: lim.steps.def, guidance_scale: lim.guidance.def }));
+    } else {
+      const cur = archs.find(a => a.arch === arch) ?? null;
+      const lim = limitsFor(arch, cur, false);
+      setModel(m => ({
+        ...m,
+        backend: undefined,
+        checkpoint: undefined,
+        name_or_path: m.name_or_path === 'Comfy-Org/Krea-2' ? (cur?.model?.name_or_path ?? (arch === 'krea2' ? 'krea/Krea-2-Raw' : 'krea/Krea-2-Turbo')) : m.name_or_path,
+      }));
+      setSample(s => ({
+        ...s,
+        num_inference_steps: Math.min(lim.steps.max, Math.max(lim.steps.min, s.num_inference_steps === 8 || s.num_inference_steps === 28 ? lim.steps.def : (s.num_inference_steps ?? lim.steps.def))),
+        guidance_scale: s.guidance_scale === 0 || s.guidance_scale === 3.5 ? lim.guidance.def : Math.min(lim.guidance.max, Math.max(lim.guidance.min, s.guidance_scale ?? lim.guidance.def)),
+      }));
+    }
   };
   useEffect(() => {
     if (archs.length && !Object.keys(model).filter(k => k !== 'loras' && k !== 'lora_mode').length) applyArch(archs.some(a => a.arch === arch) ? arch : archs[0].arch);
@@ -426,6 +554,8 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
   const [statusLine, setStatusLine] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<ResultItem[]>(persisted.results ?? []);
+  const [deleted, setDeleted] = useState<string[]>(persisted.deleted ?? []);
+  const deletedRef = useRef<Set<string>>(new Set(persisted.deleted ?? []));
   const [selected, setSelected] = useState<ResultItem | null>(persisted.results?.[0] ?? null);
   const [showPreview, setShowPreview] = useState(!persisted.results?.length);
   const [cards, setCards] = useState<Record<string, boolean>>(persisted.cards ?? {});
@@ -444,11 +574,11 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
 
   useEffect(() => {
     try {
-      localStorage.setItem(storeKey(server), JSON.stringify({ arch, model, sample, gpuId, results: results.slice(0, 60), cards } satisfies Persisted));
+      localStorage.setItem(storeKey(server), JSON.stringify({ arch, model, sample, gpuId, results: results.slice(0, 60), deleted: deleted.slice(-300), cards } satisfies Persisted));
     } catch {
       /* storage full */
     }
-  }, [server, arch, model, sample, gpuId, results, cards]);
+  }, [server, arch, model, sample, gpuId, results, deleted, cards]);
 
   const drawFrame = (idx: number) => {
     const canvas = canvasRef.current;
@@ -544,6 +674,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
               arch: info.arch,
               settings: (s => (s ? { model: s.model, sample: { ...s.sample, seed: header.seed } } : undefined))(recalled(header.request_id) ?? requestRef.current),
             };
+            if (deletedRef.current.has(item.path)) break;
             setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
             setSelected(item);
             setShowPreview(false);
@@ -592,6 +723,64 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
   type Request = NonNullable<ResultItem['settings']>;
   const [batch, setBatch] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const refreshHealth = useCallback(async () => {
+    const h = await get<Health>(server, proxy('health'), AbortSignal.timeout(8000)).catch(() => null);
+    if (h) setHealth(h);
+  }, [server, proxy]);
+
+  // Queue one generation without hanging when the GPU worker buffers POST /generate
+  // response headers until the queued job starts running.
+  const enqueueOne = async (request: Request, knownIds: Set<string>): Promise<string | null> => {
+    const ac = new AbortController();
+    let settled = false;
+    let fetchErr: unknown = null;
+    const fetchPromise = fetch(url(server, proxy('generate')), {
+      method: 'POST',
+      headers: { ...authHeaders(server), 'Content-Type': 'application/json' },
+      // raw latents too, so attaching to it later streams its preview
+      body: JSON.stringify({ ...request, stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 } }),
+      signal: ac.signal,
+    }).then(
+      async res => {
+        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+        const id = res.headers.get('x-request-id');
+        // the engine keeps going without a reader; this tab attaches when it starts
+        res.body?.cancel().catch(() => undefined);
+        return id;
+      },
+      err => {
+        if ((err as Error)?.name === 'AbortError' && settled) return null;
+        fetchErr = err;
+        throw err;
+      },
+    );
+
+    const pollPromise = (async (): Promise<string | null> => {
+      const deadline = Date.now() + 15000;
+      await new Promise(r => setTimeout(r, 150));
+      while (!settled && !fetchErr && Date.now() < deadline) {
+        const q = await get<{ queued: { request_id: string }[] }>(server, proxy('queue')).catch(() => null);
+        const added = q?.queued?.find(j => !knownIds.has(j.request_id));
+        if (added) return added.request_id;
+        await new Promise(r => setTimeout(r, 150));
+      }
+      return null;
+    })();
+
+    try {
+      const id = await Promise.race([fetchPromise, pollPromise.then(id => (id ? id : fetchPromise))]);
+      settled = true;
+      ac.abort();
+      if (id) {
+        knownIds.add(id);
+        remember(id, request);
+      }
+      return id;
+    } finally {
+      settled = true;
+    }
+  };
+
   const generate = async () => {
     if (!ready || !model.name_or_path || submitting) return;
     const seed = sample.seed === '' || sample.seed == null ? -1 : Number(sample.seed);
@@ -599,8 +788,27 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     setSubmitting(true);
     setError(null);
     try {
+      const knownIds = new Set<string>();
+      let knownLoaded = false;
+      const ensureKnown = async () => {
+        if (knownLoaded) return knownIds;
+        const q = await get<{ queued: { request_id: string }[] }>(server, proxy('queue')).catch(() => null);
+        for (const j of q?.queued ?? []) knownIds.add(j.request_id);
+        if (requestIdRef.current) knownIds.add(requestIdRef.current);
+        knownLoaded = true;
+        return knownIds;
+      };
       for (let i = 0; i < n; i++) {
-        const request: Request = { model: { ...model, arch, loras: activeLoras }, sample: { ...sample, seed: seed >= 0 ? seed + i : -1 } };
+        const request: Request = {
+          model: {
+            ...model,
+            arch,
+            backend: useKreata ? 'kreata' : undefined,
+            checkpoint: useKreata ? kreataCheckpoint : undefined,
+            loras: activeLoras,
+          },
+          sample: { ...sample, seed: seed >= 0 ? seed + i : -1 },
+        };
         if (!running && !abortRef.current) {
           // nothing shown yet: watch this one live
           runRequest(request);
@@ -613,20 +821,13 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
               }
             }, 50);
           });
+          if (requestIdRef.current) knownIds.add(requestIdRef.current);
           continue;
         }
-        const res = await fetch(url(server, proxy('generate')), {
-          method: 'POST',
-          headers: { ...authHeaders(server), 'Content-Type': 'application/json' },
-          // raw latents too, so attaching to it later streams its preview
-          body: JSON.stringify({ ...request, stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 } }),
-        });
-        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-        const id = res.headers.get('x-request-id');
-        if (id) remember(id, request);
-        // the engine keeps going without a reader; this tab attaches when it starts
-        res.body?.cancel().catch(() => undefined);
+        const ids = await ensureKnown();
+        await enqueueOne(request, ids);
       }
+      refreshHealth();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -660,6 +861,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     } finally {
       end();
       collectFinished();
+      refreshHealth();
     }
   };
 
@@ -694,9 +896,12 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     for (const j of q.recent ?? []) {
       const settings = recalled(j.request_id);
       if (j.status !== 'done' || !settings) continue;
-      for (const r of j.results ?? []) found.push({ ...r, request_id: j.request_id, prompt: j.prompt, arch: j.arch, settings: { ...settings, sample: { ...settings.sample, seed: r.seed } } });
+      for (const r of j.results ?? []) {
+        if (deletedRef.current.has(r.path)) continue;
+        found.push({ ...r, request_id: j.request_id, prompt: j.prompt, arch: j.arch, settings: { ...settings, sample: { ...settings.sample, seed: r.seed } } });
+      }
     }
-    if (found.length) setResults(prev => [...found.filter(f => !prev.some(p => p.path === f.path)).reverse(), ...prev]);
+    if (found.length) setResults(prev => [...found.filter(f => !deletedRef.current.has(f.path) && !prev.some(p => p.path === f.path)).reverse(), ...prev]);
   };
   useEffect(() => {
     if (ready) collectFinished();
@@ -723,6 +928,8 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
       if ((e as Error)?.name !== 'AbortError') setError(e instanceof Error ? e.message : String(e));
     } finally {
       end();
+      collectFinished();
+      refreshHealth();
     }
   };
   const attachRef = useRef(attach);
@@ -772,6 +979,8 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
       setError(e instanceof Error ? e.message : String(e));
       return;
     }
+    for (const p of paths) deletedRef.current.add(p);
+    setDeleted(prev => [...new Set([...prev, ...paths])].slice(-300));
     setResults(prev => {
       const next = prev.filter(r => !paths.includes(r.path));
       if (selected && paths.includes(selected.path)) {
@@ -1226,98 +1435,118 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
 
         <aside className="gen-side">
           <div className="gen-side-scroll">
-            <Card id="model" title="Model" subtitle={entry?.label ?? arch} cards={cards} setCards={setCards}>
+            <Card id="model" title="Model" subtitle={useKreata ? `${kreataCheckpoint === 'raw' ? 'Krea 2 (raw)' : 'Krea 2 Turbo'} · kreata` : (entry?.label ?? arch)} cards={cards} setCards={setCards}>
               <label className="field">
                 <span>Architecture</span>
                 <Select value={arch} onChange={e => applyArch(e.target.value)}>
                   {archOptions.map(([group, list]) => (
                     <optgroup key={group} label={group.charAt(0).toUpperCase() + group.slice(1)}>
-                      {list.map(a => (
-                        <option key={a.arch} value={a.arch}>
-                          {a.label}
-                        </option>
-                      ))}
+                      {list.map(a => {
+                        const engs = enginesFor(a.arch);
+                        return (
+                          <option key={a.arch} value={a.arch}>
+                            {a.label}
+                            {engs.length > 1 ? ` · ${engs.join(' / ')}` : ''}
+                          </option>
+                        );
+                      })}
                     </optgroup>
                   ))}
                 </Select>
               </label>
-              {arch === 'krea2' && health?.kreata && (
-                <label className="field">
-                  <span>Engine</span>
-                  <Select value={model.backend === 'kreata' ? 'kreata' : ''} onChange={e => setModel(m => ({ ...m, backend: e.target.value || undefined }))}>
-                    <option value="kreata">kreata (Rust, fast)</option>
+              <label className="field">
+                <span>Engine</span>
+                {isKrea2 && health?.kreata ? (
+                  <Select value={useKreata ? 'kreata' : ''} onChange={e => setKreata(e.target.value === 'kreata')}>
+                    <option value="kreata">{arch === 'krea2' && !health.kreata_raw ? 'kreata (Rust, fast — switches to Krea 2 Turbo)' : 'kreata (Rust, fast)'}</option>
                     <option value="">ai-toolkit (Python)</option>
                   </Select>
-                  <span className="quiet-note">kreata renders Krea 2 Turbo with your LoRAs, much faster. It downloads its own weights (about 18 GB) on first use.</span>
-                </label>
-              )}
-              <label className="field" hidden={arch === 'krea2' && model.backend === 'kreata'}>
-                <span>Name or path</span>
-                <input list="gen-nop" value={model.name_or_path ?? ''} placeholder="hub repo, local folder, or .safetensors" onChange={e => setModel(m => ({ ...m, name_or_path: e.target.value }))} />
-                <datalist id="gen-nop">{entry?.model?.name_or_path && <option value={entry.model.name_or_path} />}</datalist>
+                ) : (
+                  <Select value="" disabled onChange={() => undefined}>
+                    <option value="">ai-toolkit (Python)</option>
+                  </Select>
+                )}
+                {useKreata ? (
+                  <span className="quiet-note">
+                    Uses <code>Comfy-Org/Krea-2</code> ({kreataCheckpoint === 'raw' ? 'Krea 2 Raw int8' : 'Krea 2 Turbo int8'} + Qwen3-VL 4B fp8, downloaded once) with your Krea 2 LoRAs.
+                  </span>
+                ) : (
+                  <span className="quiet-note">
+                    Supported engines for {entry?.label ?? arch}: {enginesFor(arch).join(', ')}.
+                  </span>
+                )}
               </label>
-              {'extras_name_or_path' in (entry?.model ?? {}) && (
-                <label className="field">
-                  <span>Extras name or path</span>
-                  <input value={model.extras_name_or_path ?? ''} onChange={e => setModel(m => ({ ...m, extras_name_or_path: e.target.value }))} />
-                </label>
-              )}
-              <div className="gen-two">
-                <label className="field">
-                  <span>Quantize transformer</span>
-                  <Select value={model.quantize ? model.qtype || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize: !!e.target.value, qtype: e.target.value || undefined }))}>
-                    <option value="">None (bf16)</option>
-                    {qtypeOptions.map(o => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="field">
-                  <span>Quantize text encoder</span>
-                  <Select value={model.quantize_te ? model.qtype_te || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize_te: !!e.target.value, qtype_te: e.target.value || undefined }))}>
-                    <option value="">None (bf16)</option>
-                    {qtypeOptions.map(o => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              </div>
-              <div className="checks">
-                <label className="check">
-                  <input type="checkbox" checked={!!model.low_vram} onChange={e => setModel(m => ({ ...m, low_vram: e.target.checked }))} />
-                  <span>Low VRAM</span>
-                </label>
-                <label className="check">
-                  <input type="checkbox" checked={!!model.layer_offloading} onChange={e => setModel(m => ({ ...m, layer_offloading: e.target.checked }))} />
-                  <span>Layer offloading</span>
-                </label>
-              </div>
-              {model.layer_offloading && (
+              {!useKreata && (
                 <>
                   <label className="field">
-                    <span>Transformer offload {Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}
-                      onChange={e => setModel(m => ({ ...m, layer_offloading_transformer_percent: Number(e.target.value) * 0.01 }))}
-                    />
+                    <span>Name or path</span>
+                    <input list="gen-nop" value={model.name_or_path ?? ''} placeholder="hub repo, local folder, or .safetensors" onChange={e => setModel(m => ({ ...m, name_or_path: e.target.value }))} />
+                    <datalist id="gen-nop">{entry?.model?.name_or_path && <option value={entry.model.name_or_path} />}</datalist>
                   </label>
-                  <label className="field">
-                    <span>Text encoder offload {Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}
-                      onChange={e => setModel(m => ({ ...m, layer_offloading_text_encoder_percent: Number(e.target.value) * 0.01 }))}
-                    />
-                  </label>
+                  {'extras_name_or_path' in (entry?.model ?? {}) && (
+                    <label className="field">
+                      <span>Extras name or path</span>
+                      <input value={model.extras_name_or_path ?? ''} onChange={e => setModel(m => ({ ...m, extras_name_or_path: e.target.value }))} />
+                    </label>
+                  )}
+                  <div className="gen-two">
+                    <label className="field">
+                      <span>Quantize transformer</span>
+                      <Select value={model.quantize ? model.qtype || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize: !!e.target.value, qtype: e.target.value || undefined }))}>
+                        <option value="">None (bf16)</option>
+                        {qtypeOptions.map(o => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <label className="field">
+                      <span>Quantize text encoder</span>
+                      <Select value={model.quantize_te ? model.qtype_te || 'convrot8' : ''} onChange={e => setModel(m => ({ ...m, quantize_te: !!e.target.value, qtype_te: e.target.value || undefined }))}>
+                        <option value="">None (bf16)</option>
+                        {qtypeOptions.map(o => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  </div>
+                  <div className="checks">
+                    <label className="check">
+                      <input type="checkbox" checked={!!model.low_vram} onChange={e => setModel(m => ({ ...m, low_vram: e.target.checked }))} />
+                      <span>Low VRAM</span>
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" checked={!!model.layer_offloading} onChange={e => setModel(m => ({ ...m, layer_offloading: e.target.checked }))} />
+                      <span>Layer offloading</span>
+                    </label>
+                  </div>
+                  {model.layer_offloading && (
+                    <>
+                      <label className="field">
+                        <span>Transformer offload {Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}%</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round((model.layer_offloading_transformer_percent ?? 1) * 100)}
+                          onChange={e => setModel(m => ({ ...m, layer_offloading_transformer_percent: Number(e.target.value) * 0.01 }))}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Text encoder offload {Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}%</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round((model.layer_offloading_text_encoder_percent ?? 1) * 100)}
+                          onChange={e => setModel(m => ({ ...m, layer_offloading_text_encoder_percent: Number(e.target.value) * 0.01 }))}
+                        />
+                      </label>
+                    </>
+                  )}
                 </>
               )}
             </Card>
@@ -1334,14 +1563,14 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   <span className="ellipsis" title={l.path}>
                     {l.name}
                   </span>
-                  <input
-                    type="number"
+                  <NumberInput
                     step={0.05}
                     min={-2}
                     max={3}
                     value={l.strength}
+                    fallback={1}
                     aria-label="Strength"
-                    onChange={e => setLoras(loras.map((x, j) => (j === i ? { ...x, strength: Number.isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value) } : x)))}
+                    onValue={n => setLoras(loras.map((x, j) => (j === i ? { ...x, strength: n } : x)))}
                   />
                   <button type="button" className="btn btn-icon btn-ghost" aria-label="Remove" onClick={() => setLoras(loras.filter(x => x.path !== l.path))}>
                     <X size={14} />
@@ -1356,13 +1585,17 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
               <button type="button" className="btn btn-sm" onClick={() => setPickLora(true)}>
                 <Plus size={14} /> Add LoRA
               </button>
-              <label
-                className="check"
-                title="Off: each LoRA is applied as an extra term, so strength changes and adding or removing a LoRA never reload the model. On: the deltas are merged into the weights (slightly faster per step; changing the set reloads)."
-              >
-                <input type="checkbox" checked={model.lora_mode === 'merge'} onChange={e => setModel(m => ({ ...m, lora_mode: e.target.checked ? 'merge' : 'hook' }))} />
-                <span>Merge into weights</span>
-              </label>
+              {limits.showMergeMode ? (
+                <label
+                  className="check"
+                  title="Off: each LoRA is applied as an extra term, so strength changes and adding or removing a LoRA never reload the model. On: the deltas are merged into the weights (slightly faster per step; changing the set reloads)."
+                >
+                  <input type="checkbox" checked={model.lora_mode === 'merge'} onChange={e => setModel(m => ({ ...m, lora_mode: e.target.checked ? 'merge' : 'hook' }))} />
+                  <span>Merge into weights</span>
+                </label>
+              ) : (
+                activeLoras.length > 0 && <span className="quiet-note">kreata bakes LoRAs into its INT8 weights on step 0.</span>
+              )}
             </Card>
 
             <Card id="prompt" title="Prompt" cards={cards} setCards={setCards}>
@@ -1430,16 +1663,31 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   <textarea rows={2} value={sample.negative_prompt ?? ''} onChange={e => setSample(s => ({ ...s, negative_prompt: e.target.value }))} />
                 </label>
               )}
-              {modality !== 'audio' && <SizePicker width={sample.width ?? 1024} height={sample.height ?? 1024} onPick={(w, h) => setSample(s => ({ ...s, width: w, height: h }))} />}
+              {modality !== 'audio' && !entry?.sizeLocked && <SizePicker width={sample.width ?? 1024} height={sample.height ?? 1024} onPick={(w, h) => setSample(s => ({ ...s, width: w, height: h }))} />}
               <div className="gen-three">
                 {modality !== 'audio' && (
                   <>
-                    <Num label="Width" value={sample.width ?? 1024} min={64} max={4096} onChange={v => setSample(s => ({ ...s, width: v }))} />
-                    <Num label="Height" value={sample.height ?? 1024} min={64} max={4096} onChange={v => setSample(s => ({ ...s, height: v }))} />
+                    <Num label="Width" value={sample.width ?? 1024} min={limits.size.min} max={limits.size.max} step={limits.size.step} onChange={v => setSample(s => ({ ...s, width: v }))} />
+                    <Num label="Height" value={sample.height ?? 1024} min={limits.size.min} max={limits.size.max} step={limits.size.step} onChange={v => setSample(s => ({ ...s, height: v }))} />
                   </>
                 )}
-                <Num label="Steps" value={sample.num_inference_steps ?? 25} min={1} max={200} onChange={v => setSample(s => ({ ...s, num_inference_steps: v }))} />
-                <Num label="Guidance" value={sample.guidance_scale ?? 4} min={1} max={30} step={0.5} onChange={v => setSample(s => ({ ...s, guidance_scale: v }))} />
+                <Num
+                  label="Steps"
+                  hint={limits.steps.hint ?? `${limits.steps.min}–${limits.steps.max}`}
+                  value={sample.num_inference_steps ?? limits.steps.def}
+                  min={limits.steps.min}
+                  max={limits.steps.max}
+                  onChange={v => setSample(s => ({ ...s, num_inference_steps: v }))}
+                />
+                <Num
+                  label="Guidance"
+                  hint={limits.guidance.hint ?? `${limits.guidance.min}–${limits.guidance.max}`}
+                  value={sample.guidance_scale ?? limits.guidance.def}
+                  min={limits.guidance.min}
+                  max={limits.guidance.max}
+                  step={limits.guidance.step}
+                  onChange={v => setSample(s => ({ ...s, guidance_scale: v }))}
+                />
                 <Num label="Seed" hint="-1 picks a random seed" value={sample.seed ?? -1} min={-1} onChange={v => setSample(s => ({ ...s, seed: v }))} />
                 {modality === 'audio' && sample.duration !== undefined && (
                   <Num label="Duration (s)" value={sample.duration} min={1} max={600} onChange={v => setSample(s => ({ ...s, duration: v }))} />
@@ -1456,7 +1704,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
           <div className="gen-action">
             <label className="gen-batch" title="How many images one click makes. A fixed seed counts up (42, 43, …); -1 picks a new seed each time.">
               <span>Batch</span>
-              <input type="number" min={1} max={32} value={batch} onChange={e => setBatch(Math.max(1, Math.min(32, Number(e.target.value) || 1)))} aria-label="Batch" />
+              <NumberInput min={1} max={32} integer clamp fallback={1} value={batch} onValue={setBatch} aria-label="Batch" />
             </label>
             <button className="btn btn-primary" onClick={generate} disabled={!ready || !model.name_or_path || submitting} title={running ? 'Adds to the queue (Ctrl/Cmd + Enter)' : 'Ctrl/Cmd + Enter'}>
               {running ? <Loader2 className="spin" /> : <Sparkles />} {running ? 'Queue' : 'Generate'}

@@ -167,6 +167,9 @@ class Engine:
         if "arch" not in model:
             raise ValueError("model.arch is required")
         job = GenerationJob(model, sample, stream)
+        # emit an initial frame so POST /generate flushes headers + X-Request-Id
+        # immediately even when queued behind an active generation
+        job.emit("status", message="Queued")
         with self._lock:
             self.jobs[job.request_id] = job
             # bounded memory: drop the oldest finished jobs' frame history

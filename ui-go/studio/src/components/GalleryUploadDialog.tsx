@@ -4,6 +4,7 @@ import type { Server } from '../lib/api';
 import { addImage, type CollectionLora, type GalleryItem, type UsedLora } from '../lib/collection';
 import { readGenMeta, type GenMetaSource } from '../lib/genMeta';
 import { Dialog } from './Dialog';
+import { NumberInput } from './NumberInput';
 import { Select } from './Select';
 import { Callout, ErrorNote, Progress } from './ui';
 
@@ -466,13 +467,13 @@ export function GalleryUploadDialog({
                             placeholder="LoRA name"
                             onChange={e => patchCur(x => ({ ...x, loras: x.loras.map((r, j) => (j === li ? { ...r, name: e.target.value } : r)) }))}
                           />
-                          <input
-                            type="number"
+                          <NumberInput
                             step={0.05}
+                            fallback={1}
                             value={l.strength}
                             aria-label="Strength"
                             className="gu-lora-str"
-                            onChange={e => patchCur(x => ({ ...x, loras: x.loras.map((r, j) => (j === li ? { ...r, strength: Number(e.target.value) } : r)) }))}
+                            onValue={n => patchCur(x => ({ ...x, loras: x.loras.map((r, j) => (j === li ? { ...r, strength: n } : r)) }))}
                           />
                           <button
                             type="button"

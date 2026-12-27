@@ -27,6 +27,9 @@ func Register(mux *http.ServeMux) {
 		respondItems(w, r, items, err)
 	}))
 	httpx.Handle(mux, "POST /v1/collection/loras", addLora)
+	httpx.Handle(mux, "GET /v1/collection/copies", func(w http.ResponseWriter, r *http.Request) {
+		v1api.Items(w, collection.ListCopyTasks(r.Context(), r.URL.Query().Get("remote")))
+	})
 	httpx.Handle(mux, "GET /v1/collection/loras/{id}", withRemote(func(w http.ResponseWriter, r *http.Request, rem string) {
 		card, err := collection.Get(r.Context(), rem, r.PathValue("id"))
 		respond(w, r, card, err)
@@ -239,6 +242,15 @@ func addLora(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Remote == "" {
 		v1api.Fail(w, v1api.CodeInvalidRequest, "remote is required")
+		return
+	}
+	if r.URL.Query().Get("async") == "1" || r.URL.Query().Get("async") == "true" {
+		task, err := collection.StartAdd(r.Context(), req)
+		if err != nil {
+			v1api.Respond(w, r, err)
+			return
+		}
+		v1api.JSON(w, http.StatusAccepted, task)
 		return
 	}
 	card, err := collection.Add(r.Context(), req)

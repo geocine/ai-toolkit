@@ -389,6 +389,10 @@ type RunSample struct {
 // AddRunSamples copies a run's samples into the gallery (and, with lora,
 // makes them its samples).
 func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSample, lora string) ([]Item, error) {
+	return addRunSamples(ctx, remoteName, run, samples, lora, nil)
+}
+
+func addRunSamples(ctx context.Context, remoteName, run string, samples []RunSample, lora string, onProgress func(done, total int)) ([]Item, error) {
 	_, c, err := open(ctx, remoteName)
 	if err != nil {
 		return nil, err
@@ -416,7 +420,7 @@ func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSam
 	}
 	out := []Item{}
 	var ids []string
-	for _, s := range samples {
+	for i, s := range samples {
 		ext := sampleExt(s.Key)
 		if ext == "" {
 			return nil, v1api.Errorf(v1api.CodeInvalidRequest, s.Key+" is not an image or a video")
@@ -442,6 +446,9 @@ func AddRunSamples(ctx context.Context, remoteName, run string, samples []RunSam
 		}
 		ids = append(ids, it.ID)
 		out = append(out, it)
+		if onProgress != nil {
+			onProgress(i+1, len(samples))
+		}
 	}
 	if lora != "" {
 		if _, err := linkSamples(ctx, c, remoteName, lora, ids); err != nil {

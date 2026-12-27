@@ -99,10 +99,36 @@ export interface RunSampleIn {
   settings?: Record<string, unknown>;
 }
 
+export interface CopyTask {
+  id: string;
+  remote: string;
+  name: string;
+  run?: string;
+  key: string;
+  state: 'copying' | 'done' | 'failed';
+  phase: 'downloading' | 'uploading' | 'samples';
+  bytes_done: number;
+  bytes_total: number;
+  samples_done: number;
+  samples_total: number;
+  percent: number;
+  lora_id?: string;
+  error?: string;
+  started_at: string;
+  updated_at: string;
+}
+
 export const addFromRun = (
   s: Server,
   body: { remote: string; run: string; key: string; name: string; description?: string; usage?: string; trigger_words?: string[]; strength?: number; base_model?: string; samples?: RunSampleIn[] },
 ) => post<CollectionLora>(s, '/v1/collection/loras', body);
+
+export const startAddFromRun = (
+  s: Server,
+  body: { remote: string; run: string; key: string; name: string; description?: string; usage?: string; trigger_words?: string[]; strength?: number; base_model?: string; samples?: RunSampleIn[] },
+) => post<CopyTask>(s, '/v1/collection/loras?async=1', body);
+
+export const listCopyTasks = (s: Server, remote: string) => get<Items<CopyTask>>(s, `/v1/collection/copies?${q(remote)}`).then(r => r.items);
 
 export interface GalleryItemPatch {
   prompt?: string;

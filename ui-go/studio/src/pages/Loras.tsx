@@ -6,22 +6,25 @@ import { Combine, Layers, Library, Loader2, Pencil, Plus, Trash2, Upload } from 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog';
 import { ImageGrid } from '../components/ImageGrid';
+import { NumberInput } from '../components/NumberInput';
 import { Select } from '../components/Select';
-import { Callout, Empty, ErrorNote, NeedServer, PageHeader, Section, useLoad } from '../components/ui';
+import { Callout, Empty, ErrorNote, NeedServer, PageHeader, Progress, Section, useLoad } from '../components/ui';
 import { get, post, url, type Items, type PortableFiles, type PortableJob, type Remote, type Server } from '../lib/api';
 import {
-  addFromRun,
   deleteStack,
   focalPosition,
   imgSrc,
+  listCopyTasks,
   listLoras,
   loraFileName,
   listStacks,
   saveStack,
+  startAddFromRun,
   thumbSrc,
   uploadLora,
   useCollectionRemote,
   type CollectionLora,
+  type CopyTask,
   type GalleryItem,
   type RunSampleIn,
   type Stack,
@@ -55,10 +58,39 @@ export function Loras() {
   return <LorasOn server={home} remote={remote.data} />;
 }
 
+function copyTaskStatus(t: CopyTask): string {
+  if (t.state === 'done') return 'Copied to collection';
+  if (t.state === 'failed') return `Failed: ${t.error || 'unknown error'}`;
+  if (t.phase === 'samples') {
+    return `Copying samples · ${t.samples_done} / ${t.samples_total} (${t.percent}%)`;
+  }
+  const verb = t.phase === 'uploading' ? 'Saving to collection' : 'Downloading LoRA';
+  const sz = t.bytes_total > 0 ? ` (${bytes(t.bytes_done)} / ${bytes(t.bytes_total)})` : '';
+  return `${verb} · ${t.percent}%${sz}`;
+}
+
 function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
   const rid = remote.id;
   const loras = useLoad(server, s => listLoras(s, rid), [rid]);
   const stacks = useLoad(server, s => listStacks(s, rid), [rid]);
+  const [copyPollMs, setCopyPollMs] = useState(0);
+  const copies = useLoad(server, s => listCopyTasks(s, rid).catch(() => [] as CopyTask[]), [rid], copyPollMs);
+  const [dismissedCopies, setDismissedCopies] = useState<string[]>([]);
+  const shownCopies = (copies.data ?? []).filter(t => !dismissedCopies.includes(t.id) && (t.state === 'copying' || t.state === 'failed'));
+  const prevCopying = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const cur = copies.data ?? [];
+    const nowCopying = new Set(cur.filter(t => t.state === 'copying').map(t => t.id));
+    setCopyPollMs(nowCopying.size > 0 ? 1000 : 0);
+    // reload LoRAs as soon as any background copy finishes
+    for (const id of prevCopying.current) {
+      if (!nowCopying.has(id)) {
+        loras.reload();
+        break;
+      }
+    }
+    prevCopying.current = nowCopying;
+  }, [copies.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [adding, setAdding] = useState<'upload' | 'run' | null>(null);
   const [stackEdit, setStackEdit] = useState<Stack | 'new' | null>(null);
   const [merging, setMerging] = useState<Stack | null>(null);
@@ -76,13 +108,41 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
             <button className="btn" onClick={() => setAdding('upload')}>
               <Upload /> Upload a LoRA
             </button>
-            <button className="btn btn-primary" onClick={() => setAdding('run')}>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                copies.reload();
+                setAdding('run');
+              }}
+            >
               <Plus /> Add from a run
             </button>
           </>
         }
       />
       <ErrorNote error={error || loras.error} />
+      {shownCopies.map(t =>
+        t.state === 'failed' ? (
+          <Callout key={t.id} kind="warn">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>
+                Copying <strong>{t.name}</strong> failed: {t.error || 'unknown error'}
+              </span>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDismissedCopies(d => [...d, t.id])}>
+                Dismiss
+              </button>
+            </div>
+          </Callout>
+        ) : (
+          <div key={t.id} className="card dataset-task" style={{ marginBottom: 16 }}>
+            <p>
+              Copying <strong>{t.name}</strong> <span className="muted num">· {copyTaskStatus(t)}</span>
+            </p>
+            <Progress value={t.percent} max={100} />
+            <small className="muted">Runs on the server: you can leave this page.</small>
+          </div>
+        ),
+      )}
       {loras.data == null ? (
         <p className="muted">Loading…</p>
       ) : !list.length ? (
@@ -179,7 +239,22 @@ function LorasOn({ server, remote }: { server: Server; remote: Remote }) {
       </Section>
 
       {adding === 'upload' && <UploadDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
-      {adding === 'run' && <FromRunDialog server={server} remote={remote} onClose={() => setAdding(null)} onDone={l => go({ page: 'lora', id: l.id })} />}
+      {adding === 'run' && (
+        <FromRunDialog
+          server={server}
+          remote={remote}
+          activeTasks={copies.data ?? []}
+          onStarted={() => {
+            setCopyPollMs(1000);
+            copies.reload();
+          }}
+          onClose={() => setAdding(null)}
+          onDone={loraId => {
+            loras.reload();
+            go({ page: 'lora', id: loraId });
+          }}
+        />
+      )}
       {merging && (
         <MergeDialog
           home={server}
@@ -324,31 +399,72 @@ export function runSampleMeta(config: Record<string, any> | undefined, s: { key:
   };
 }
 
-function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; remote: Remote; onClose(): void; onDone(l: CollectionLora): void }) {
+function FromRunDialog({
+  server,
+  remote,
+  activeTasks,
+  onStarted,
+  onClose,
+  onDone,
+}: {
+  server: Server;
+  remote: Remote;
+  activeTasks: CopyTask[];
+  onStarted(): void;
+  onClose(): void;
+  onDone(loraId: string): void;
+}) {
   const rid = remote.id;
+  const ongoingCopies = activeTasks.filter(t => t.state === 'copying');
+  const initialOngoing = ongoingCopies[0] ?? null;
   const jobs = useLoad(server, s => get<Items<PortableJob>>(s, `/v1/portable/jobs?remote=${encodeURIComponent(rid)}`).then(r => r.items), [rid]);
-  const [run, setRun] = useState('');
+  const [run, setRun] = useState(() => initialOngoing?.run ?? '');
   const q = `remote=${encodeURIComponent(rid)}`;
   const base = run ? `/v1/portable/jobs/${encodeURIComponent(run)}` : '';
   const files = useLoad(run ? server : null, s => get<PortableFiles>(s, `${base}/files?${q}`), [run]);
   const view = useLoad(run ? server : null, s => get<StoredView>(s, `${base}/view?${q}`), [run]);
   const models = (files.data?.files ?? []).filter(f => f.kind === 'lora' || f.kind === 'checkpoint');
-  const [key, setKey] = useState('');
-  const [v, setV] = useState<CardInput>({ name: '', triggers: '', base_model: '', description: '' });
+  const [key, setKey] = useState(() => initialOngoing?.key ?? '');
+  const [v, setV] = useState<CardInput>(() => ({ name: initialOngoing?.name ?? '', triggers: '', base_model: '', description: '' }));
   const [picked, setPicked] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [taskId, setTaskId] = useState<string | null>(() => initialOngoing?.id ?? null);
+  const [initialTask, setInitialTask] = useState<CopyTask | null>(() => initialOngoing);
   const [error, setError] = useState<unknown>(null);
 
-  // defaults from the run: its finished LoRA, name, trigger word and model
+  // if activeTasks finishes loading right after reopening the popup, attach to an ongoing copy
   useEffect(() => {
-    if (!run) return;
-    setKey('');
-    setPicked([]);
-    setV({ name: run, triggers: '', base_model: '', description: '' });
-  }, [run]);
+    if (!taskId && !run && ongoingCopies.length > 0) {
+      const t = ongoingCopies[0];
+      setTaskId(t.id);
+      setInitialTask(t);
+      setRun(t.run ?? '');
+      setKey(t.key ?? '');
+      setV(x => ({ ...x, name: x.name || t.name }));
+    }
+  }, [ongoingCopies.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const trackedTask = taskId ? (activeTasks.find(t => t.id === taskId) ?? initialTask) : null;
+  const matchedCopy = trackedTask?.state === 'copying' ? trackedTask : ongoingCopies.find(t => t.run === run && t.key === key) ?? null;
+  const bannerCopies = trackedTask?.state === 'copying' && !ongoingCopies.some(t => t.id === trackedTask.id) ? [trackedTask, ...ongoingCopies] : ongoingCopies;
+  const sameCopying = starting || !!matchedCopy;
+
+  // navigate to the new LoRA if the popup is still open when the tracked copy finishes
   useEffect(() => {
-    if (!key && models.length) setKey(models[0].key);
-  }, [models.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!trackedTask) return;
+    if (trackedTask.state === 'done' && trackedTask.lora_id) {
+      onDone(trackedTask.lora_id);
+    } else if (trackedTask.state === 'failed') {
+      setError(new Error(trackedTask.error || 'Copying failed'));
+      setTaskId(null);
+      setInitialTask(null);
+    }
+  }, [trackedTask?.state, trackedTask?.lora_id, trackedTask?.error]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // defaults from the run: its finished LoRA, trigger word and model
+  useEffect(() => {
+    if (models.length && (!key || !models.some(m => m.key === key))) setKey(models[0].key);
+  }, [models.length, run]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const p = view.data?.config?.config?.process?.[0];
     if (!p) return;
@@ -370,10 +486,10 @@ function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; re
   const src = (it: GalleryItem) => it.url || url(server, `/v1/portable/jobs/${encodeURIComponent(run)}/files/raw?${q}&key=${encodeURIComponent(it.key)}`);
 
   const add = async () => {
-    setBusy(true);
+    setStarting(true);
     setError(null);
     try {
-      const l = await addFromRun(server, {
+      const t = await startAddFromRun(server, {
         remote: rid,
         run,
         key,
@@ -383,10 +499,13 @@ function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; re
         base_model: v.base_model,
         samples: samples.filter(s => picked.includes(s.key)).map(s => runSampleMeta(view.data?.config, s)),
       });
-      onDone(l);
+      setTaskId(t.id);
+      setInitialTask(t);
+      onStarted();
     } catch (e) {
       setError(e);
-      setBusy(false);
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -399,19 +518,42 @@ function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; re
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {bannerCopies.length > 0 ? 'Close (runs in background)' : 'Cancel'}
           </button>
-          <button className="btn btn-primary" disabled={!run || !key || busy} onClick={add}>
-            {busy ? 'Copying…' : `Add${picked.length ? ` with ${picked.length} sample${picked.length === 1 ? '' : 's'}` : ''}`}
+          <button className="btn btn-primary" disabled={!run || !key || sameCopying} onClick={add}>
+            {matchedCopy ? `Copying ${matchedCopy.percent}%…` : starting ? 'Starting…' : `Add${picked.length ? ` with ${picked.length} sample${picked.length === 1 ? '' : 's'}` : ''}`}
           </button>
         </>
       }
     >
+      {bannerCopies.map(t => (
+        <div key={t.id} className="card dataset-task" style={{ marginBottom: 12 }}>
+          <p className="num">
+            Copying <strong>{t.name}</strong> · {copyTaskStatus(t)}
+          </p>
+          <Progress value={t.percent} max={100} />
+          <small className="muted">You can close this window; copying continues on the server and stays visible here if you reopen it.</small>
+        </div>
+      ))}
       <ErrorNote error={jobs.error} />
       <div className="two-col">
         <label className="field">
           <span>Run</span>
-          <Select value={run} onChange={e => setRun(e.target.value)}>
+          <Select
+            value={run}
+            disabled={starting}
+            onChange={e => {
+              const next = e.target.value;
+              setRun(next);
+              setKey('');
+              setPicked([]);
+              setV({ name: next, triggers: '', base_model: '', description: '' });
+              if (trackedTask && trackedTask.run !== next) {
+                setTaskId(null);
+                setInitialTask(null);
+              }
+            }}
+          >
             <option value="">{jobs.data ? (jobs.data.length ? 'Pick a run' : 'No runs kept on storage') : 'Loading…'}</option>
             {(jobs.data ?? []).map(j => (
               <option key={j.name} value={j.name}>
@@ -422,7 +564,7 @@ function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; re
         </label>
         <label className="field">
           <span>File</span>
-          <Select value={key} onChange={e => setKey(e.target.value)} disabled={!models.length}>
+          <Select value={key} onChange={e => setKey(e.target.value)} disabled={!models.length || starting}>
             {!models.length && <option value="">{run ? (files.data ? 'No LoRA or checkpoint' : 'Loading…') : '—'}</option>}
             {models.map(f => (
               <option key={f.key} value={f.key}>
@@ -439,7 +581,7 @@ function FromRunDialog({ server, remote, onClose, onDone }: { server: Server; re
           <span>
             Samples to keep with it <span className="muted">({picked.length} ticked, with their prompts and settings)</span>
           </span>
-          <ImageGrid items={items} src={src} picking picked={picked} onToggle={id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
+          <ImageGrid items={items} src={src} picking picked={picked} onToggle={id => !sameCopying && setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]))} />
         </div>
       )}
       <ErrorNote error={error} />
@@ -510,14 +652,14 @@ function StackDialog({ server, remote, loras, stack, onClose, onDone }: { server
                   {it && (
                     <label className="stack-strength">
                       <span>Strength</span>
-                      <input
-                        type="number"
+                      <NumberInput
                         step={0.05}
                         min={-4}
                         max={4}
+                        fallback={1}
                         value={it.strength}
                         aria-label={`${l.name} strength`}
-                        onChange={e => setItems(items.map(i => (i.id === l.id ? { ...i, strength: Number(e.target.value) } : i)))}
+                        onValue={n => setItems(items.map(i => (i.id === l.id ? { ...i, strength: n } : i)))}
                       />
                     </label>
                   )}

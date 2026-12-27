@@ -2,6 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Crop, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { mediaUrl, post, type DatasetItem, type Server } from '../lib/api';
+import { NumberInput } from './NumberInput';
 import { Select } from './Select';
 import { ErrorNote } from './ui';
 
@@ -156,9 +157,9 @@ export function CropStudio(p: {
           </Select>
           {size === 'custom' && (
             <span className="cs-custom">
-              <input className="num" type="number" min={64} max={8192} value={cw} onChange={e => setCw(Math.max(1, Number(e.target.value) || 1))} aria-label="Width" />
+              <NumberInput className="num" min={64} max={8192} integer clamp fallback={1024} value={cw} onValue={setCw} aria-label="Width" />
               ×
-              <input className="num" type="number" min={64} max={8192} value={ch} onChange={e => setCh(Math.max(1, Number(e.target.value) || 1))} aria-label="Height" />
+              <NumberInput className="num" min={64} max={8192} integer clamp fallback={1024} value={ch} onValue={setCh} aria-label="Height" />
             </span>
           )}
           <label className="cs-check" title="Off: keep the cropped pixels as they are">

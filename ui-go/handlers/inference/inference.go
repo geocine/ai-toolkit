@@ -324,6 +324,10 @@ func Forward(w http.ResponseWriter, r *http.Request, ep *engines.Endpoint, upstr
 	w.WriteHeader(res.StatusCode)
 
 	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		// flush headers (e.g. X-Request-Id) immediately even before the first frame arrives
+		flusher.Flush()
+	}
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := res.Body.Read(buf)

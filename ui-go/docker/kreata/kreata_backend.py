@@ -18,10 +18,13 @@ import time
 
 KREATA_DIR = os.environ.get("KREATA_DIR", "/app/kreata")
 REPO = "Comfy-Org/Krea-2"
-FILES = {
-    "turbo": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+SHARED_FILES = {
     "text_encoder": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
     "vae": "vae/qwen_image_vae.safetensors",
+}
+CHECKPOINT_FILES = {
+    "turbo": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+    "raw": "diffusion_models/krea2_raw_int8_convrot.safetensors",
 }
 _STEP = re.compile(r"denoise step step=(\d+) total=(\d+)")
 _SAVED = re.compile(r"saved path=(\S+)")
@@ -70,14 +73,23 @@ def available():
     return binary() is not None
 
 
-def ensure_weights(status):
-    """The Krea 2 Turbo files kreata reads (about 18 GB, once), kept in the same
-    Hugging Face cache (HF_HOME/hub) the Python engine downloads into."""
+def checkpoint_for(model):
+    ckpt = str((model or {}).get("checkpoint") or "").lower()
+    if ckpt in CHECKPOINT_FILES:
+        return ckpt
+    arch = str((model or {}).get("arch") or "").lower()
+    return "raw" if arch == "krea2" else "turbo"
+
+
+def ensure_weights(checkpoint, status):
+    """The Krea 2 files kreata reads (Turbo or Raw DiT + shared TE & VAE),
+    kept in the same Hugging Face cache (HF_HOME/hub) the Python engine uses."""
     from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
+    wanted = {checkpoint: CHECKPOINT_FILES[checkpoint], **SHARED_FILES}
     paths = {}
     with _weights_lock:
-        for role, rel in FILES.items():
+        for role, rel in wanted.items():
             cached = try_to_load_from_cache(REPO, rel)
             if not isinstance(cached, str):
                 status(f"Downloading {os.path.basename(rel)} (first use)")
@@ -102,7 +114,9 @@ def run(engine, job):
         if engine.holder is not None or engine.pool.entries:
             job.emit("status", message="Freeing the GPU for kreata")
             engine.unload()
-        paths = ensure_weights(lambda m: job.emit("status", message=m))
+        ckpt = checkpoint_for(job.model)
+        label = "Krea 2 Raw" if ckpt == "raw" else "Krea 2 Turbo"
+        paths = ensure_weights(ckpt, lambda m: job.emit("status", message=m))
         if job.cancel.is_set():
             raise GenerationCancelled()
 
@@ -112,17 +126,20 @@ def run(engine, job):
             seed = random.randint(0, 2**31 - 1)
         width = int(s.get("width") or 1024)
         height = int(s.get("height") or 1024)
-        steps = int(s.get("num_inference_steps") or 8)
-        # the toolkit's Turbo default is guidance 1.0 (no CFG); in kreata any
-        # cfg above 0 runs two-pass CFG, so 1.0 and below mean off
-        cfg = float(s.get("guidance_scale") or 0)
+        default_steps = 28 if ckpt == "raw" else 8
+        steps = int(s.get("num_inference_steps") or default_steps)
+        # in kreata any cfg above 0 runs two-pass CFG, so 1.0 and below mean off
+        default_cfg = 3.5 if ckpt == "raw" else 0.0
+        cfg = float(s["guidance_scale"]) if "guidance_scale" in s else default_cfg
         cfg = 0.0 if cfg <= 1.0 else cfg
         prompt = str(s.get("prompt") or "")
         negative = str(s.get("negative_prompt") or "")
         out = os.path.join(out_dir, f"kreata_s{seed}.png")
         args = [
             exe, "generate", prompt,
-            "--turbo", paths["turbo"], "--text-encoder", paths["text_encoder"], "--vae", paths["vae"],
+            "--checkpoint", ckpt,
+            f"--{ckpt}", paths[ckpt],
+            "--text-encoder", paths["text_encoder"], "--vae", paths["vae"],
             "--seed", str(seed), "--width", str(width), "--height", str(height),
             "--steps", str(steps), "--cfg", str(cfg), "-o", out,
         ]
@@ -136,7 +153,7 @@ def run(engine, job):
         job.total_steps = steps
         job.emit(
             "start",
-            model={**job.model, "loras": job.model.get("loras") or []},
+            model={**job.model, "checkpoint": ckpt, "loras": job.model.get("loras") or []},
             sample={
                 "prompt": prompt, "negative_prompt": negative, "width": width, "height": height,
                 "num_inference_steps": steps, "guidance_scale": cfg, "seed": seed, "num_frames": 1, "fps": 1,
@@ -144,8 +161,8 @@ def run(engine, job):
             modality="image",
             preview=None,
         )
-        job.emit("status", message="Loading Krea 2 (kreata)")
-        engine.status_cb("Generating with kreata")
+        job.emit("status", message=f"Loading {label} (kreata)")
+        engine.status_cb(f"Generating with kreata ({ckpt})")
         env = dict(os.environ, RUST_LOG=os.environ.get("RUST_LOG", "info"), NO_COLOR="1")
         # live preview: kreata writes each step's latent here (KREATA_PREVIEW_DIR)
         want_latents = (job.stream or {}).get("latents", "raw") == "raw"
@@ -188,6 +205,11 @@ def run(engine, job):
                 say("Encoding the prompt")
             elif "lora load" in line:
                 say("Applying LoRAs")
+            elif "euler step=0" in line or "sampling (" in line:
+                has_loras = any(not l.get("disabled") and l.get("path") for l in (job.model.get("loras") or []))
+                say("Loading DiT & baking LoRAs (step 0)…" if has_loras else "Loading DiT weights (step 0)…")
+            elif "dit forward" in line:
+                say("Sampling")
             elif "decode" in line and "vae" in line.lower() and sampling:
                 say("Decoding")
         code = proc.wait()
@@ -196,7 +218,7 @@ def run(engine, job):
         seconds = time.perf_counter() - t0
         if code != 0 or not os.path.isfile(out):
             raise RuntimeError(f"kreata exited {code}: " + " | ".join(l for l in tail[-4:] if l))
-        timing = f"Generated krea2 (kreata) {width}x{height} in {seconds:.2f}s ({steps} steps, seed {seed})"
+        timing = f"Generated {label} (kreata) {width}x{height} in {seconds:.2f}s ({steps} steps, seed {seed})"
         print(f"[AITK] {timing}", flush=True)
         job.emit("status", message=timing)
         result = {

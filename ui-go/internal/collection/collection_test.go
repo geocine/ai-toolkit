@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/geocine/aitoolkit/internal/paths"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/state"
 )
@@ -21,6 +23,10 @@ func setup(t *testing.T) (context.Context, string) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
+	origRoot := paths.ToolkitRoot
+	paths.SetRoot(root)
+	t.Setenv("AI_TOOLKIT_GO_DB", "")
+	t.Cleanup(func() { paths.SetRoot(origRoot) })
 	if err := state.Open(filepath.Join(root, "aitk_go.db")); err != nil {
 		t.Fatal(err)
 	}
@@ -254,5 +260,31 @@ func TestCollection(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(shared, filepath.FromSlash(ti.ThumbKey))); !os.IsNotExist(err) {
 		t.Fatalf("thumb should be deleted with item: %v", err)
+	}
+
+	// async background copy tracks progress to 100% and creates the LoRA
+	writeObj(t, shared, "training/async/out.safetensors", []byte("async lora weights"))
+	task, err := StartAdd(ctx, AddRequest{Remote: "shared", Key: "training/async/out.safetensors", Name: "Async LoRA"})
+	if err != nil {
+		t.Fatalf("StartAdd: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var final CopyTask
+	for time.Now().Before(deadline) {
+		for _, ct := range ListCopyTasks(ctx, "shared") {
+			if ct.ID == task.ID {
+				final = ct
+			}
+		}
+		if final.State == "done" || final.State == "failed" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if final.State != "done" || final.Percent != 100 || final.LoraID == "" {
+		t.Fatalf("async copy task did not complete: %+v", final)
+	}
+	if _, err := Get(ctx, "shared", final.LoraID); err != nil {
+		t.Fatalf("async copied LoRA missing: %v", err)
 	}
 }

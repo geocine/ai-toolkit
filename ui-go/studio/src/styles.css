@@ -691,7 +691,8 @@ textarea::placeholder {
   color: var(--text-3);
 }
 
-input[type='number'] {
+input[type='number'],
+input[data-num='1'] {
   font-variant-numeric: tabular-nums;
 }
 
@@ -2385,7 +2386,8 @@ a.runs-row:hover {
   gap: 6px;
 }
 
-.photo-pick input[type='number'] {
+.photo-pick input[type='number'],
+.photo-pick input[data-num='1'] {
   width: 64px;
   height: 28px;
   padding: 0 6px;
@@ -7946,7 +7948,8 @@ a.runs-row:hover {
   text-decoration: line-through;
 }
 
-.gen-lora input[type='number']:not([type='checkbox']) {
+.gen-lora input[type='number']:not([type='checkbox']),
+.gen-lora input[data-num='1'] {
   height: 28px;
   padding: 0 6px;
   text-align: right;

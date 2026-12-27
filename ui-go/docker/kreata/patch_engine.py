@@ -29,7 +29,8 @@ swap(
 swap(
     '            "pool": self.pool.stats(),\n',
     '            "pool": self.pool.stats(),\n'
-    '            "kreata": __import__(__package__ + ".kreata_backend", fromlist=["available"]).available(),\n',
+    '            "kreata": __import__(__package__ + ".kreata_backend", fromlist=["available"]).available(),\n'
+    '            "kreata_raw": __import__(__package__ + ".kreata_backend", fromlist=["available"]).available(),\n',
 )
 open(path, "w", encoding="utf-8").write(src)
 print("patch_engine: kreata hooked into", path)

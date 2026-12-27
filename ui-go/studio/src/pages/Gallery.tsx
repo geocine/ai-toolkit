@@ -1,20 +1,22 @@
 // Gallery: every image kept on the studio's storage with how it was made:
 // Generate results (Back up), run samples and uploads. Tick some to make them
 // samples of a LoRA in the collection, or to delete them.
-import { Images, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Images, Plus, Trash2, Upload, WandSparkles, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { GalleryUploadDialog, isGalleryMedia } from '../components/GalleryUploadDialog';
 import { GalleryViewer } from '../components/GalleryViewer';
+import { GeneratePickDialog } from '../components/GeneratePickDialog';
 import { ImageGrid } from '../components/ImageGrid';
+import { NumberInput } from '../components/NumberInput';
 import { Select } from '../components/Select';
 import { Callout, Empty, ErrorNote, NeedServer, PageHeader, useLoad } from '../components/ui';
 import type { Remote, Server } from '../lib/api';
-import { addSamples, deleteImage, imgSrc, listGallery, listLoras, thumbSrc, updateImage, useCollectionRemote, type GalleryItem, type GalleryItemPatch, type UsedLora } from '../lib/collection';
+import { addSamples, deleteImage, imgSrc, listGallery, listLoras, removeSample, thumbSrc, updateImage, useCollectionRemote, type CollectionLora, type GalleryItem, type GalleryItemPatch, type UsedLora } from '../lib/collection';
 import { useStudio } from '../lib/context';
 import { href } from '../lib/route';
 
 export function Gallery() {
-  const { home } = useStudio();
+  const { home, gpuServers } = useStudio();
   const remote = useCollectionRemote(home);
   if (!home) return <NeedServer title="Gallery" />;
   if (remote.data === null && !remote.error)
@@ -34,10 +36,10 @@ export function Gallery() {
         </Callout>
       </>
     );
-  return <GalleryOn server={home} remote={remote.data} />;
+  return <GalleryOn server={home} remote={remote.data} gpuServers={gpuServers} />;
 }
 
-function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
+function GalleryOn({ server, remote, gpuServers }: { server: Server; remote: Remote; gpuServers: Server[] }) {
   const rid = remote.id;
   const [filter, setFilter] = useState('');
   const items = useLoad(server, s => listGallery(s, rid, filter || undefined), [rid, filter]);
@@ -50,6 +52,7 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [uploadFiles, setUploadFiles] = useState<File[] | null>(null);
+  const [fromGenerate, setFromGenerate] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const list = items.data ?? [];
@@ -86,6 +89,23 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
     setError(null);
     try {
       await addSamples(server, rid, lora, ids);
+      setPicking(false);
+      setPicked([]);
+      items.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const removeFromFilterLora = async () => {
+    const ids = picked.filter(id => list.some(x => x.id === id));
+    if (!filter || !ids.length) return;
+    setBusy('unlink');
+    setError(null);
+    try {
+      for (const id of ids) await removeSample(server, rid, filter, id);
       setPicking(false);
       setPicked([]);
       items.reload();
@@ -148,6 +168,9 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
                 if (fs.length) openUpload(fs);
               }}
             />
+            <button className="btn" onClick={() => setFromGenerate(true)}>
+              <WandSparkles /> From Generate
+            </button>
             <button className="btn" onClick={() => file.current?.click()}>
               <Upload /> Upload images
             </button>
@@ -226,6 +249,17 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
               Add a LoRA first
             </a>
           )}
+          {filter && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!picked.length || !!busy}
+              title={`Take off ${names[filter] ?? 'this LoRA'}; images stay in the gallery`}
+              onClick={removeFromFilterLora}
+            >
+              <X /> {busy === 'unlink' ? 'Removing…' : `Remove from ${names[filter] ?? 'LoRA'}`}
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-danger" disabled={!picked.length || !!busy} onClick={remove}>
             <Trash2 /> {busy === 'delete' ? 'Deleting…' : 'Delete'}
           </button>
@@ -254,16 +288,49 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           thumb={thumb}
           loraNames={names}
           actions={it => (
-            <PromptEdit
-              key={it.id}
-              item={it}
-              onSave={async patch => {
-                const n = await updateImage(server, rid, it.id, patch);
-                items.reload();
-                setView(n);
-              }}
-            />
+            <>
+              <PromptEdit
+                key={it.id}
+                item={it}
+                onSave={async patch => {
+                  const n = await updateImage(server, rid, it.id, patch);
+                  items.reload();
+                  setView(n);
+                }}
+              />
+              {(loras.data?.length ?? 0) > 0 && (
+                <LoraSampleControl
+                  key={`lora-${it.id}`}
+                  item={it}
+                  loras={loras.data!}
+                  onAdd={async loraId => {
+                    await addSamples(server, rid, loraId, [it.id]);
+                    items.reload();
+                    setView(cur => (cur && cur.id === it.id && !cur.lora_ids.includes(loraId) ? { ...cur, lora_ids: [...cur.lora_ids, loraId] } : cur));
+                  }}
+                  onRemove={async loraId => {
+                    await removeSample(server, rid, loraId, it.id);
+                    items.reload();
+                    setView(cur => (cur && cur.id === it.id ? { ...cur, lora_ids: cur.lora_ids.filter(x => x !== loraId) } : cur));
+                  }}
+                />
+              )}
+            </>
           )}
+        />
+      )}
+      {fromGenerate && (
+        <GeneratePickDialog
+          home={server}
+          remoteId={rid}
+          gpuServers={gpuServers}
+          loras={loras.data ?? []}
+          defaultLoraId={filter}
+          onDone={() => {
+            items.reload();
+            loras.reload();
+          }}
+          onClose={() => setFromGenerate(false)}
         />
       )}
       {uploadFiles && (
@@ -278,6 +345,74 @@ function GalleryOn({ server, remote }: { server: Server; remote: Remote }) {
           onClose={() => setUploadFiles(null)}
         />
       )}
+    </div>
+  );
+}
+
+/** Link or unlink a gallery image as a sample of collection LoRAs right inside the viewer. */
+function LoraSampleControl({
+  item,
+  loras,
+  onAdd,
+  onRemove,
+}: {
+  item: GalleryItem;
+  loras: CollectionLora[];
+  onAdd(loraId: string): Promise<void>;
+  onRemove(loraId: string): Promise<void>;
+}) {
+  const available = loras.filter(l => !item.lora_ids.includes(l.id));
+  const [pick, setPick] = useState(available[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const selected = available.some(l => l.id === pick) ? pick : (available[0]?.id ?? '');
+  const byId = useMemo(() => Object.fromEntries(loras.map(l => [l.id, l.name])), [loras]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+      {item.lora_ids.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {item.lora_ids.map(lid => (
+            <button
+              key={lid}
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              title={`Remove from ${byId[lid] ?? lid} samples (stays in gallery)`}
+              onClick={() => run(() => onRemove(lid))}
+            >
+              {byId[lid] ?? lid} <X size={12} />
+            </button>
+          ))}
+        </div>
+      )}
+      {available.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <Select value={selected} disabled={busy} onChange={e => setPick(e.target.value)} aria-label="Add as sample of LoRA">
+            {available.map(l => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </Select>
+          <button type="button" className="btn btn-sm" disabled={!selected || busy} onClick={() => selected && run(() => onAdd(selected))}>
+            <Plus size={12} /> Sample
+          </button>
+        </div>
+      )}
+      <ErrorNote error={error} />
     </div>
   );
 }
@@ -340,13 +475,13 @@ export function PromptEdit({ item, onSave }: { item: GalleryItem; onSave(patch: 
         {loras.map((l, i) => (
           <div key={i} className="gu-lora-row">
             <input value={l.name} placeholder="LoRA name" onChange={e => setLoras(ls => ls.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)))} />
-            <input
-              type="number"
+            <NumberInput
               step={0.05}
+              fallback={1}
               value={l.strength}
               className="gu-lora-str"
               aria-label="Strength"
-              onChange={e => setLoras(ls => ls.map((r, j) => (j === i ? { ...r, strength: Number(e.target.value) } : r)))}
+              onValue={n => setLoras(ls => ls.map((r, j) => (j === i ? { ...r, strength: n } : r)))}
             />
             <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="Remove LoRA" onClick={() => setLoras(ls => ls.filter((_, j) => j !== i))}>
               <X size={14} />

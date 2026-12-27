@@ -1,5 +1,6 @@
 import { Ellipsis } from 'lucide-react';
 import { PhotoLightbox } from './Lightbox';
+import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { PhotoFlag, PhotoGroup, PhotoItem, PhotoPick, PhotoReview } from '../lib/photoTypes';
 
@@ -317,14 +318,15 @@ export function PhotoSummary(p: {
                 <button type="button" className="btn btn-sm" disabled={busy} onClick={() => p.onPick(Math.min(40, Math.max(10, n || 25)))}>
                   Pick the best
                 </button>
-                <input
-                  type="number"
+                <NumberInput
                   min={10}
                   max={40}
+                  integer
+                  clamp
+                  fallback={25}
                   value={n}
                   aria-label="How many photos to pick"
-                  onChange={e => setN(Math.round(Number(e.target.value)))}
-                  onBlur={() => setN(v => Math.min(40, Math.max(10, v || 25)))}
+                  onValue={setN}
                 />
               </span>
             )}

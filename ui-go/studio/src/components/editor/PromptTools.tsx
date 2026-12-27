@@ -9,6 +9,7 @@ import { AlertTriangle, Check, Loader2, Plus, SquareDashed, Trash2, X } from 'lu
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { url } from '../../lib/api';
 import { Dialog } from '../Dialog';
+import { NumberInput } from '../NumberInput';
 import { useEditor } from './fields';
 import { P } from './state';
 
@@ -692,15 +693,17 @@ function CaptionFields({
                     {['y1', 'x1', 'y2', 'x2'].map((lbl, k) => (
                       <label key={lbl}>
                         <span className="muted">{lbl}</span>
-                        <input
-                          type="number"
+                        <NumberInput
                           min={0}
                           max={1000}
+                          integer
+                          clamp
+                          fallback={0}
                           value={bbox[k]}
-                          onChange={ev =>
+                          onValue={v =>
                             setEl(i, e => {
                               const bb = [...e.bbox];
-                              bb[k] = clamp1000(parseInt(ev.target.value, 10));
+                              bb[k] = clamp1000(v);
                               e.bbox = bb;
                             })
                           }

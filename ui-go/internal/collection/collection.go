@@ -34,7 +34,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/geocine/aitoolkit/internal/portable"
 	"github.com/geocine/aitoolkit/internal/remote"
 	"github.com/geocine/aitoolkit/internal/state"
 	"github.com/geocine/aitoolkit/internal/v1api"
@@ -322,6 +321,10 @@ func tempDir() (string, error) {
 
 // pull downloads key to a temp file and hashes it; remove the file after.
 func pull(ctx context.Context, c remote.Client, key string) (string, string, int64, error) {
+	return pullProgress(ctx, c, key, nil)
+}
+
+func pullProgress(ctx context.Context, c remote.Client, key string, progress remote.Progress) (string, string, int64, error) {
 	dir, err := tempDir()
 	if err != nil {
 		return "", "", 0, err
@@ -332,7 +335,7 @@ func pull(ctx context.Context, c remote.Client, key string) (string, string, int
 	}
 	local := f.Name()
 	f.Close()
-	if err := c.Get(ctx, key, local, nil); err != nil {
+	if err := c.Get(ctx, key, local, progress); err != nil {
 		os.Remove(local)
 		return "", "", 0, err
 	}
@@ -378,79 +381,11 @@ type AddRequest struct {
 
 // Add copies a LoRA on the remote into the collection.
 func Add(ctx context.Context, req AddRequest) (*Card, error) {
-	_, c, err := open(ctx, req.Remote)
+	v, err := validateAdd(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	key := strings.TrimLeft(req.Key, "/")
-	if key == "" {
-		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "key is required")
-	}
-	if strings.HasPrefix(key, "collection/") {
-		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "that file is already in the collection")
-	}
-	if !strings.HasSuffix(strings.ToLower(key), ".safetensors") {
-		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "a LoRA is a .safetensors file")
-	}
-	src := Source{Kind: "key", Key: key}
-	if req.Run != "" {
-		files, err := portable.ListRunFiles(ctx, req.Remote, req.Run)
-		if err != nil {
-			return nil, err
-		}
-		found := false
-		for _, f := range files.Files {
-			if f.Key == key && (f.Kind == "lora" || f.Kind == "checkpoint") {
-				found = true
-				src = Source{Kind: "run", Run: req.Run, Step: f.Step, Key: key}
-			}
-		}
-		if !found {
-			return nil, v1api.Errorf(v1api.CodeNotFound, fmt.Sprintf("%s is not a LoRA or checkpoint of %s", key, req.Run))
-		}
-	} else if len(req.Samples) > 0 {
-		return nil, v1api.Errorf(v1api.CodeInvalidRequest, "samples come with a run")
-	}
-	if len(req.From) > 0 {
-		src.Kind, src.From = "merge", req.From
-	}
-	name, err := cleanName(req.Name, path.Base(key))
-	if err != nil {
-		return nil, err
-	}
-
-	local, sum, size, err := pull(ctx, c, key)
-	if err != nil {
-		return nil, remoteFail(err)
-	}
-	defer os.Remove(local)
-	id := newID("lr_")
-	card := &Card{ID: id, Name: name, Description: req.Description, Usage: req.Usage, Triggers: cleanTriggers(req.Triggers),
-		Strength: 1, BaseModel: req.BaseModel, Source: src, Samples: []Sample{}, CreatedAt: time.Now().UTC()}
-	if req.Strength != nil {
-		card.Strength = *req.Strength
-	}
-	card.UpdatedAt = card.CreatedAt
-	card.File = File{Key: lorasPrefix + id + "/" + modelName, Size: size, SHA256: sum}
-	if _, err := c.Put(ctx, card.File.Key, local, nil); err != nil {
-		return nil, remoteFail(err)
-	}
-	if err := writeJSON(ctx, c, cardKey(id), card); err != nil {
-		return nil, remoteFail(err)
-	}
-	if len(req.Samples) > 0 {
-		if _, err := AddRunSamples(ctx, req.Remote, req.Run, req.Samples, id); err != nil {
-			return nil, err
-		}
-		if card, err = getCard(ctx, c, id); err != nil {
-			return nil, err
-		}
-	}
-	if req.DeleteSource && req.Run == "" {
-		_ = c.Delete(ctx, key)
-	}
-	sign(ctx, c, card)
-	return card, nil
+	return runAdd(ctx, req, v, addHooks{})
 }
 
 func cleanTriggers(in []string) []string {

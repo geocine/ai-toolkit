@@ -1,6 +1,7 @@
 // The "when done" triggers besides the runs finishing: a time limit, an idle
 // server and a stalled run (internal/lifecycle/triggers.go). One editor for
 // creating a GPU server, launch profiles and a running server's When done.
+import { NumberInput } from './NumberInput';
 import { Select } from './Select';
 
 export type TriggerAction = 'stop' | 'destroy';
@@ -51,11 +52,6 @@ export function triggerEnvCount(v: TriggerValue): number {
   return (v.limitH > 0 ? 2 : 0) + (v.idleMin > 0 ? 2 : 0) + (v.stallMin > 0 ? (v.stallStop ? 2 : 1) : 0) + (v.limitH > 0 || v.idleMin > 0 ? 1 : 0);
 }
 
-function num(s: string, max: number): number {
-  const n = Number(s);
-  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0;
-}
-
 function ActionSelect({ value, onChange, disabled, label }: { value: TriggerAction; onChange: (v: TriggerAction) => void; disabled?: boolean; label: string }) {
   return (
     <Select value={value} onChange={e => onChange(e.target.value as TriggerAction)} disabled={disabled} aria-label={label} className="trigger-action">
@@ -86,7 +82,7 @@ export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerV
       >
         <ActionSelect value={value.limitAction} onChange={a => set({ limitAction: a })} label="Time limit action" />
         <span>after</span>
-        <input className="num trigger-num" type="number" min={0.5} max={720} step={0.5} value={value.limitH} onChange={e => set({ limitH: num(e.target.value, 720) || 0.5 })} aria-label="Hours" />
+        <NumberInput className="num trigger-num" min={0.5} max={720} step={0.5} clamp fallback={0.5} value={value.limitH} onValue={n => set({ limitH: n })} aria-label="Hours" />
         <span>hours</span>
       </Row>
       <Row
@@ -99,7 +95,7 @@ export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerV
       >
         <ActionSelect value={value.idleAction} onChange={a => set({ idleAction: a })} label="Idle action" />
         <span>after</span>
-        <input className="num trigger-num" type="number" min={5} max={10080} step={5} value={value.idleMin} onChange={e => set({ idleMin: num(e.target.value, 10080) || 5 })} aria-label="Minutes" />
+        <NumberInput className="num trigger-num" min={5} max={10080} step={5} integer clamp fallback={5} value={value.idleMin} onValue={n => set({ idleMin: n })} aria-label="Minutes" />
         <span>idle minutes</span>
       </Row>
       <Row
@@ -110,7 +106,7 @@ export function Triggers({ value, onChange, actionsOff, why }: { value: TriggerV
         note={`Stuck: no new step and no new log output, so a download or start-up that is still printing is fine, and one that went silent counts.${value.stallStop ? ' The run ends, and When done sees it as failed.' : ''}`}
       >
         <span>no progress for</span>
-        <input className="num trigger-num" type="number" min={5} max={10080} step={5} value={value.stallMin} onChange={e => set({ stallMin: num(e.target.value, 10080) || 5 })} aria-label="Minutes" />
+        <NumberInput className="num trigger-num" min={5} max={10080} step={5} integer clamp fallback={5} value={value.stallMin} onValue={n => set({ stallMin: n })} aria-label="Minutes" />
         <span>minutes</span>
         <label className="check">
           <input type="checkbox" checked={value.stallStop} onChange={e => set({ stallStop: e.target.checked })} />
