@@ -74,7 +74,7 @@ RUN pip install --no-cache-dir --break-system-packages -r requirements.txt && \
 # any older pins in there (same order the manager uses).
 RUN pip install --no-cache-dir --break-system-packages -U \
     torchcodec==0.15.0 \
-    natten==0.21.7+torch2130cu130 --find-links https://whl.natten.org \
+    https://github.com/SHI-Labs/NATTEN/releases/download/v0.21.7/natten-0.21.7%2Btorch2130cu130-cp312-cp312-linux_x86_64.whl \
     https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.9.47/flash_attn-2.8.3+cu130torch2.13-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl && \
     python -c "import flash_attn, natten, torchcodec; print('accelerators OK:', flash_attn.__version__, natten.__version__, torchcodec.__version__)"
 

@@ -126,15 +126,31 @@ else
   # exactly upstream's files and none of the local datasets/output/node_modules.
   DOCKERFILE=docker/Dockerfile
   ARCHIVE_ARGS=()
+  BASE_DF=$(git show "$BASE_COMMIT:docker/Dockerfile")
+  REWRITTEN=false
+  if [[ "$BASE_DF" == *"natten==0.21.7+torch2130cu130 --find-links https://whl.natten.org"* ]]; then
+    # whl.natten.org (GitHub Pages index) broke/was taken over; pull the
+    # identical official wheel directly from SHI-Labs/NATTEN GitHub releases.
+    BASE_DF=${BASE_DF//'natten==0.21.7+torch2130cu130 --find-links https://whl.natten.org'/'https://github.com/SHI-Labs/NATTEN/releases/download/v0.21.7/natten-0.21.7%2Btorch2130cu130-cp312-cp312-linux_x86_64.whl'}
+    REWRITTEN=true
+  fi
   if [[ "$BASE_INSTALLER" == uv ]]; then
     # Same upstream Dockerfile with pip installs rewritten to uv, added to the
     # archive root as Dockerfile.uv; the script fails if upstream's install
     # lines no longer match the shape it knows.
-    UV_DIR=$(mktemp -d)
-    trap 'rm -rf "$UV_DIR"' EXIT
-    git show "$BASE_COMMIT:docker/Dockerfile" | bash ui-go/scripts/uv_dockerfile.sh >"$UV_DIR/Dockerfile.uv"
+    BASE_DF=$(printf '%s\n' "$BASE_DF" | bash ui-go/scripts/uv_dockerfile.sh)
     DOCKERFILE=Dockerfile.uv
-    ARCHIVE_ARGS=(--add-file="$UV_DIR/Dockerfile.uv")
+    REWRITTEN=true
+  elif $REWRITTEN; then
+    DOCKERFILE=Dockerfile.patched
+  fi
+  if $REWRITTEN; then
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    printf '%s\n' "$BASE_DF" >"$TMP_DIR/$DOCKERFILE"
+    ADD_FILE="$TMP_DIR/$DOCKERFILE"
+    if command -v cygpath >/dev/null 2>&1; then ADD_FILE=$(cygpath -m "$ADD_FILE"); fi
+    ARCHIVE_ARGS=(--add-file="$ADD_FILE")
   fi
   git archive --format=tar ${ARCHIVE_ARGS[@]+"${ARCHIVE_ARGS[@]}"} "$BASE_COMMIT" |
     docker build --platform "$PLATFORM" -f "$DOCKERFILE" \
