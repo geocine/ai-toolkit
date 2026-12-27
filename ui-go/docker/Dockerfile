@@ -63,6 +63,7 @@ RUN rm -f /app/kreata/.gitkeep && chmod +x /app/kreata/* 2>/dev/null; \
 # app for standalone and rebuild it: a patch that no longer applies fails the
 # build, one upstream already has is skipped.
 RUN sed -i 's/\r$//' /start.sh /tmp/ui-go/start-go.sh && \
+    sed -i '/ssh_host_dsa_key/,/^[[:space:]]*fi$/d' /start.sh && \
     if ! grep -q '^echo "Starting AI Toolkit UI' /start.sh; then \
         echo 'upstream docker/start.sh no longer has the "Starting AI Toolkit UI" step; update ui-go/docker/Dockerfile' >&2; \
         exit 1; \

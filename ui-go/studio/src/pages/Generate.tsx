@@ -82,10 +82,51 @@ const qtypeOptions = [
   { value: 'nvfp4', label: 'NVFP4' },
 ];
 
+interface KreataOpts {
+  dbcache?: boolean;
+  dbcache_threshold?: number;
+  dbcache_blocks?: number;
+  dbcache_tail_blocks?: number;
+  dbcache_warmup?: number;
+  dbcache_cooldown?: number;
+  dbcache_max_consecutive?: number;
+  cfg_phase2?: boolean;
+  cfg_phase2_sigma?: number;
+  cfg_phase2_scale?: number;
+  upscale?: 'auto' | 'off' | 'sega' | 'yarn';
+}
+
+const DEFAULT_KREATA_OPTS: Required<KreataOpts> = {
+  dbcache: true,
+  dbcache_threshold: 0.12,
+  dbcache_blocks: 6,
+  dbcache_tail_blocks: 0,
+  dbcache_warmup: 4,
+  dbcache_cooldown: 2,
+  dbcache_max_consecutive: 2,
+  cfg_phase2: true,
+  cfg_phase2_sigma: 0.25,
+  cfg_phase2_scale: 1.0,
+  upscale: 'auto',
+};
+
+const KREATA_SAMPLE_KEYS = [
+  'upscale',
+  'dbcache_threshold',
+  'dbcache_blocks',
+  'dbcache_tail_blocks',
+  'dbcache_warmup',
+  'dbcache_cooldown',
+  'dbcache_max_consecutive',
+  'cfg_phase2_sigma',
+  'cfg_phase2_scale',
+] as const;
+
 interface Persisted {
   arch?: string;
   model?: Record<string, any>;
   sample?: Record<string, any>;
+  kreata?: KreataOpts;
   gpuId?: string;
   results?: ResultItem[];
   deleted?: string[];
@@ -458,11 +499,18 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
     return m;
   });
   const [sample, setSample] = useState<Record<string, any>>(persisted.sample ?? { prompt: '', negative_prompt: '', seed: -1 });
+  const [kreataOpts, setKreataOpts] = useState<Required<KreataOpts>>(() => ({ ...DEFAULT_KREATA_OPTS, ...persisted.kreata }));
   const entry = archs.find(a => a.arch === arch) ?? null;
   const isKrea2 = arch === 'krea2:turbo' || arch === 'krea2';
   const kreataSupportsArch = arch === 'krea2:turbo' || (arch === 'krea2' && !!health?.kreata_raw);
   const useKreata = isKrea2 && model.backend === 'kreata' && (health == null ? true : !!health.kreata && kreataSupportsArch);
   const kreataCheckpoint: 'raw' | 'turbo' = arch === 'krea2' ? 'raw' : 'turbo';
+  const resolvedKreataUpscale: 'off' | 'sega' | 'yarn' = useMemo(() => {
+    if (kreataOpts.upscale !== 'auto') return kreataOpts.upscale;
+    const w = Number(sample.width ?? 1024);
+    const h = Number(sample.height ?? 1024);
+    return w * h <= 1_200_000 ? 'off' : 'sega';
+  }, [kreataOpts.upscale, sample.width, sample.height]);
   const limits = useMemo(() => limitsFor(arch, entry, useKreata), [arch, entry, useKreata]);
   const enginesFor = (a: string) => {
     if (a === 'krea2:turbo' && health?.kreata) return ['kreata', 'Python'];
@@ -574,11 +622,11 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
 
   useEffect(() => {
     try {
-      localStorage.setItem(storeKey(server), JSON.stringify({ arch, model, sample, gpuId, results: results.slice(0, 60), deleted: deleted.slice(-300), cards } satisfies Persisted));
+      localStorage.setItem(storeKey(server), JSON.stringify({ arch, model, sample, kreata: kreataOpts, gpuId, results: results.slice(0, 60), deleted: deleted.slice(-300), cards } satisfies Persisted));
     } catch {
       /* storage full */
     }
-  }, [server, arch, model, sample, gpuId, results, deleted, cards]);
+  }, [server, arch, model, sample, kreataOpts, gpuId, results, deleted, cards]);
 
   const drawFrame = (idx: number) => {
     const canvas = canvasRef.current;
@@ -798,6 +846,26 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
         knownLoaded = true;
         return knownIds;
       };
+      const baseSample: Record<string, any> = { ...sample };
+      for (const k of KREATA_SAMPLE_KEYS) delete baseSample[k];
+      if (useKreata) {
+        baseSample.upscale = resolvedKreataUpscale;
+        if (kreataCheckpoint === 'raw') {
+          if (kreataOpts.dbcache && kreataOpts.dbcache_threshold > 0) {
+            baseSample.dbcache_threshold = kreataOpts.dbcache_threshold;
+            baseSample.dbcache_blocks = kreataOpts.dbcache_blocks;
+            baseSample.dbcache_tail_blocks = kreataOpts.dbcache_tail_blocks;
+            baseSample.dbcache_warmup = kreataOpts.dbcache_warmup;
+            baseSample.dbcache_cooldown = kreataOpts.dbcache_cooldown;
+            baseSample.dbcache_max_consecutive = kreataOpts.dbcache_max_consecutive;
+          }
+          const effCfg = Number(sample.guidance_scale ?? limits.guidance.def);
+          if (kreataOpts.cfg_phase2 && kreataOpts.cfg_phase2_sigma > 0 && effCfg > 1) {
+            baseSample.cfg_phase2_sigma = kreataOpts.cfg_phase2_sigma;
+            baseSample.cfg_phase2_scale = kreataOpts.cfg_phase2_scale;
+          }
+        }
+      }
       for (let i = 0; i < n; i++) {
         const request: Request = {
           model: {
@@ -807,7 +875,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
             checkpoint: useKreata ? kreataCheckpoint : undefined,
             loras: activeLoras,
           },
-          sample: { ...sample, seed: seed >= 0 ? seed + i : -1 },
+          sample: { ...baseSample, seed: seed >= 0 ? seed + i : -1 },
         };
         if (!running && !abortRef.current) {
           // nothing shown yet: watch this one live
@@ -1476,6 +1544,136 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   </span>
                 )}
               </label>
+              {useKreata && (
+                <>
+                  <label className="field">
+                    <span>High-res upscale</span>
+                    <Select
+                      value={kreataOpts.upscale}
+                      onChange={e => setKreataOpts(k => ({ ...k, upscale: e.target.value as Required<KreataOpts>['upscale'] }))}
+                    >
+                      <option value="auto">Auto (off ≤ 1.2 MP, SEGA &gt; 1.2 MP)</option>
+                      <option value="off">Off (fastest on ~1 MP canvases)</option>
+                      <option value="sega">SEGA (recommended for &gt; 1.5 MP)</option>
+                      <option value="yarn">YaRN (high-res RoPE extension)</option>
+                    </Select>
+                    <span className="quiet-note">
+                      {sample.width ?? 1024}×{sample.height ?? 1024} ({(((sample.width ?? 1024) * (sample.height ?? 1024)) / 1048576).toFixed(1)} MP) → <code>--upscale {resolvedKreataUpscale}</code>
+                    </span>
+                  </label>
+                  {kreataCheckpoint === 'raw' && (
+                    <>
+                      <div className="checks">
+                        <label
+                          className="check"
+                          title="Dual Block Cache: skips redundant middle DiT blocks (0.12 cuts ~27% of blocks with PSNR 31.8 dB)."
+                        >
+                          <input
+                            type="checkbox"
+                            checked={kreataOpts.dbcache}
+                            onChange={e => setKreataOpts(k => ({ ...k, dbcache: e.target.checked }))}
+                          />
+                          <span>DBCache</span>
+                        </label>
+                        <label
+                          className="check"
+                          title="Phase 2 CFG: skips the uncond pass on late steps when sigma <= threshold (default 0.25)."
+                        >
+                          <input
+                            type="checkbox"
+                            checked={kreataOpts.cfg_phase2}
+                            onChange={e => setKreataOpts(k => ({ ...k, cfg_phase2: e.target.checked }))}
+                          />
+                          <span>Late-step CFG skip</span>
+                        </label>
+                      </div>
+                      {kreataOpts.dbcache && (
+                        <div className="gen-three">
+                          <Num
+                            label="Threshold"
+                            hint="Residual L1 threshold (0.12 recommended; higher skips more blocks)"
+                            value={kreataOpts.dbcache_threshold}
+                            min={0.01}
+                            max={1}
+                            step={0.01}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_threshold: v }))}
+                          />
+                          <Num
+                            label="Blocks"
+                            hint="Early compute blocks before cache check (default 6)"
+                            value={kreataOpts.dbcache_blocks}
+                            min={1}
+                            max={40}
+                            step={1}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_blocks: Math.round(v) }))}
+                          />
+                          <Num
+                            label="Tail"
+                            hint="Final blocks always computed (default 0)"
+                            value={kreataOpts.dbcache_tail_blocks}
+                            min={0}
+                            max={40}
+                            step={1}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_tail_blocks: Math.round(v) }))}
+                          />
+                          <Num
+                            label="Warmup"
+                            hint="Initial steps computed without caching (default 4)"
+                            value={kreataOpts.dbcache_warmup}
+                            min={0}
+                            max={30}
+                            step={1}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_warmup: Math.round(v) }))}
+                          />
+                          <Num
+                            label="Cooldown"
+                            hint="Final steps always computed (default 2)"
+                            value={kreataOpts.dbcache_cooldown}
+                            min={0}
+                            max={20}
+                            step={1}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_cooldown: Math.round(v) }))}
+                          />
+                          <Num
+                            label="Max streak"
+                            hint="Max consecutive cached steps (default 2)"
+                            value={kreataOpts.dbcache_max_consecutive}
+                            min={1}
+                            max={20}
+                            step={1}
+                            onChange={v => setKreataOpts(k => ({ ...k, dbcache_max_consecutive: Math.round(v) }))}
+                          />
+                        </div>
+                      )}
+                      {kreataOpts.cfg_phase2 && (sample.guidance_scale ?? limits.guidance.def) > 1 && (
+                        <div className="gen-two">
+                          <Num
+                            label="Phase 2 sigma"
+                            hint="Switch to Phase 2 CFG once sigma <= this value (default 0.25)"
+                            value={kreataOpts.cfg_phase2_sigma}
+                            min={0.01}
+                            max={1}
+                            step={0.05}
+                            onChange={v => setKreataOpts(k => ({ ...k, cfg_phase2_sigma: v }))}
+                          />
+                          <Num
+                            label="Phase 2 scale"
+                            hint="Guidance scale in Phase 2 (1.0 skips the uncond pass)"
+                            value={kreataOpts.cfg_phase2_scale}
+                            min={0}
+                            max={15}
+                            step={0.5}
+                            onChange={v => setKreataOpts(k => ({ ...k, cfg_phase2_scale: v }))}
+                          />
+                        </div>
+                      )}
+                      <span className="quiet-note">
+                        Fast Raw preset: DBCache + late-step CFG skip cut 28-step Raw time significantly. Uncheck either for exact reference sampling.
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
               {!useKreata && (
                 <>
                   <label className="field">
@@ -1594,7 +1792,7 @@ function GenerateOn({ server, gpuServers, onServer, collect }: { server: Server;
                   <span>Merge into weights</span>
                 </label>
               ) : (
-                activeLoras.length > 0 && <span className="quiet-note">kreata bakes LoRAs into its INT8 weights on step 0.</span>
+                activeLoras.length > 0 && <span className="quiet-note">kreata bakes LoRAs into its INT8 weights once and keeps them warm in VRAM until the checkpoint or LoRAs change.</span>
               )}
             </Card>
 

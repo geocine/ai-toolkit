@@ -423,10 +423,13 @@ The engine is reachable under:
   them when the client disconnects; `GET /v1/inference/stream/{request_id}`
   reattaches (with replay), `queue` lists queued and recent requests.
   Krea 2 only: `model.backend: "kreata"` renders with kreata, the Rust renderer
-  in the worker image, instead of the Python model (Turbo weights from
-  `Comfy-Org/Krea-2`, fetched once into the same Hugging Face cache; LoRAs and
-  live latent previews work the same). `health.kreata` says whether this GPU
-  has a kreata build (compute 8.x and 12.x).
+  in the worker image, via a persistent warm `kreata worker` (Turbo or Raw
+  weights from `Comfy-Org/Krea-2`, fetched once into the same Hugging Face
+  cache; DiT + baked LoRAs and VAE stay warm in VRAM on `>= 19 GiB` GPUs until
+  unloaded or swapped; live latent previews work the same). Raw supports
+  `dbcache_*` and `cfg_phase2_*` sample keys, and `upscale` (`off`/`sega`/`yarn`,
+  auto-`off` when `width * height <= 1_200_000`). `health.kreata` and
+  `health.kreata_raw` report GPU support (compute 8.x and 12.x).
 - `POST /v1/inference/cancel/{request_id}`, `POST /v1/inference/unload`, `POST /v1/inference/outputs/delete {paths}`
 
 LoRA files and copies, server to server (nothing passes through the browser):
